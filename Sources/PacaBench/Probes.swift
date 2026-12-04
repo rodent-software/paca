@@ -22,6 +22,7 @@ public enum Probes {
       name: name, extraArguments: ["--suspendable"],
       log: recorder.rawDirectory.appendingPathComponent("probe-a-boot.log"))
     _ = try Tart.waitUntilReady(name: name, since: firstStart)
+    Bench.captureGuestOS(recorder, name: name)
     for _ in 0..<3 {
       _ = try Tart.exec(name, ["/usr/bin/true"], timeout: 30)
     }

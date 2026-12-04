@@ -41,6 +41,9 @@ public final class Recorder {
   public let startedAt: String
   public let arguments: [String]
 
+  /// Guest build detected on the first boot of a run, recorded in run.json.
+  public var guestOS: String = ""
+
   private var rows: [BenchRow] = []
   private var samples: [SampleRow] = []
   private var notes: [String] = []
@@ -112,7 +115,7 @@ public final class Recorder {
            unit: unit, note: note)
   }
 
-  public func flush(guestOS: String = "") throws {
+  public func flush() throws {
     let resultsURL = directory.appendingPathComponent("results.csv")
     try CSV.rows(rows, machine: machine, guestImage: guestImage, startedAt: startedAt)
       .write(to: resultsURL, atomically: true, encoding: .utf8)

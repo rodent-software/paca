@@ -61,6 +61,8 @@ public enum Bench {
     let startSeconds = Monotonic.now() - t0
     let readySeconds = try Tart.waitUntilReady(name: name, since: t0)
 
+    captureGuestOS(recorder, name: name)
+
     var execs: [Double] = []
     for _ in 0..<3 {
       let (result, seconds) = try Monotonic.measure {
@@ -79,6 +81,17 @@ public enum Bench {
       execSeconds: Summary(execs).p50,
       totalSeconds: cloneSeconds + readySeconds + Summary(execs).p50
     )
+  }
+
+  /// Records the guest's macOS version/build once per run.
+  static func captureGuestOS(_ recorder: Recorder, name: String) {
+    guard recorder.guestOS.isEmpty else { return }
+    let guest = try? Tart.exec(
+      name, ["/bin/sh", "-c", "sw_vers -productVersion; sw_vers -buildVersion"], timeout: 30)
+    if let guest, guest.succeeded {
+      recorder.guestOS = guest.stdout.split(separator: "\n").map(String.init)
+        .joined(separator: " ")
+    }
   }
 
   // MARK: - E1
