@@ -1,11 +1,15 @@
 ---
 title: "R1: guest agent over vsock and prepared images"
-state: open
+state: merged
 author: keenan
 base: main
 head: 33c110a4fd52229d8bff1b67bfc46c0b52004bd9
 head_ref: oci/r1-agent
 created: 2026-12-04T21:14:10Z
+merged_base: c857aa33e5ab56d18e9d2d3b38117aed0c06d572
+merged_head: 33c110a4fd52229d8bff1b67bfc46c0b52004bd9
+merged_by: keenan
+merged_at: 2026-12-04T21:19:28Z
 ---
 R1: Paca's guest agent over vsock. Runs of a prepared image no longer touch SSH.
 
