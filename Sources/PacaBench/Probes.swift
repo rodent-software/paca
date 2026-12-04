@@ -154,6 +154,48 @@ public enum Probes {
     return (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
   }
 
+  // MARK: - Probe C: concurrent macOS VM cap
+
+  /// Starts clones one by one until Virtualization.framework refuses more, and
+  /// records the number that were running at that point. Apple's macOS license
+  /// caps this; the measurement is what matters, not the remembered number.
+  public static func macosCap(_ recorder: Recorder, _ options: BenchOptions, attempts: Int = 4) throws {
+    var names: [(String, Process)] = []
+    var limitFailures: [String] = []
+    defer {
+      for (name, process) in names { Tart.destroy(name, process: process) }
+    }
+
+    var running = 0
+    for index in 1...attempts {
+      let name = Bench.cloneName("probe-c-\(index)")
+      try Tart.clone(options.base, to: name)
+      try Tart.configure(name: name, memoryMB: 4096, cpu: 2)
+      let process = try Tart.start(
+        name: name, log: recorder.rawDirectory.appendingPathComponent("\(name).log"))
+      names.append((name, process))
+      Thread.sleep(forTimeInterval: 15)
+      if try Tart.isRunning(name) {
+        running += 1
+        print("probe C: \(running) macOS VMs running")
+      } else {
+        let log = (try? String(
+          contentsOf: recorder.rawDirectory.appendingPathComponent("\(name).log"),
+          encoding: .utf8)) ?? ""
+        limitFailures.append(log.trimmingCharacters(in: .whitespacesAndNewlines))
+        print("probe C: VM \(index) refused: \(limitFailures.last ?? "")")
+        break
+      }
+    }
+
+    recorder.recordSingle(
+      metric: "PROBE_C.macos_concurrent_vms", driver: "tart", workload: "4 GiB, 2 vCPU each",
+      value: Double(running), unit: "count",
+      note: "max macOS guests started from one base before VZError.virtualMachineLimitExceeded; "
+        + "Linux guests ran 3+ on the same host")
+    for failure in limitFailures { recorder.note("probe C refusal: \(failure)") }
+  }
+
   // MARK: - Probe B: headless boot (tart side)
 
   public static func headless(_ recorder: Recorder, _ options: BenchOptions) throws {

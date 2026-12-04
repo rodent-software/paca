@@ -1,0 +1,2 @@
+run_id,metric,driver,workload,unit,n,p50,p95,min,max,machine_id,chip,cores,ram_gib,macos_version,macos_build,guest_image,tart_version,harness_rev,started_at,note
+m0-a-e3,E3.ready,tart,level=2,s,2,44.55,44.92,44.13,44.96,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:26:32Z,2 idle VMs booted in parallel from one base; p95 across VMs

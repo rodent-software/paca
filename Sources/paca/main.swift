@@ -72,7 +72,7 @@ struct PacaMain {
     }
 
     switch command {
-    case "e1", "e2", "e3", "e4", "e5", "all", "probe-a", "probe-b":
+    case "e1", "e2", "e3", "e4", "e5", "all", "probe-a", "probe-b", "probe-cap":
       let base = try arguments.required("base")
       let options = try benchOptions(arguments, base: base)
       let recorder = try Recorder(
@@ -87,6 +87,7 @@ struct PacaMain {
       case "e5": try Bench.e5(recorder, options)
       case "probe-a": try Probes.stateRestore(recorder, options)
       case "probe-b": try Probes.headless(recorder, options)
+      case "probe-cap": try Probes.macosCap(recorder, options)
       default:
         try Bench.e1(recorder, options)
         try Bench.e2(recorder, options)
@@ -98,6 +99,13 @@ struct PacaMain {
       try recorder.flush()
       print("\n" + recorder.table())
       print("wrote \(recorder.directory.path)")
+
+    case "ssh-probe":
+      let host = try arguments.required("host")
+      let probe = RawVZ.sshProbe(host)
+      print("authenticated=\(probe.authenticated) windowserver=\(probe.windowServerPID.map(String.init) ?? "none") "
+        + "loginwindow=\(probe.loginwindowPID.map(String.init) ?? "none") guest=\(probe.guestVersion)")
+      print(probe.raw)
 
     case "raw-headless":
       let vm = try arguments.required("vm")
@@ -116,11 +124,27 @@ struct PacaMain {
           + "\(result.diskBytesAfter) bytes; serial \(result.serialBytes) bytes")
       recorder.recordSingle(
         metric: "PROBE_B.raw_host_rss", driver: "raw-vz", workload: result.variant,
-        value: result.hostRSSMiB, unit: "MiB")
+        value: result.hostRSSMiB, unit: "MiB",
+        note: "probe process RSS only: VZ guest RAM is not attributed to the process, "
+          + "so this is not E2")
       recorder.recordSingle(
         metric: "PROBE_B.raw_ssh", driver: "raw-vz", workload: result.variant,
         value: result.sshOpen ? 1 : 0, unit: "bool",
-        note: "TCP 22 on \(result.guestIP ?? "unknown guest IP")")
+        note: "password login succeeded on \(result.guestIP ?? "unknown guest IP")")
+      if let sshSeconds = result.sshSeconds {
+        recorder.recordSingle(
+          metric: "PROBE_B.raw_ssh_ready", driver: "raw-vz", workload: result.variant,
+          value: sshSeconds, unit: "s",
+          note: "from VZ start to a successful SSH login; guest \(result.guestVersion)")
+      }
+      recorder.recordSingle(
+        metric: "PROBE_B.raw_windowserver", driver: "raw-vz", workload: result.variant,
+        value: result.windowServerPID == nil ? 0 : 1, unit: "bool",
+        note: "pgrep over SSH; pid=\(result.windowServerPID.map(String.init) ?? "none")")
+      recorder.recordSingle(
+        metric: "PROBE_B.raw_loginwindow", driver: "raw-vz", workload: result.variant,
+        value: result.loginwindowPID == nil ? 0 : 1, unit: "bool",
+        note: "pgrep over SSH; pid=\(result.loginwindowPID.map(String.init) ?? "none")")
       recorder.recordSingle(
         metric: "PROBE_B.raw_windowserver_log", driver: "raw-vz", workload: result.variant,
         value: Double(result.logWindowServerMentions), unit: "count",
@@ -200,6 +224,7 @@ struct PacaMain {
           [--density 4,8] [--fixture <git-repo>] [--run-id <id>]
       paca bench probe-a --base <tart-vm> [--samples N]   # state save/restore
       paca bench probe-b --base <tart-vm> [--samples N]   # headless (tart)
+      paca bench probe-cap --base <tart-vm>                # concurrent-VM cap
       paca bench raw-headless --vm <tart-vm> [--seconds N] [--graphics]
       paca bench raw-restore --vm <tart-vm> [--boot-seconds N] [--cycles N]
 

@@ -1,0 +1,14 @@
+run_id,metric,driver,workload,index,value,unit
+m0-a-raw-restore,PROBE_A.raw_supported,raw-vz,raw-vz-graphics,0,1.000000,bool
+m0-a-raw-restore,PROBE_A.raw_save,raw-vz,raw-vz-graphics,0,4.087101,s
+m0-a-raw-restore,PROBE_A.raw_state_bytes,raw-vz,raw-vz-graphics,0,2960191488.000000,B
+m0-a-raw-restore,PROBE_A.raw_restore,raw-vz,raw-vz-graphics,0,4.242959,s
+m0-a-raw-restore,PROBE_A.raw_restore,raw-vz,raw-vz-graphics,1,3.554445,s
+m0-a-raw-restore,PROBE_A.raw_restore,raw-vz,raw-vz-graphics,2,3.558658,s
+m0-a-raw-restore,PROBE_A.raw_restore,raw-vz,raw-vz-graphics,3,3.554119,s
+m0-a-raw-restore,PROBE_A.raw_restore,raw-vz,raw-vz-graphics,4,3.557777,s
+m0-a-raw-restore,PROBE_A.raw_resume,raw-vz,raw-vz-graphics,0,0.578932,s
+m0-a-raw-restore,PROBE_A.raw_resume,raw-vz,raw-vz-graphics,1,0.573831,s
+m0-a-raw-restore,PROBE_A.raw_resume,raw-vz,raw-vz-graphics,2,0.575185,s
+m0-a-raw-restore,PROBE_A.raw_resume,raw-vz,raw-vz-graphics,3,0.570930,s
+m0-a-raw-restore,PROBE_A.raw_resume,raw-vz,raw-vz-graphics,4,0.569908,s

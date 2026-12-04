@@ -1,0 +1,4 @@
+run_id,metric,driver,workload,unit,n,p50,p95,min,max,machine_id,chip,cores,ram_gib,macos_version,macos_build,guest_image,tart_version,harness_rev,started_at,note
+m0-a-e4,E4.clone_bytes,tart,clonefile,B,3,373309440,377065882,353783808,377483264,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:23:01Z,volume free-space drop measured with df on the tart home volume
+m0-a-e4,E4.warm_bytes,tart,clone+idle boot,B,3,32530432,46442906,18214912,47988736,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:23:01Z,free-space drop between clone and idle boot+stop
+m0-a-e4,E4.base_bytes,tart,tahoe-base,B,1,32677560320,32677560320,32677560320,32677560320,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:23:01Z,"du of the base VM directory, shared extents included"

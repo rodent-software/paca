@@ -35,6 +35,10 @@ public enum RawVZ {
     public var serialTail: String
     public var guestIP: String?
     public var sshOpen: Bool
+    public var sshSeconds: Double?
+    public var windowServerPID: Int?
+    public var loginwindowPID: Int?
+    public var guestVersion: String
     public var logWindowServerMentions: Int
     public var guestLogExcerpt: String
   }
@@ -136,11 +140,17 @@ public enum RawVZ {
     }
 
     if let serialLog {
-      FileManager.default.createFile(atPath: serialLog.path, contents: nil)
+      if !FileManager.default.fileExists(atPath: serialLog.path) {
+        FileManager.default.createFile(atPath: serialLog.path, contents: nil)
+      }
       let writer = try FileHandle(forWritingTo: serialLog)
+      writer.seekToEndOfFile()
       let serial = VZVirtioConsoleDeviceSerialPortConfiguration()
+      guard let reader = FileHandle(forReadingAtPath: "/dev/null") else {
+        throw RawVZError.invalid("could not open /dev/null for the serial port")
+      }
       serial.attachment = VZFileHandleSerialPortAttachment(
-        fileHandleForReading: FileHandle.nullDevice, fileHandleForWriting: writer)
+        fileHandleForReading: reader, fileHandleForWriting: writer)
       configuration.serialPorts = [serial]
     }
 
@@ -164,24 +174,43 @@ public enum RawVZ {
     try await vm.start()
 
     var stateAfter = "running"
+    var guestIP: String?
+    var sshSeconds: Double?
     while Monotonic.now() - started < seconds {
-      try await Task.sleep(nanoseconds: 200_000_000)
+      try await Task.sleep(nanoseconds: 2_000_000_000)
       if vm.state != .running {
         stateAfter = String(describing: vm.state)
         break
       }
+      if guestIP == nil {
+        guestIP = findGuestIP(mac: try load(vmDirectory).0.macAddress)
+      }
+      if let ip = guestIP, tcpOpen(ip, port: 22, timeout: 2) {
+        sshSeconds = Monotonic.now() - started
+        break
+      }
+    }
+
+    // With SSH up, the guest is in userspace and the WindowServer question can
+    // be answered directly instead of inferred from logs.
+    var probe = SSHProbe(authenticated: false, windowServerPID: nil, loginwindowPID: nil,
+                         guestVersion: "", raw: "")
+    if let ip = guestIP, sshSeconds != nil {
+      // loginwindow/WindowServer come up after sshd; give the guest time to
+      // reach the GUI session before asking.
+      let settle = Double(
+        ProcessInfo.processInfo.environment["PACA_PROBE_SETTLE"] ?? "") ?? 30
+      try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+      probe = sshProbe(ip)
     }
     if vm.state == .running {
-      stateAfter = "running"
+      stateAfter = sshSeconds == nil ? "running-no-ssh" : "running"
       try? await vm.stop()
     }
 
     let serial = (try? String(contentsOf: serialLog, encoding: .utf8)) ?? ""
     let rss = (try? Host.run(["/bin/ps", "-o", "rss=", "-p", String(getpid())]))
-      .flatMap { Double($0.stdout.trimmingCharacters(in: .whitespaces)) } ?? 0
-    let config = try load(vmDirectory).0
-    let guestIP = findGuestIP(mac: config.macAddress)
-    let sshOpen = guestIP.map { tcpOpen($0, port: 22) } ?? false
+      .flatMap { Double($0.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
     let logs = inspectGuestLogs(diskURL: diskURL)
 
     return BootResult(
@@ -196,7 +225,11 @@ public enum RawVZ {
       serialBytes: UInt64(serial.utf8.count),
       serialTail: String(serial.suffix(2000)),
       guestIP: guestIP,
-      sshOpen: sshOpen,
+      sshOpen: sshSeconds != nil,
+      sshSeconds: sshSeconds,
+      windowServerPID: probe.windowServerPID,
+      loginwindowPID: probe.loginwindowPID,
+      guestVersion: probe.guestVersion,
       logWindowServerMentions: logs.windowServerMentions,
       guestLogExcerpt: logs.excerpt
     )
@@ -227,6 +260,7 @@ public enum RawVZ {
     var snapshotBytes: UInt64 = 0
     if booted {
       try await bootVM.pause()
+      try? FileManager.default.removeItem(at: stateURL)
       (_, saveSeconds) = try await Monotonic.measureAsync {
         try await bootVM.saveMachineStateTo(url: stateURL)
       }
@@ -240,8 +274,10 @@ public enum RawVZ {
     if booted {
       for cycle in 1...max(cycles, 1) {
         do {
+          // The restore configuration must match the saved one device for
+          // device, including the serial port.
           let fresh = try makeConfiguration(
-            vmDirectory: vmDirectory, graphics: true, serialLog: nil)
+            vmDirectory: vmDirectory, graphics: true, serialLog: serialLog)
           let vm = VZVirtualMachine(configuration: fresh, queue: .main)
           let (_, restoreSeconds) = try await Monotonic.measureAsync {
             try await vm.restoreMachineStateFrom(url: stateURL)
@@ -280,19 +316,93 @@ public enum RawVZ {
     return (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
   }
 
+  public struct SSHProbe {
+    public var authenticated: Bool
+    public var windowServerPID: Int?
+    public var loginwindowPID: Int?
+    public var guestVersion: String
+    public var raw: String
+  }
+
+  /// Logs into the guest as the image's default admin account and asks whether
+  /// WindowServer/loginwindow are running. Probe-only: the M1 agent replaces it.
+  public static func sshProbe(_ host: String, password: String? = nil) -> SSHProbe {
+    let password = password ?? ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"] ?? "admin"
+    let script = """
+      set timeout 30
+      set ip [lindex $argv 0]
+      set cmd [lindex $argv 1]
+      spawn ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o PreferredAuthentications=password -o PubkeyAuthentication=no admin@$ip $cmd
+      expect {
+        -re "(P|p)assword:" { send "\(password)\r"; exp_continue }
+        -re "(P|p)ermission denied" { puts "PACA_AUTH_FAILED"; exit 2 }
+        timeout { puts "PACA_TIMEOUT"; exit 3 }
+        eof
+      }
+      """
+    let command = "echo PACA_BEGIN; pgrep -x WindowServer; echo PACA_SEP; "
+      + "pgrep -x loginwindow; echo PACA_SEP; sw_vers -productVersion; echo PACA_END"
+    let scriptURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-ssh-\(UUID().uuidString).exp")
+    defer { try? FileManager.default.removeItem(at: scriptURL) }
+    guard (try? script.write(to: scriptURL, atomically: true, encoding: .utf8)) != nil else {
+      return SSHProbe(authenticated: false, windowServerPID: nil, loginwindowPID: nil,
+                      guestVersion: "", raw: "could not write expect script")
+    }
+    guard let result = try? Host.run(
+      ["/usr/bin/expect", "-f", scriptURL.path, host, command], timeout: 60) else {
+      return SSHProbe(authenticated: false, windowServerPID: nil, loginwindowPID: nil,
+                      guestVersion: "", raw: "expect failed")
+    }
+    let text = result.stdout
+    // The command line itself is echoed by expect and contains the markers, so
+    // the real output is after the last PACA_BEGIN.
+    guard let begin = text.range(of: "PACA_BEGIN", options: .backwards),
+          let end = text.range(of: "PACA_END", options: .backwards),
+          begin.upperBound < end.lowerBound else {
+      return SSHProbe(authenticated: false, windowServerPID: nil, loginwindowPID: nil,
+                      guestVersion: "", raw: String(text.suffix(500)))
+    }
+    let body = String(text[begin.upperBound..<end.lowerBound])
+    let parts = body.components(separatedBy: "PACA_SEP")
+    func pid(_ part: String?) -> Int? {
+      guard let part else { return nil }
+      let digits = part.trimmingCharacters(in: .whitespacesAndNewlines)
+      return Int(digits)
+    }
+    if body.contains("echo PACA_BEGIN") {
+      return SSHProbe(authenticated: false, windowServerPID: nil, loginwindowPID: nil,
+                      guestVersion: "", raw: "marker parsing failed")
+    }
+    let version = parts.count > 2
+      ? parts[2].trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first
+        .map(String.init) ?? "" : ""
+    return SSHProbe(
+      authenticated: true,
+      windowServerPID: pid(parts.first),
+      loginwindowPID: pid(parts.count > 1 ? parts[1] : nil),
+      guestVersion: version,
+      raw: String(body.suffix(500)))
+  }
+
   /// Finds the guest's NAT address by MAC using the DHCP lease database, falling
   /// back to the host ARP cache. This is how tart finds `tart ip` too.
   public static func findGuestIP(mac: String) -> String? {
-    let hex = mac.replacingOccurrences(of: ":", with: "").lowercased()
-    if let leases = try? String(
-      contentsOfFile: "/var/db/dhcpd_leases", encoding: .utf8) {
+    let wanted = mac.lowercased().replacingOccurrences(of: ":", with: "")
+    // The lease database appends, so the last match is the most recent boot.
+    if let leases = try? String(contentsOfFile: "/var/db/dhcpd_leases", encoding: .utf8) {
+      var found: String?
       for block in leases.components(separatedBy: "}") {
         let fields = block.components(separatedBy: "\n")
         let hw = fields.first { $0.contains("hw_address=") } ?? ""
         let ip = fields.first { $0.contains("ip_address=") } ?? ""
+        let hardware = hw.replacingOccurrences(of: ":", with: "")
+          .replacingOccurrences(of: " ", with: "").lowercased()
         guard let ipValue = ip.split(separator: "=").last.map(String.init) else { continue }
-        if hw.lowercased().contains(hex) { return ipValue }
+        if hardware.contains(wanted) { found = ipValue }
       }
+      if let found { return found }
     }
     let arp = (try? Host.run(["/usr/sbin/arp", "-an"]))?.stdout ?? ""
     for line in arp.split(separator: "\n") where line.lowercased().contains(mac.lowercased()) {

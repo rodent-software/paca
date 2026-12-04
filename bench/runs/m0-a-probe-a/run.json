@@ -1,0 +1,34 @@
+{
+  "arguments" : [
+    "./.build/release/paca",
+    "bench",
+    "probe-a",
+    "--base",
+    "tahoe-base",
+    "--samples",
+    "10",
+    "--run-id",
+    "m0-a-probe-a"
+  ],
+  "guestImage" : "tahoe-base",
+  "guestOS" : "26.6.2 25G83",
+  "machine" : {
+    "chip" : "Apple M1 Pro",
+    "cores" : 10,
+    "harnessDirty" : true,
+    "harnessRevision" : "e94d126-dirty",
+    "hostname" : "Keenans-Mac-mini.local",
+    "macOSBuild" : "25G83",
+    "macOSVersion" : "26.6.2",
+    "memoryBytes" : 34359738368,
+    "model" : "MacBookPro18,1",
+    "swiftVersion" : "Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)",
+    "tartVersion" : "2.42.0"
+  },
+  "notes" : [
+    "probe A baseline: hostname=Manageds-Virtual-Machine.local clock_skew=0.935s boottime={ sec = 1796407638, usec = 974868 } Fri Dec  4 18:07:18 2026 dns=name: localhost ipv6_address: ::1 keychain=Keychain \"<NULL>\" no-timeout",
+    "probe A after first restore: hostname=Manageds-Virtual-Machine.local clock_skew=0.265s boottime={ sec = 1796407649, usec = 421916 } Fri Dec  4 18:07:29 2026 dns=name: localhost ipv6_address: ::1 keychain=Keychain \"<NULL>\" no-timeout"
+  ],
+  "runID" : "m0-a-probe-a",
+  "startedAt" : "2026-12-04T18:07:18Z"
+}

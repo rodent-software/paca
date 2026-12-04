@@ -1,0 +1,33 @@
+{
+  "arguments" : [
+    "./.build/release/paca",
+    "bench",
+    "raw-headless",
+    "--vm",
+    "paca-raw-nog2",
+    "--seconds",
+    "300",
+    "--run-id",
+    "m0-a-raw-nographics"
+  ],
+  "guestImage" : "paca-raw-nog2",
+  "guestOS" : "",
+  "machine" : {
+    "chip" : "Apple M1 Pro",
+    "cores" : 10,
+    "harnessDirty" : true,
+    "harnessRevision" : "e94d126-dirty",
+    "hostname" : "Keenans-Mac-mini.local",
+    "macOSBuild" : "25G83",
+    "macOSVersion" : "26.6.2",
+    "memoryBytes" : 34359738368,
+    "model" : "MacBookPro18,1",
+    "swiftVersion" : "Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)",
+    "tartVersion" : "2.42.0"
+  },
+  "notes" : [
+
+  ],
+  "runID" : "m0-a-raw-nographics",
+  "startedAt" : "2026-12-04T18:42:34Z"
+}

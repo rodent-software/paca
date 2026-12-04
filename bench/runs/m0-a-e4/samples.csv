@@ -1,0 +1,8 @@
+run_id,metric,driver,workload,index,value,unit
+m0-a-e4,E4.clone_bytes,tart,clonefile,0,377483264.000000,B
+m0-a-e4,E4.clone_bytes,tart,clonefile,1,373309440.000000,B
+m0-a-e4,E4.clone_bytes,tart,clonefile,2,353783808.000000,B
+m0-a-e4,E4.warm_bytes,tart,clone+idle boot,0,18214912.000000,B
+m0-a-e4,E4.warm_bytes,tart,clone+idle boot,1,32530432.000000,B
+m0-a-e4,E4.warm_bytes,tart,clone+idle boot,2,47988736.000000,B
+m0-a-e4,E4.base_bytes,tart,tahoe-base,0,32677560320.000000,B

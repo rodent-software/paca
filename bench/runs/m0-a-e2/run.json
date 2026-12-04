@@ -1,0 +1,35 @@
+{
+  "arguments" : [
+    "./.build/release/paca",
+    "bench",
+    "e2",
+    "--base",
+    "tahoe-base",
+    "--samples",
+    "3",
+    "--run-id",
+    "m0-a-e2"
+  ],
+  "guestImage" : "tahoe-base",
+  "guestOS" : "26.6.2 25G83",
+  "machine" : {
+    "chip" : "Apple M1 Pro",
+    "cores" : 10,
+    "harnessDirty" : true,
+    "harnessRevision" : "e94d126-dirty",
+    "hostname" : "Keenans-Mac-mini.local",
+    "macOSBuild" : "25G83",
+    "macOSVersion" : "26.6.2",
+    "memoryBytes" : 34359738368,
+    "model" : "MacBookPro18,1",
+    "swiftVersion" : "Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)",
+    "tartVersion" : "2.42.0"
+  },
+  "notes" : [
+    "E2 sample: before available=8515MiB wired=2452MiB compressed=1288MiB; after available=117.12MiB wired=2571MiB compressed=1287MiB; guest 7685 MiB",
+    "E2 sample: before available=9343MiB wired=2462MiB compressed=1287MiB; after available=221.39MiB wired=2598MiB compressed=1287MiB; guest 7576 MiB",
+    "E2 sample: before available=9333MiB wired=2463MiB compressed=1287MiB; after available=209.98MiB wired=2508MiB compressed=1287MiB; guest 8107 MiB"
+  ],
+  "runID" : "m0-a-e2",
+  "startedAt" : "2026-12-04T18:17:29Z"
+}

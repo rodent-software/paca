@@ -4,6 +4,10 @@ Baselines for the metrics in [#1](https://rodent.software/paca/issues/01M910XQTM
 No product code lives here: the harness measures `tart` (and, for probes, raw
 `Virtualization.framework`) so that later milestones have something to beat.
 
+The first baseline table, with verdicts against the #1 targets, is
+[`RESULTS.md`](RESULTS.md). The probes that gate the scope live in
+[`probes/`](probes/).
+
 ## Pinned machine
 
 Every CSV row carries the machine, so a result is never detached from the box it

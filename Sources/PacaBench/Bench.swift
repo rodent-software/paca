@@ -133,40 +133,131 @@ public enum Bench {
 
   // MARK: - E2
 
+  /// Host-wide memory state from `vm_stat`. VZ guest RAM does not appear in the
+  /// tart process's RSS (it is not attributable to the process), so E2 has to be
+  /// a host-wide delta around a boot.
+  struct HostMemory {
+    var availableMiB: Double  // free + speculative pages
+    var wiredMiB: Double
+    var compressedMiB: Double
+
+    var description: String {
+      "available=\(Format.number(availableMiB))MiB wired=\(Format.number(wiredMiB))MiB "
+        + "compressed=\(Format.number(compressedMiB))MiB"
+    }
+  }
+
+  static func hostMemory() throws -> HostMemory {
+    let result = try Host.run(["/usr/bin/vm_stat"])
+    guard result.succeeded else { throw HostError.commandFailed(result) }
+    var pageSize = 16384.0
+    var free = 0.0
+    var speculative = 0.0
+    var wired = 0.0
+    var compressed = 0.0
+    for line in result.stdout.split(separator: "\n") {
+      if line.contains("page size of ") {
+        let rest = line[line.range(of: "page size of ")!.upperBound...]
+        pageSize = Double(rest.prefix { $0.isNumber }) ?? pageSize
+      }
+      func value() -> Double {
+        let digits = line.drop { !$0.isNumber }.prefix { $0.isNumber }
+        return Double(digits) ?? 0
+      }
+      if line.hasPrefix("Pages free:") { free = value() }
+      if line.hasPrefix("Pages speculative:") { speculative = value() }
+      if line.hasPrefix("Pages wired down:") { wired = value() }
+      if line.hasPrefix("Pages occupied by compressor:") { compressed = value() }
+    }
+    let scale = pageSize / mebibyte
+    return HostMemory(
+      availableMiB: (free + speculative) * scale,
+      wiredMiB: wired * scale,
+      compressedMiB: compressed * scale)
+  }
+
+  /// Median of three samples taken a second apart, to damp unrelated host noise.
+  static func hostMemorySettled() throws -> HostMemory {
+    var samples: [HostMemory] = []
+    for index in 0..<3 {
+      if index > 0 { Thread.sleep(forTimeInterval: 1) }
+      samples.append(try hostMemory())
+    }
+    return HostMemory(
+      availableMiB: Summary(samples.map(\.availableMiB)).p50,
+      wiredMiB: Summary(samples.map(\.wiredMiB)).p50,
+      compressedMiB: Summary(samples.map(\.compressedMiB)).p50)
+  }
+
+  static func configuredMemoryMiB(_ base: String) -> Double? {
+    let url = Tart.vmDirectory(base).appendingPathComponent("config.json")
+    guard let data = try? Data(contentsOf: url),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let bytes = object["memorySize"] as? NSNumber else { return nil }
+    return bytes.doubleValue / mebibyte
+  }
+
   public static func e2(_ recorder: Recorder, _ options: BenchOptions) throws {
-    var hostRSS: [Double] = []
+    var hostDelta: [Double] = []
     var guestResident: [Double] = []
     var overhead: [Double] = []
+    var overheadVsUsed: [Double] = []
+    let configured = Double(options.guestMemoryMB ?? 0) > 0
+      ? Double(options.guestMemoryMB!) : configuredMemoryMiB(options.base)
 
     for _ in 0..<options.samples {
+      Thread.sleep(forTimeInterval: 5)
+      _ = try? Host.run(["/bin/sync"])
+      let before = try hostMemorySettled()
+
       let cold = try coldBoot(recorder, options, prefix: "e2")
       defer { Tart.destroy(cold.name, process: cold.process) }
       Thread.sleep(forTimeInterval: 10)
-
-      let rss = try hostRSSMiB(pid: cold.process.processIdentifier)
+      let after = try hostMemorySettled()
       let guest = try guestResidentMiB(cold.name)
-      hostRSS.append(rss)
+      let delta = before.availableMiB - after.availableMiB
+
+      hostDelta.append(delta)
       guestResident.append(guest)
-      overhead.append(rss - guest)
-      print("E2 sample: host \(Format.number(rss)) MiB, guest \(Format.number(guest)) MiB, "
-        + "overhead \(Format.number(rss - guest)) MiB")
+      if let configured {
+        overhead.append(delta - configured)
+        overheadVsUsed.append(delta - guest)
+      }
+      print("E2 sample: host delta \(Format.number(delta)) MiB "
+        + "(configured \(configured.map(Format.number) ?? "?")) MiB, "
+        + "guest resident \(Format.number(guest)) MiB")
+      if delta < 0 {
+        recorder.note("E2: host available memory rose during a boot; host was busy")
+      }
+      recorder.note(
+        "E2 sample: before \(before.description); after \(after.description); "
+          + "guest \(Format.number(guest)) MiB")
     }
 
     recorder.record(
-      metric: "E2.host_rss", driver: "tart", workload: "idle", samples: hostRSS, unit: "MiB",
-      note: "ps rss of the tart process 10 s after the guest agent is ready")
+      metric: "E2.host_delta", driver: "tart", workload: "idle",
+      samples: hostDelta, unit: "MiB",
+      note: "host vm_stat free+speculative drop across clone+boot+10s idle; VZ guest RAM "
+        + "is not in the tart process RSS")
     recorder.record(
-      metric: "E2.guest_resident", driver: "tart", workload: "idle", samples: guestResident,
-      unit: "MiB",
-      note: "guest vm_stat: active+inactive+speculative+wired+compressor pages")
-    recorder.record(
-      metric: "E2.overhead", driver: "tart", workload: "idle", samples: overhead, unit: "MiB",
-      note: "host rss minus guest resident; negative means not all guest pages are resident")
+      metric: "E2.guest_resident", driver: "tart", workload: "idle",
+      samples: guestResident, unit: "MiB",
+      note: "guest vm_stat: active+inactive+speculative+wired+compressor")
+    if !overhead.isEmpty {
+      recorder.record(
+        metric: "E2.overhead", driver: "tart", workload: "idle", samples: overhead, unit: "MiB",
+        note: "host delta minus configured guest RAM (\(Format.number(configured ?? 0)) MiB); "
+          + "the #1 target is <= 300 MiB")
+      recorder.record(
+        metric: "E2.overhead_vs_used", driver: "tart", workload: "idle",
+        samples: overheadVsUsed, unit: "MiB",
+        note: "host delta minus guest-reported resident pages")
+    }
   }
 
   static func hostRSSMiB(pid: Int32) throws -> Double {
     let result = try Host.run(["/bin/ps", "-o", "rss=", "-p", String(pid)])
-    guard result.succeeded, let kib = Double(result.stdout.trimmingCharacters(in: .whitespaces)) else {
+    guard result.succeeded, let kib = Double(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) else {
       throw HostError.commandFailed(result)
     }
     return kib / 1024
@@ -273,6 +364,14 @@ public enum Bench {
 
   public static func e3(_ recorder: Recorder, _ options: BenchOptions) throws {
     for level in options.densityLevels {
+      // macOS guests are capped by Apple's license (observed: 2 concurrent VMs
+      // on this host, while Linux guests run 3+). A stray VM would silently
+      // turn a density sample into a limit failure.
+      let running = try Tart.list().filter { $0.Running }.map(\.Name)
+      if !running.isEmpty {
+        throw HostError.invalid(
+          "E3 needs an otherwise idle host; VMs already running: \(running.joined(separator: ", "))")
+      }
       var boots: [Double] = []
       var processes: [(String, Process, Double)] = []
       do {
