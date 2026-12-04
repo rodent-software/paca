@@ -15,5 +15,11 @@ let package = Package(
       path: "Sources/PacaBench",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
+    .testTarget(
+      name: "PacaBenchTests",
+      dependencies: ["PacaBench"],
+      path: "Tests/PacaBenchTests",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
   ]
 )

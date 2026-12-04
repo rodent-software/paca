@@ -51,6 +51,26 @@ struct PacaMain {
       return
     }
 
+    // Validates recorder/CSV plumbing without touching a VM. Used by CI and when
+    // the harness itself changes.
+    if command == "selftest" {
+      let recorder = try Recorder(guestImage: "selftest")
+      recorder.record(
+        metric: "SELFTEST", driver: "none", workload: "synthetic",
+        samples: (1...20).map { Double($0) / 10 }, unit: "s", note: "plumbing only")
+      recorder.recordSingle(
+        metric: "SELFTEST.single", driver: "none", value: 0.5, unit: "s")
+      try recorder.flush()
+      let csv = try String(
+        contentsOf: recorder.directory.appendingPathComponent("results.csv"), encoding: .utf8)
+      guard csv.contains("SELFTEST"), csv.contains("1.050") else {
+        throw HostError.invalid("selftest: unexpected CSV:\n\(csv)")
+      }
+      try FileManager.default.removeItem(at: recorder.directory)
+      print("selftest ok")
+      return
+    }
+
     switch command {
     case "e1", "e2", "e3", "e4", "e5", "all", "probe-a", "probe-b":
       let base = try arguments.required("base")
@@ -95,8 +115,20 @@ struct PacaMain {
       recorder.recordSingle(
         metric: "PROBE_B.raw_host_rss", driver: "raw-vz", workload: result.variant,
         value: result.hostRSSMiB, unit: "MiB")
+      recorder.recordSingle(
+        metric: "PROBE_B.raw_ssh", driver: "raw-vz", workload: result.variant,
+        value: result.sshOpen ? 1 : 0, unit: "bool",
+        note: "TCP 22 on \(result.guestIP ?? "unknown guest IP")")
+      recorder.recordSingle(
+        metric: "PROBE_B.raw_windowserver_log", driver: "raw-vz", workload: result.variant,
+        value: Double(result.logWindowServerMentions), unit: "count",
+        note: "WindowServer mentions in /var/log/system.log after a forced stop; "
+          + "unified log not readable off-host")
       if !result.serialTail.isEmpty {
         recorder.note("raw-headless serial tail: \(result.serialTail.prefix(500))")
+      }
+      if !result.guestLogExcerpt.isEmpty {
+        recorder.note("raw-headless guest log excerpt: \(result.guestLogExcerpt.prefix(500))")
       }
       try recorder.flush()
       print(recorder.table())

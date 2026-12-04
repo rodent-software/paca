@@ -33,6 +33,10 @@ public enum RawVZ {
     public var diskBytesAfter: UInt64
     public var serialBytes: UInt64
     public var serialTail: String
+    public var guestIP: String?
+    public var sshOpen: Bool
+    public var logWindowServerMentions: Int
+    public var guestLogExcerpt: String
   }
 
   public struct RestoreResult: Codable {
@@ -175,6 +179,10 @@ public enum RawVZ {
     let serial = (try? String(contentsOf: serialLog, encoding: .utf8)) ?? ""
     let rss = (try? Host.run(["/bin/ps", "-o", "rss=", "-p", String(getpid())]))
       .flatMap { Double($0.stdout.trimmingCharacters(in: .whitespaces)) } ?? 0
+    let config = try load(vmDirectory).0
+    let guestIP = findGuestIP(mac: config.macAddress)
+    let sshOpen = guestIP.map { tcpOpen($0, port: 22) } ?? false
+    let logs = inspectGuestLogs(diskURL: diskURL)
 
     return BootResult(
       variant: graphics ? "graphics-attached" : "no-graphics",
@@ -186,7 +194,11 @@ public enum RawVZ {
       diskBytesBefore: diskBefore,
       diskBytesAfter: allocatedBytes(diskURL),
       serialBytes: UInt64(serial.utf8.count),
-      serialTail: String(serial.suffix(2000))
+      serialTail: String(serial.suffix(2000)),
+      guestIP: guestIP,
+      sshOpen: sshOpen,
+      logWindowServerMentions: logs.windowServerMentions,
+      guestLogExcerpt: logs.excerpt
     )
   }
 
@@ -262,8 +274,68 @@ public enum RawVZ {
   }
 
   static func allocatedBytes(_ url: URL) -> UInt64 {
+    let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey])
+    if let allocated = values?.totalFileAllocatedSize { return UInt64(allocated) }
     let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
     return (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
+  }
+
+  /// Finds the guest's NAT address by MAC using the DHCP lease database, falling
+  /// back to the host ARP cache. This is how tart finds `tart ip` too.
+  public static func findGuestIP(mac: String) -> String? {
+    let hex = mac.replacingOccurrences(of: ":", with: "").lowercased()
+    if let leases = try? String(
+      contentsOfFile: "/var/db/dhcpd_leases", encoding: .utf8) {
+      for block in leases.components(separatedBy: "}") {
+        let fields = block.components(separatedBy: "\n")
+        let hw = fields.first { $0.contains("hw_address=") } ?? ""
+        let ip = fields.first { $0.contains("ip_address=") } ?? ""
+        guard let ipValue = ip.split(separator: "=").last.map(String.init) else { continue }
+        if hw.lowercased().contains(hex) { return ipValue }
+      }
+    }
+    let arp = (try? Host.run(["/usr/sbin/arp", "-an"]))?.stdout ?? ""
+    for line in arp.split(separator: "\n") where line.lowercased().contains(mac.lowercased()) {
+      if let open = line.firstIndex(of: "("), let close = line.firstIndex(of: ")") {
+        return String(line[line.index(after: open)..<close])
+      }
+    }
+    return nil
+  }
+
+  public static func tcpOpen(_ host: String, port: Int, timeout: Double = 3) -> Bool {
+    let result = try? Host.run(
+      ["/usr/bin/nc", "-z", "-G", String(Int(timeout)), host, String(port)],
+      timeout: timeout + 2)
+    return result?.succeeded ?? false
+  }
+
+  /// Mounts the (stopped) guest disk read-only and looks for evidence in the
+  /// legacy system log. Unified logging lives in tracev3 stores that cannot be
+  /// decoded off-host, so absence of a mention is not evidence of absence.
+  public static func inspectGuestLogs(diskURL: URL) -> (windowServerMentions: Int, excerpt: String) {
+    let mount = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-guest-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+    defer {
+      _ = try? Host.run(["/usr/bin/hdiutil", "detach", mount.path, "-force"], timeout: 60)
+      try? FileManager.default.removeItem(at: mount)
+    }
+
+    let attach = try? Host.run(
+      ["/usr/bin/hdiutil", "attach", "-readonly", "-noverify", "-noautoopen",
+       "-mountpoint", mount.path, diskURL.path],
+      timeout: 120)
+    guard let attach, attach.succeeded else { return (0, "") }
+
+    let systemLog = mount.appendingPathComponent("var/log/system.log")
+    let text = (try? String(contentsOf: systemLog, encoding: .utf8)) ?? ""
+    let mentions = text.components(separatedBy: "WindowServer").count - 1
+    let excerpt = text.split(separator: "\n")
+      .filter { $0.contains("WindowServer") || $0.contains("loginwindow") }
+      .suffix(20)
+      .joined(separator: "\n")
+    return (mentions, String(excerpt.suffix(2000)))
   }
 }
 
