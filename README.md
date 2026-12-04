@@ -18,11 +18,18 @@ regression signal, not a claim.
 | | Milestone | Exit criterion |
 |---|---|---|
 | R0 | Image in, command out: resolve/pull OCI images, `run <ref> -- cmd` | Real registry image pulled by digest, exit status propagated |
+
 | R1 | Own guest agent over vsock (no tart components) | Agent runs from a Paca-prepared image |
 | R2 | Lifecycle: ephemeral runs, `exec`, env, signals, cleanup | Start/exec/kill/delete leaves nothing behind |
 | R3 | I/O and networking: copy-in default, opt-in shares, ports | Working tree in, build, results out |
 | R4 | The OCI contract: image compatibility vs runtime-spec, decided and prototyped | Documented, tested contract used outside the repo |
 | R5 | Distribution: pull/push with auth and digest pinning | An image round-trips to another machine by digest |
+
+R0 status: `paca image resolve|pull|list` works. A tart-compatible OCI image is
+pulled, digest-verified and assembled into a runnable VM directory; the
+assembled Ubuntu 24.04 image boots and answers `tart exec` under tart, which
+validates the format. Still missing for R0: a guest agent of our own and
+`paca run`, plus macOS-image validation (same media types, larger download).
 
 The efficiency-first framing and its E1–E5 targets are retired. The harness in
 [`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)

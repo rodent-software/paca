@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Platform: Decodable, Equatable, CustomStringConvertible {
+public struct Platform: Codable, Equatable, CustomStringConvertible {
   public var architecture: String
   public var os: String
   public var variant: String?
@@ -12,30 +12,33 @@ public struct Platform: Decodable, Equatable, CustomStringConvertible {
   }
 }
 
-public struct ManifestDescriptor: Decodable, Equatable {
+public struct ManifestDescriptor: Codable, Equatable {
   public var mediaType: String
   public var digest: String
   public var size: Int
   public var platform: Platform?
+  public var annotations: [String: String]?
 }
 
-public struct ManifestIndex: Decodable {
+public struct ManifestIndex: Codable {
   public var schemaVersion: Int?
   public var mediaType: String?
   public var manifests: [ManifestDescriptor]
 }
 
-public struct ImageManifest: Decodable {
-  public struct Descriptor: Decodable, Equatable {
+public struct ImageManifest: Codable {
+  public struct Descriptor: Codable, Equatable {
     public var mediaType: String
     public var digest: String
     public var size: Int
+    public var annotations: [String: String]?
   }
 
   public var schemaVersion: Int?
   public var mediaType: String?
   public var config: Descriptor?
   public var layers: [Descriptor]?
+  public var annotations: [String: String]?
 }
 
 public struct ResolvedImage {
@@ -155,42 +158,96 @@ public final class RegistryClient {
     let url = URL(string: "https://\(self.reference.apiHost)/v2/\(self.reference.repository)/manifests/\(reference)")!
     var request = URLRequest(url: url)
     request.setValue(Self.manifestAccept, forHTTPHeaderField: "Accept")
-    if let token {
-      request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-    }
-
-    var data: Data
-    var response: URLResponse
-    (data, response) = try await session.data(for: request)
-    guard var http = response as? HTTPURLResponse else {
-      throw RegistryError.invalidManifest("non-HTTP response from \(url.absoluteString)")
-    }
-
-    if http.statusCode == 401 {
-      let header = http.value(forHTTPHeaderField: "WWW-Authenticate") ?? ""
-      guard let challenge = AuthChallenge.parse(header), challenge.scheme.lowercased() == "bearer" else {
-        throw RegistryError.invalidAuthChallenge(header)
-      }
-      let freshToken = try await fetchToken(challenge)
-      token = freshToken
-      var retry = request
-      retry.setValue("Bearer \(freshToken)", forHTTPHeaderField: "Authorization")
-      (data, response) = try await session.data(for: retry)
-      guard let retried = response as? HTTPURLResponse else {
-        throw RegistryError.invalidManifest("non-HTTP response from \(url.absoluteString)")
-      }
-      http = retried
-    }
-
+    let (data, http) = try await authorizedData(request)
     guard http.statusCode == 200 else {
-      let body = String(data: data, encoding: .utf8) ?? ""
-      throw RegistryError.unsupportedHTTP(status: http.statusCode, body: body)
+      throw RegistryError.unsupportedHTTP(
+        status: http.statusCode, body: String(data: data, encoding: .utf8) ?? "")
     }
-
     let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "")
       .split(separator: ";").first.map(String.init)?
       .trimmingCharacters(in: .whitespaces) ?? ""
     return (data, contentType)
+  }
+
+  /// Downloads and verifies one blob (config, disk chunk or NVRAM).
+  public func fetchBlob(_ digest: Digest, expectedSize: Int? = nil) async throws -> Data {
+    guard let url = URL(
+      string: "https://\(reference.apiHost)/v2/\(reference.repository)/blobs/\(digest.string)")
+    else {
+      throw RegistryError.invalidManifest("could not build blob URL for \(digest)")
+    }
+    let (fileURL, http) = try await authorizedDownload(URLRequest(url: url))
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    guard http.statusCode == 200 else {
+      let body = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+      throw RegistryError.unsupportedHTTP(status: http.statusCode, body: body)
+    }
+    let actual = try Digest.hashFile(fileURL)
+    guard actual == digest else {
+      throw DigestError.mismatch(expected: digest, actual: actual)
+    }
+    if let expectedSize, expectedSize > 0 {
+      let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+      let size = (attributes[.size] as? NSNumber)?.intValue ?? -1
+      guard size == expectedSize else {
+        throw RegistryError.invalidManifest(
+          "blob \(digest) is \(size) bytes, manifest says \(expectedSize)")
+      }
+    }
+    return try Data(contentsOf: fileURL)
+  }
+
+  private func authorizedData(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    var request = request
+    if let token {
+      request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
+    var (data, response) = try await session.data(for: request)
+    guard var http = response as? HTTPURLResponse else {
+      throw RegistryError.invalidManifest("non-HTTP response from \(request.url?.absoluteString ?? "?")")
+    }
+    if http.statusCode == 401 {
+      let fresh = try await refreshToken(http)
+      request.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+      (data, response) = try await session.data(for: request)
+      guard let retried = response as? HTTPURLResponse else {
+        throw RegistryError.invalidManifest("non-HTTP response on retry")
+      }
+      http = retried
+    }
+    return (data, http)
+  }
+
+  private func authorizedDownload(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+    var request = request
+    if let token {
+      request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
+    var (fileURL, response) = try await session.download(for: request)
+    guard var http = response as? HTTPURLResponse else {
+      throw RegistryError.invalidManifest("non-HTTP response from \(request.url?.absoluteString ?? "?")")
+    }
+    if http.statusCode == 401 {
+      let fresh = try await refreshToken(http)
+      request.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+      (fileURL, response) = try await session.download(for: request)
+      guard let retried = response as? HTTPURLResponse else {
+        throw RegistryError.invalidManifest("non-HTTP response on retry")
+      }
+      http = retried
+    }
+    return (fileURL, http)
+  }
+
+  private func refreshToken(_ response: HTTPURLResponse) async throws -> String {
+    let header = response.value(forHTTPHeaderField: "WWW-Authenticate") ?? ""
+    guard let challenge = AuthChallenge.parse(header),
+          challenge.scheme.lowercased() == "bearer" else {
+      throw RegistryError.invalidAuthChallenge(header)
+    }
+    let fresh = try await fetchToken(challenge)
+    token = fresh
+    return fresh
   }
 
   private func fetchToken(_ challenge: AuthChallenge) async throws -> String {

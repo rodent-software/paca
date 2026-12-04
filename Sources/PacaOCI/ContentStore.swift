@@ -7,17 +7,24 @@ import Foundation
 ///
 /// Blobs are immutable; writing the same bytes twice is a no-op. Writes are
 /// atomic (temporary file in the same directory, then rename).
+/// Where Paca keeps its state: `$PACA_HOME` or `~/.paca`.
+public enum PacaHome {
+  public static var root: URL {
+    if let home = ProcessInfo.processInfo.environment["PACA_HOME"] {
+      return URL(fileURLWithPath: home, isDirectory: true)
+    }
+    return FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".paca", isDirectory: true)
+  }
+
+  public static var store: URL { root.appendingPathComponent("store", isDirectory: true) }
+  public static var vms: URL { root.appendingPathComponent("vms", isDirectory: true) }
+}
+
 public final class ContentStore {
   public let root: URL
 
-  public static var defaultRoot: URL {
-    if let home = ProcessInfo.processInfo.environment["PACA_HOME"] {
-      return URL(fileURLWithPath: home, isDirectory: true)
-        .appendingPathComponent("store", isDirectory: true)
-    }
-    return FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent(".paca/store", isDirectory: true)
-  }
+  public static var defaultRoot: URL { PacaHome.store }
 
   public init(root: URL? = nil) throws {
     self.root = (root ?? Self.defaultRoot).standardizedFileURL

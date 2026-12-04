@@ -228,8 +228,11 @@ struct PacaMain {
       print(imageUsage)
       return
     }
+
+    let homeOverride = arguments.string("home").map { URL(fileURLWithPath: $0, isDirectory: true) }
+    let home = homeOverride ?? PacaHome.root
     let storeRoot = arguments.string("store").map { URL(fileURLWithPath: $0) }
-    let store = try ContentStore(root: storeRoot)
+      ?? home.appendingPathComponent("store", isDirectory: true)
 
     switch subcommand {
     case "help", "--help", "-h":
@@ -240,6 +243,7 @@ struct PacaMain {
         throw HostError.invalid("usage: paca image resolve <reference>")
       }
       let reference = try Reference.parse(text)
+      let store = try ContentStore(root: storeRoot)
       print("reference  \(reference)")
       print("registry   \(reference.apiHost)")
       let resolved = try await RegistryClient(reference: reference).resolve()
@@ -259,7 +263,31 @@ struct PacaMain {
       }
       _ = try store.put(resolved.manifestBytes)
 
+    case "pull":
+      guard let text = arguments.next() else {
+        throw HostError.invalid("usage: paca image pull <reference> [--name <name>]")
+      }
+      let reference = try Reference.parse(text)
+      let store = try ContentStore(root: storeRoot)
+      let client = RegistryClient(reference: reference)
+      print("resolving \(reference)")
+      let resolved = try await client.resolve()
+      print("manifest  \(resolved.digest)")
+      let name = arguments.string("name") ?? ImageNaming.defaultName(for: reference)
+      let vms = home.appendingPathComponent("vms", isDirectory: true)
+      try FileManager.default.createDirectory(at: vms, withIntermediateDirectories: true)
+      let directory = vms.appendingPathComponent(name, isDirectory: true)
+      let blobs = CachingBlobSource(store: store, remote: client)
+      let assembler = ImageAssembler(blobs: blobs)
+      let result = try await assembler.assemble(
+        resolved: resolved, name: name, into: directory, force: arguments.flag("force"))
+      print("pulled    \(result.reference)")
+      print("image     \(result.name) -> \(result.directory)")
+      print("disk      \(result.uncompressedDiskBytes) bytes in \(result.chunkCount) chunks")
+      print("nvram     \(result.nvramBytes) bytes")
+
     case "store":
+      let store = try ContentStore(root: storeRoot)
       let digests = try store.allDigests()
       print("store    \(store.root.path)")
       print("blobs    \(digests.count)")
@@ -270,9 +298,23 @@ struct PacaMain {
       }
 
     case "list":
-      // Placeholder for the image index that R0 adds once layers are pulled.
-      let digests = try store.allDigests()
-      print("no images yet; \(digests.count) blobs in \(store.root.path)")
+      let vms = home.appendingPathComponent("vms", isDirectory: true)
+      let entries = (try? FileManager.default.contentsOfDirectory(
+        at: vms, includingPropertiesForKeys: nil)) ?? []
+      var found = 0
+      for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        let source = entry.appendingPathComponent("source.json")
+        guard let data = try? Data(contentsOf: source),
+              let image = try? JSONDecoder().decode(AssembledImage.self, from: data) else {
+          continue
+        }
+        found += 1
+        print("\(image.name)\t\(image.reference)@\(image.digest.prefix(19))\t"
+          + "\(image.uncompressedDiskBytes) bytes\t\(image.assembledAt)")
+      }
+      if found == 0 {
+        print("no images in \(vms.path)")
+      }
 
     default:
       throw HostError.invalid("unknown image command \(subcommand); see `paca image help`")
@@ -283,13 +325,15 @@ struct PacaMain {
     paca image — OCI image handling (R0)
 
     usage:
+      paca image pull <reference> [--name <name>] [--home <path>] [--store <path>] [--force]
       paca image resolve <reference> [--store <path>]
+      paca image list [--home <path>]
       paca image store [--store <path>]
-      paca image list [--store <path>]
 
-    resolve talks to the registry, verifies the manifest digest, selects the
-    darwin/arm64 manifest from an index, and stores the manifest blob. Layer
-    pulling and `paca run` are the rest of R0.
+    pull resolves the reference, verifies every blob digest, and assembles a
+    tart-compatible VM directory (config.json, disk.img, nvram.bin) under
+    <home>/vms/<name>. Default home is $PACA_HOME or ~/.paca.
+    resolve only fetches the manifest (useful for inspecting an image).
     """
 
   static let usage = """

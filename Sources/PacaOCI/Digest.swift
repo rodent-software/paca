@@ -34,6 +34,20 @@ public struct Digest: Equatable, Hashable, CustomStringConvertible {
   public var string: String { "\(algorithm):\(hex)" }
   public var description: String { string }
 
+  /// Hashes a file without loading it into memory.
+  public static func hashFile(_ url: URL, chunkSize: Int = 4 * 1024 * 1024) throws -> Digest {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    var hasher = SHA256()
+    while true {
+      let data = try handle.read(upToCount: chunkSize) ?? Data()
+      if data.isEmpty { break }
+      hasher.update(data: data)
+    }
+    let hex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    return Digest(algorithm: "sha256", hex: hex)
+  }
+
   public func matches(_ data: Data) -> Bool {
     switch algorithm {
     case "sha256": return Digest.sha256(data) == self

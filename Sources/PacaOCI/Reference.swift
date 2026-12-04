@@ -107,6 +107,18 @@ public struct Reference: Equatable, CustomStringConvertible {
   }
 }
 
+public enum ImageNaming {
+  /// A filesystem-safe local name derived from a reference.
+  public static func defaultName(for reference: Reference) -> String {
+    let last = reference.repository.split(separator: "/").last.map(String.init) ?? "image"
+    let suffix = reference.tag
+      ?? reference.digest.map { String($0.hex.prefix(12)) }
+      ?? "latest"
+    let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+    return String("\(last)-\(suffix)".map { allowed.contains($0) ? $0 : "-" })
+  }
+}
+
 public enum ReferenceError: Error, CustomStringConvertible {
   case empty
   case invalid(String)
