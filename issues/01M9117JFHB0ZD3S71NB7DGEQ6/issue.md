@@ -1,6 +1,6 @@
 ---
 title: "M0 probe A: VZ state save/restore on macOS guests and restore staleness"
-state: open
+state: closed
 author: keenan
 created: 2026-12-04T17:22:02Z
 labels:
