@@ -3,7 +3,7 @@ title: "M0: bench harness, baselines and viability probes"
 state: open
 author: keenan
 base: main
-head: 25d47027688616444e89e364d14da8588ec1de22
+head: e94d126d7d60301d485554bc2daabd9298303750
 head_ref: m0/bench-harness
 created: 2026-12-04T17:28:17Z
 ---
