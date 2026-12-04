@@ -1,5 +1,6 @@
 import Foundation
 import Virtualization
+import PacaSupport
 
 /// Raw `Virtualization.framework` probes. These deliberately bypass tart so the
 /// M0 answers do not depend on tart's configuration choices.

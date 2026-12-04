@@ -25,11 +25,13 @@ regression signal, not a claim.
 | R4 | The OCI contract: image compatibility vs runtime-spec, decided and prototyped | Documented, tested contract used outside the repo |
 | R5 | Distribution: pull/push with auth and digest pinning | An image round-trips to another machine by digest |
 
-R0 status: `paca image resolve|pull|list` works. A tart-compatible OCI image is
-pulled, digest-verified and assembled into a runnable VM directory; the
-assembled Ubuntu 24.04 image boots and answers `tart exec` under tart, which
-validates the format. Still missing for R0: a guest agent of our own and
-`paca run`, plus macOS-image validation (same media types, larger download).
+R0 status: `paca image resolve|pull|list` and `paca run <image> -- <cmd>` work.
+Images are pulled, digest-verified and assembled into a VM directory; runs clone
+the image, boot it with Virtualization.framework (no tart), execute a command and
+propagate its exit status. Ubuntu 24.04 runs in ~7 s end to end and macOS 26 in
+~10 s on the reference host. Command execution currently goes over SSH with the
+image's default account, which is an explicit R0 stopgap; R1 replaces it with
+Paca's own agent over vsock.
 
 The efficiency-first framing and its E1–E5 targets are retired. The harness in
 [`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)

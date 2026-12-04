@@ -1,4 +1,5 @@
 import Foundation
+import PacaSupport
 
 /// Thin, explicit wrapper over the baseline `tart` CLI. Nothing here is product
 /// code: the M0 harness measures tart, it does not reimplement it.

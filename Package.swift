@@ -7,12 +7,24 @@ let package = Package(
   targets: [
     .executableTarget(
       name: "paca",
-      dependencies: ["PacaBench", "PacaOCI"],
+      dependencies: ["PacaBench", "PacaOCI", "PacaRuntime", "PacaSupport"],
       path: "Sources/paca"
     ),
     .target(
+      name: "PacaSupport",
+      path: "Sources/PacaSupport",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .target(
       name: "PacaBench",
+      dependencies: ["PacaSupport"],
       path: "Sources/PacaBench",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .target(
+      name: "PacaRuntime",
+      dependencies: ["PacaSupport", "PacaOCI"],
+      path: "Sources/PacaRuntime",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
     .target(
@@ -22,7 +34,7 @@ let package = Package(
     ),
     .testTarget(
       name: "PacaBenchTests",
-      dependencies: ["PacaBench"],
+      dependencies: ["PacaBench", "PacaSupport"],
       path: "Tests/PacaBenchTests",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
@@ -30,6 +42,12 @@ let package = Package(
       name: "PacaOCITests",
       dependencies: ["PacaOCI"],
       path: "Tests/PacaOCITests",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .testTarget(
+      name: "PacaRuntimeTests",
+      dependencies: ["PacaRuntime", "PacaSupport"],
+      path: "Tests/PacaRuntimeTests",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
   ]

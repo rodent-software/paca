@@ -1,6 +1,8 @@
 import Foundation
 import PacaBench
+import PacaSupport
 import PacaOCI
+import PacaRuntime
 
 @main
 struct PacaMain {
@@ -16,7 +18,7 @@ struct PacaMain {
 
   @MainActor
   static func run() async throws {
-    var arguments = Arguments(Array(CommandLine.arguments.dropFirst()))
+    let arguments = Arguments(Array(CommandLine.arguments.dropFirst()))
 
     guard let area = arguments.next() else {
       print(usage)
@@ -30,6 +32,11 @@ struct PacaMain {
 
     if area == "image" {
       try await imageCommand(arguments)
+      return
+    }
+
+    if area == "run" {
+      try await runCommand(arguments)
       return
     }
 
@@ -321,10 +328,47 @@ struct PacaMain {
     }
   }
 
+  @MainActor
+  static func runCommand(_ arguments: Arguments) async throws {
+    guard let image = arguments.next() else {
+      throw HostError.invalid("usage: paca run <image> [--] <command> [args...]")
+    }
+    let command = arguments.remaining()
+    guard !command.isEmpty else {
+      throw HostError.invalid("usage: paca run \(image) -- <command> [args...]")
+    }
+    let home = arguments.string("home").map { URL(fileURLWithPath: $0, isDirectory: true) }
+      ?? PacaHome.root
+    let explicitPassword = arguments.string("password")
+    let password = explicitPassword
+      ?? ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"]
+      ?? "admin"
+    if explicitPassword == nil,
+       ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"] == nil {
+      FileHandle.standardError.write(Data((
+        "note: using the image's default guest password; --password selects another. "
+          + "SSH exec is a stopgap until Paca's own agent lands.\n").utf8))
+    }
+    let options = RunOptions(
+      image: image,
+      command: command,
+      home: home,
+      user: arguments.string("user") ?? "admin",
+      password: password,
+      timeout: arguments.double("timeout") ?? 600,
+      keep: arguments.flag("keep"),
+      cpuCount: arguments.int("cpu"),
+      memoryMiB: arguments.int("memory"))
+    let status = try await RunSession.run(options)
+    exit(status)
+  }
+
   static let imageUsage = """
     paca image — OCI image handling (R0)
 
     usage:
+      paca run <image> [--] <command> [args...] [--user <user>] [--password <password>]
+          [--timeout <seconds>] [--memory <MiB>] [--cpu <n>] [--home <path>] [--keep]
       paca image pull <reference> [--name <name>] [--home <path>] [--store <path>] [--force]
       paca image resolve <reference> [--store <path>]
       paca image list [--home <path>]
@@ -340,7 +384,8 @@ struct PacaMain {
     paca — macOS OCI runtime (see #6)
 
     usage:
-      paca image resolve|store|list ...
+      paca run <image> [--] <command> [args...]
+      paca image resolve|pull|store|list ...
       paca bench e1|e2|e3|e4|e5|all|probe-a|probe-b|probe-cap|raw-headless|raw-restore ...
       paca bench machine|version|selftest
 
@@ -375,6 +420,10 @@ final class Arguments {
     var index = 0
     while index < values.count {
       let value = values[index]
+      if value == "--" {
+        remaining.append(contentsOf: values[(index + 1)...])
+        break
+      }
       if value.hasPrefix("--") {
         let body = value.dropFirst(2)
         if let equals = body.firstIndex(of: "=") {
@@ -396,6 +445,12 @@ final class Arguments {
   func next() -> String? {
     guard !values.isEmpty else { return nil }
     return values.removeFirst()
+  }
+
+  func remaining() -> [String] {
+    let rest = values
+    values.removeAll()
+    return rest
   }
 
   func string(_ key: String) -> String? { options[key] }

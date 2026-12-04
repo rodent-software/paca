@@ -1,6 +1,7 @@
 import XCTest
 
 @testable import PacaBench
+@testable import PacaSupport
 
 final class StatsTests: XCTestCase {
   func testQuantilesInterpolate() {

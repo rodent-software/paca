@@ -1,0 +1,168 @@
+import Foundation
+import XCTest
+
+@testable import PacaRuntime
+@testable import PacaSupport
+
+final class GuestConfigTests: XCTestCase {
+  let darwinJSON = """
+    {
+      "version": 1,
+      "os": "darwin",
+      "arch": "arm64",
+      "cpuCount": 4,
+      "cpuCountMin": 2,
+      "memorySize": 8589934592,
+      "memorySizeMin": 4294967296,
+      "macAddress": "9e:df:0d:1a:6f:d2",
+      "display": {"width": 1024, "height": 768},
+      "diskFormat": "raw",
+      "ecid": "ZWNpZA==",
+      "hardwareModel": "aGFyZHdhcmU="
+    }
+    """
+
+  let linuxJSON = """
+    {
+      "version": 1,
+      "os": "linux",
+      "arch": "arm64",
+      "cpuCount": 4,
+      "cpuCountMin": 2,
+      "memorySize": 4294967296,
+      "memorySizeMin": 4294967296,
+      "macAddress": "9e:df:0d:1a:6f:d2",
+      "diskFormat": "raw",
+      "machineIdentifier": "bWFjaGluZQ=="
+    }
+    """
+
+  func testDecodesDarwinConfig() throws {
+    let config = try JSONDecoder().decode(GuestConfig.self, from: Data(darwinJSON.utf8))
+    XCTAssertTrue(config.isMacOS)
+    XCTAssertEqual(config.cpuCount, 4)
+    XCTAssertEqual(config.memorySize, 8_589_934_592)
+    XCTAssertEqual(config.ecid, "ZWNpZA==")
+    XCTAssertNil(config.machineIdentifier)
+  }
+
+  func testDecodesLinuxConfig() throws {
+    let config = try JSONDecoder().decode(GuestConfig.self, from: Data(linuxJSON.utf8))
+    XCTAssertFalse(config.isMacOS)
+    XCTAssertEqual(config.machineIdentifier, "bWFjaGluZQ==")
+    XCTAssertNil(config.ecid)
+  }
+
+  func testLoadAndSaveRoundTrip() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-config-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try Data(linuxJSON.utf8).write(to: directory.appendingPathComponent("config.json"))
+
+    var config = try GuestConfig.load(from: directory)
+    config.macAddress = "02:11:22:33:44:55"
+    try config.save(to: directory)
+
+    let reloaded = try GuestConfig.load(from: directory)
+    XCTAssertEqual(reloaded.macAddress, "02:11:22:33:44:55")
+    XCTAssertEqual(reloaded.memorySize, config.memorySize)
+    XCTAssertEqual(reloaded.machineIdentifier, config.machineIdentifier)
+  }
+
+  func testMissingConfigFileThrows() {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-missing-\(UUID().uuidString)", isDirectory: true)
+    XCTAssertThrowsError(try GuestConfig.load(from: directory))
+  }
+
+  func testUnknownKeysAreIgnored() throws {
+    let json = """
+      {"os":"linux","cpuCount":2,"memorySize":1073741824,"macAddress":"9e:df:0d:1a:6f:d2",
+       "futureKey":{"nested":true}}
+      """
+    let config = try JSONDecoder().decode(GuestConfig.self, from: Data(json.utf8))
+    XCTAssertEqual(config.cpuCount, 2)
+  }
+}
+
+final class MACAddressTests: XCTestCase {
+  func testGeneratedAddressIsUnicastAndLocal() {
+    for _ in 0..<100 {
+      let address = MACAddress.randomLocallyAdministered()
+      XCTAssertTrue(MACAddress.isValidLocallyAdministered(address), address)
+      XCTAssertEqual(address.count, 17)
+    }
+  }
+
+  func testRejectsUnicastUniversalAndGarbage() {
+    XCTAssertFalse(MACAddress.isValidLocallyAdministered("00:11:22:33:44:55"))
+    XCTAssertFalse(MACAddress.isValidLocallyAdministered("not-a-mac"))
+    XCTAssertFalse(MACAddress.isValidLocallyAdministered("02:11:22:33:44"))
+  }
+}
+
+final class GuestNetworkTests: XCTestCase {
+  let leases = """
+    {
+      name=first
+      ip_address=192.168.64.10
+      hw_address=1,02:11:22:33:44:55
+      identifier=1,02:11:22:33:44:55
+      lease=0x1
+    }
+    {
+      name=other
+      ip_address=192.168.64.11
+      hw_address=1,02:aa:bb:cc:dd:ee
+      identifier=1,02:aa:bb:cc:dd:ee
+      lease=0x2
+    }
+    {
+      name=newest
+      ip_address=192.168.64.12
+      hw_address=1,02:11:22:33:44:55
+      identifier=1,02:11:22:33:44:55
+      lease=0x3
+    }
+    """
+
+  func testFindsNewestLeaseForMAC() {
+    let address = GuestNetwork.parseLease(leases, mac: "02:11:22:33:44:55")
+    XCTAssertEqual(address, "192.168.64.12")
+  }
+
+  func testReturnsNilForUnknownMAC() {
+    XCTAssertNil(GuestNetwork.parseLease(leases, mac: "02:00:00:00:00:01"))
+  }
+
+  func testNormalizesMACBeforeMatching() {
+    XCTAssertEqual(
+      GuestNetwork.parseLease(leases, mac: "02AA:BB:CC:DD:EE"), "192.168.64.11")
+  }
+}
+
+final class SSHQuoteTests: XCTestCase {
+  func testQuotesSimpleArgument() {
+    XCTAssertEqual(SSHRunner.shellQuote("uname"), "'uname'")
+  }
+
+  func testEscapesSingleQuotes() {
+    XCTAssertEqual(
+      SSHRunner.shellQuote("it's"), "'it'\\''s'")
+  }
+
+  func testQuotesShellMetacharacters() {
+    XCTAssertEqual(
+      SSHRunner.shellQuote("echo $HOME; rm -rf /"),
+      "'echo $HOME; rm -rf /'")
+  }
+}
+
+final class RunIDTests: XCTestCase {
+  func testRunIDIsFilesystemSafe() {
+    let id = RunSession.runID()
+    XCTAssertTrue(id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }, id)
+    XCTAssertEqual(id.count, "yyyyMMdd-HHmmss".count + 7)
+  }
+}

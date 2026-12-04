@@ -1,4 +1,5 @@
 import Foundation
+import PacaSupport
 
 public struct BenchOptions {
   public var base: String
