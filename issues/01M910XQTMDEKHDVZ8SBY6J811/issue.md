@@ -1,6 +1,6 @@
 ---
 title: "Tracking: efficiency-first scope and milestones (v1)"
-state: open
+state: closed
 author: keenan
 created: 2026-12-04T17:16:40Z
 labels:
