@@ -1,6 +1,6 @@
 ---
 title: "M0: bench harness and committed baseline table"
-state: open
+state: closed
 author: keenan
 created: 2026-12-04T17:21:43Z
 labels:
