@@ -1,6 +1,6 @@
 ---
 title: "M0 probe B: headless macOS boot with no WindowServer or graphics device"
-state: open
+state: closed
 author: keenan
 created: 2026-12-04T17:22:02Z
 labels:
