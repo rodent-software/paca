@@ -1,11 +1,15 @@
 ---
 title: "R2: persistent runs, exec, signals and orphan GC"
-state: open
+state: merged
 author: keenan
 base: main
 head: 05113c04b8fc5c965975c3ac827c3e34dd8eae89
 head_ref: oci/r2-lifecycle
 created: 2026-12-04T22:07:00Z
+merged_base: 33c110a4fd52229d8bff1b67bfc46c0b52004bd9
+merged_head: 05113c04b8fc5c965975c3ac827c3e34dd8eae89
+merged_by: keenan
+merged_at: 2026-12-04T23:43:31Z
 ---
 R2 lifecycle: created runs are now real sessions you can exec into.
 
