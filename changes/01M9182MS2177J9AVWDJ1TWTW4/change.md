@@ -1,11 +1,15 @@
 ---
 title: "R0: OCI reference, content store and manifest resolution"
-state: open
+state: merged
 author: keenan
 base: main
 head: beae4ea31a7a5f84636413d5a466075098c59133
 head_ref: oci/r0-image-resolve
 created: 2026-12-04T19:21:41Z
+merged_base: a39cfbb266f6f715459b7af94d393ba80499850c
+merged_head: beae4ea31a7a5f84636413d5a466075098c59133
+merged_by: keenan
+merged_at: 2026-12-04T19:37:04Z
 ---
 First R0 slice: registry -> manifest -> content store. R0 is not done (no layer
 pull, no `run`), but this is the part everything else sits on.
