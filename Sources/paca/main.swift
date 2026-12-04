@@ -1,0 +1,223 @@
+import Foundation
+import PacaBench
+
+@main
+struct PacaMain {
+  @MainActor
+  static func main() async {
+    do {
+      try await run()
+    } catch {
+      FileHandle.standardError.write(Data("paca: \(error)\n".utf8))
+      exit(1)
+    }
+  }
+
+  @MainActor
+  static func run() async throws {
+    var arguments = Arguments(Array(CommandLine.arguments.dropFirst()))
+
+    guard let area = arguments.next() else {
+      print(usage)
+      return
+    }
+    guard area == "bench" else {
+      if area == "help" || area == "--help" || area == "-h" {
+        print(usage)
+        return
+      }
+      throw HostError.invalid("unknown command \(area); see `paca bench help`")
+    }
+
+    guard let command = arguments.next() else {
+      print(usage)
+      return
+    }
+
+    if command == "help" || command == "--help" || command == "-h" {
+      print(usage)
+      return
+    }
+
+    if command == "machine" {
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+      print(String(data: try encoder.encode(Machine.current()), encoding: .utf8) ?? "")
+      return
+    }
+
+    if command == "version" {
+      print("paca \(Machine.current().harnessRevision) (tart \(Tart.version()))")
+      return
+    }
+
+    switch command {
+    case "e1", "e2", "e3", "e4", "e5", "all", "probe-a", "probe-b":
+      let base = try arguments.required("base")
+      let options = try benchOptions(arguments, base: base)
+      let recorder = try Recorder(guestImage: base)
+      print("run \(recorder.runID) -> \(recorder.directory.path)")
+
+      switch command {
+      case "e1": try Bench.e1(recorder, options)
+      case "e2": try Bench.e2(recorder, options)
+      case "e3": try Bench.e3(recorder, options)
+      case "e4": try Bench.e4(recorder, options)
+      case "e5": try Bench.e5(recorder, options)
+      case "probe-a": try Probes.stateRestore(recorder, options)
+      case "probe-b": try Probes.headless(recorder, options)
+      default:
+        try Bench.e1(recorder, options)
+        try Bench.e2(recorder, options)
+        try Bench.e4(recorder, options)
+        if options.fixture != nil { try Bench.e5(recorder, options) }
+        if !options.densityLevels.isEmpty { try Bench.e3(recorder, options) }
+      }
+
+      try recorder.flush()
+      print("\n" + recorder.table())
+      print("wrote \(recorder.directory.path)")
+
+    case "raw-headless":
+      let vm = try arguments.required("vm")
+      let seconds = arguments.double("seconds") ?? 180
+      let graphics = arguments.flag("graphics")
+      let recorder = try Recorder(guestImage: vm)
+      let log = recorder.rawDirectory.appendingPathComponent(
+        "raw-headless-\(graphics ? "graphics" : "nographics").log")
+      let result = try await RawVZ.headlessBoot(
+        vmDirectory: Tart.vmDirectory(vm), graphics: graphics, seconds: seconds, serialLog: log)
+      recorder.recordSingle(
+        metric: "PROBE_B.raw_boot", driver: "raw-vz",
+        workload: result.variant, value: result.watchedSeconds, unit: "s",
+        note: "state after watch: \(result.stateAfterWatch); disk \(result.diskBytesBefore) -> "
+          + "\(result.diskBytesAfter) bytes; serial \(result.serialBytes) bytes")
+      recorder.recordSingle(
+        metric: "PROBE_B.raw_host_rss", driver: "raw-vz", workload: result.variant,
+        value: result.hostRSSMiB, unit: "MiB")
+      if !result.serialTail.isEmpty {
+        recorder.note("raw-headless serial tail: \(result.serialTail.prefix(500))")
+      }
+      try recorder.flush()
+      print(recorder.table())
+
+    case "raw-restore":
+      let vm = try arguments.required("vm")
+      let bootSeconds = arguments.double("boot-seconds") ?? 120
+      let cycles = arguments.int("cycles") ?? 5
+      let recorder = try Recorder(guestImage: vm)
+      let stateURL = recorder.rawDirectory.appendingPathComponent("state.vzvmsave")
+      let log = recorder.rawDirectory.appendingPathComponent("raw-restore-boot.log")
+      let result = try await RawVZ.stateRestore(
+        vmDirectory: Tart.vmDirectory(vm), bootSeconds: bootSeconds, cycles: cycles,
+        serialLog: log, stateURL: stateURL)
+      recorder.recordSingle(
+        metric: "PROBE_A.raw_supported", driver: "raw-vz", workload: result.variant,
+        value: result.saveRestoreSupported ? 1 : 0, unit: "bool",
+        note: "configuration.validateSaveRestoreSupport()")
+      if result.saveSeconds > 0 {
+        recorder.recordSingle(
+          metric: "PROBE_A.raw_save", driver: "raw-vz", workload: result.variant,
+          value: result.saveSeconds, unit: "s")
+        recorder.recordSingle(
+          metric: "PROBE_A.raw_state_bytes", driver: "raw-vz", workload: result.variant,
+          value: Double(result.snapshotBytes), unit: "B")
+      }
+      recorder.record(
+        metric: "PROBE_A.raw_restore", driver: "raw-vz", workload: result.variant,
+        samples: result.restoreSeconds, unit: "s",
+        note: "restoreMachineStateFrom call only; guest readiness not observable until M1 agent")
+      recorder.record(
+        metric: "PROBE_A.raw_resume", driver: "raw-vz", workload: result.variant,
+        samples: result.resumeSeconds, unit: "s",
+        note: "VZ resume() call only")
+      for failure in result.failures { recorder.note("raw restore \(failure)") }
+      try recorder.flush()
+      print(recorder.table())
+
+    default:
+      throw HostError.invalid("unknown bench command \(command); see `paca bench help`")
+    }
+  }
+
+  static func benchOptions(_ arguments: Arguments, base: String) throws -> BenchOptions {
+    let density = arguments.string("density").map { value in
+      value.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    }
+    return BenchOptions(
+      base: base,
+      samples: arguments.int("samples") ?? 20,
+      warmup: arguments.int("warmup") ?? 1,
+      guestMemoryMB: arguments.int("memory"),
+      guestCPU: arguments.int("cpu"),
+      densityLevels: density ?? [4],
+      fixture: arguments.string("fixture").map { URL(fileURLWithPath: $0) }
+    )
+  }
+
+  static let usage = """
+    paca bench — M0 harness (see #1, #2)
+
+    usage:
+      paca bench machine
+      paca bench e1|e2|e3|e4|e5|all --base <tart-vm>
+          [--samples N] [--warmup N] [--memory MB] [--cpu N]
+          [--density 4,8] [--fixture <git-repo>]
+      paca bench probe-a --base <tart-vm> [--samples N]   # state save/restore
+      paca bench probe-b --base <tart-vm> [--samples N]   # headless (tart)
+      paca bench raw-headless --vm <tart-vm> [--seconds N] [--graphics]
+      paca bench raw-restore --vm <tart-vm> [--boot-seconds N] [--cycles N]
+
+    Results are written to bench/runs/<run-id>/ (results.csv, samples.csv,
+    machine.json, run.json, README.md). Run from the repository root.
+
+    `raw-*` commands use Virtualization.framework directly and need the binary
+    to be signed with bench/paca.entitlements (see Scripts/build.sh).
+    """
+}
+
+struct Arguments {
+  private var values: [String]
+  private var flags: Set<String> = []
+  private var options: [String: String] = [:]
+
+  init(_ values: [String]) {
+    var remaining: [String] = []
+    var index = 0
+    while index < values.count {
+      let value = values[index]
+      if value.hasPrefix("--") {
+        let body = value.dropFirst(2)
+        if let equals = body.firstIndex(of: "=") {
+          options[String(body[..<equals])] = String(body[body.index(after: equals)...])
+        } else if index + 1 < values.count, !values[index + 1].hasPrefix("-") {
+          options[String(body)] = values[index + 1]
+          index += 1
+        } else {
+          flags.insert(String(body))
+        }
+      } else {
+        remaining.append(value)
+      }
+      index += 1
+    }
+    self.values = remaining
+  }
+
+  mutating func next() -> String? {
+    guard !values.isEmpty else { return nil }
+    return values.removeFirst()
+  }
+
+  func string(_ key: String) -> String? { options[key] }
+  func int(_ key: String) -> Int? { options[key].flatMap { Int($0) } }
+  func double(_ key: String) -> Double? { options[key].flatMap(Double.init) }
+  func flag(_ key: String) -> Bool { flags.contains(key) }
+
+  func required(_ key: String) throws -> String {
+    guard let value = options[key], !value.isEmpty else {
+      throw HostError.invalid("missing --\(key)")
+    }
+    return value
+  }
+}
