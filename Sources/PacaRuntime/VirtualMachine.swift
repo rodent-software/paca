@@ -1,6 +1,7 @@
 import Foundation
+import PacaProtocol
 import PacaSupport
-import Virtualization
+@preconcurrency import Virtualization
 
 /// Boots one assembled image directory with Virtualization.framework. No tart:
 /// the product owns the VZ configuration and lifecycle.
@@ -66,6 +67,43 @@ public final class VirtualMachine {
   }
 
   public var isRunning: Bool { machine?.state == .running }
+
+  /// Connects to Paca's guest agent. VZ gives the host a file descriptor for the
+  /// guest's listening vsock port; the connection is retried until the agent is
+  /// up or the timeout expires.
+  public func connectToAgent(
+    port: UInt32 = pacaAgentDefaultPort, timeout: Double = 60
+  ) async throws -> GuestAgentClient {
+    let deadline = Date().addingTimeInterval(timeout)
+    var lastError: Error?
+    while Date() < deadline {
+      guard let machine, let device = machine.socketDevices.first as? VZVirtioSocketDevice else {
+        throw RuntimeError.vm("virtual machine has no vsock device")
+      }
+      do {
+        let connection: VZVirtioSocketConnection = try await withCheckedThrowingContinuation {
+          (continuation: CheckedContinuation<VZVirtioSocketConnection, Error>) in
+          device.connect(toPort: port) { result in
+            switch result {
+            case .success(let connection):
+              continuation.resume(returning: connection)
+            case .failure(let error):
+              continuation.resume(throwing: error)
+            }
+          }
+        }
+        let remaining = max(1, deadline.timeIntervalSinceNow)
+        return try await GuestAgentClient.connect(
+          connection: connection, timeout: min(10, remaining))
+      } catch {
+        lastError = error
+        try? await Task.sleep(nanoseconds: 300_000_000)
+      }
+    }
+    throw RuntimeError.network(
+      "guest agent did not answer on vsock port \(port): "
+        + (lastError.map { "\($0)" } ?? "no connection"))
+  }
   public var currentState: String {
     machine.map { String(describing: $0.state) } ?? stateDescription
   }

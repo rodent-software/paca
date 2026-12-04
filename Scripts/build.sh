@@ -11,4 +11,7 @@ if ! codesign -d --entitlements :- "$binary" 2>/dev/null | grep -q 'com.apple.se
   echo "error: virtualization entitlement missing after signing" >&2
   exit 1
 fi
+agent=.build/release/paca-agent
+codesign --force --sign - "$agent" >/dev/null
 echo "built $binary with com.apple.security.virtualization"
+echo "built $agent (ad-hoc signed)"

@@ -2,6 +2,7 @@ import Foundation
 import PacaBench
 import PacaSupport
 import PacaOCI
+import PacaProtocol
 import PacaRuntime
 
 @main
@@ -270,6 +271,30 @@ struct PacaMain {
       }
       _ = try store.put(resolved.manifestBytes)
 
+    case "prepare":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca image prepare <image> [--agent <path>]")
+      }
+      let password = arguments.string("password")
+        ?? ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"]
+        ?? "admin"
+      let agentBinary = arguments.string("agent").map { URL(fileURLWithPath: $0) }
+        ?? defaultAgentBinary()
+      let port = UInt32(arguments.int("port") ?? Int(pacaAgentDefaultPort))
+      let marker = try await ImagePreparation.prepare(
+        image: name,
+        home: home,
+        password: password,
+        agentBinary: agentBinary,
+        port: port,
+        timeout: arguments.double("timeout") ?? 900,
+        keep: arguments.flag("keep"),
+        force: arguments.flag("force"))
+      print("prepared  \(name)")
+      print("agent     \(marker.agentPath) (protocol v\(marker.protocolVersion), "
+        + "vsock port \(marker.port), user \(marker.user))")
+      print("installed \(marker.installedAt)")
+
     case "pull":
       guard let text = arguments.next() else {
         throw HostError.invalid("usage: paca image pull <reference> [--name <name>]")
@@ -329,6 +354,14 @@ struct PacaMain {
   }
 
   @MainActor
+  static func defaultAgentBinary() -> URL {
+    if let executable = Bundle.main.executableURL {
+      return executable.deletingLastPathComponent().appendingPathComponent("paca-agent")
+    }
+    return URL(fileURLWithPath: ".build/release/paca-agent")
+  }
+
+  @MainActor
   static func runCommand(_ arguments: Arguments) async throws {
     guard let image = arguments.next() else {
       throw HostError.invalid("usage: paca run <image> [--] <command> [args...]")
@@ -343,11 +376,16 @@ struct PacaMain {
     let password = explicitPassword
       ?? ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"]
       ?? "admin"
-    if explicitPassword == nil,
+    let imageDirectory = home
+      .appendingPathComponent("vms", isDirectory: true)
+      .appendingPathComponent(image, isDirectory: true)
+    let prepared = ImagePreparation.marker(in: imageDirectory) != nil
+    if !prepared, explicitPassword == nil,
        ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"] == nil {
       FileHandle.standardError.write(Data((
-        "note: using the image's default guest password; --password selects another. "
-          + "SSH exec is a stopgap until Paca's own agent lands.\n").utf8))
+        "note: image is not prepared, falling back to SSH with the default guest password; "
+          + "--password selects another, and `paca image prepare \(image)` installs the agent.\n"
+        ).utf8))
     }
     let options = RunOptions(
       image: image,
@@ -356,6 +394,7 @@ struct PacaMain {
       user: arguments.string("user") ?? "admin",
       password: password,
       timeout: arguments.double("timeout") ?? 600,
+      bootTimeout: arguments.double("boot-timeout") ?? 180,
       keep: arguments.flag("keep"),
       cpuCount: arguments.int("cpu"),
       memoryMiB: arguments.int("memory"))
@@ -368,7 +407,10 @@ struct PacaMain {
 
     usage:
       paca run <image> [--] <command> [args...] [--user <user>] [--password <password>]
-          [--timeout <seconds>] [--memory <MiB>] [--cpu <n>] [--home <path>] [--keep]
+          [--timeout <seconds>] [--boot-timeout <seconds>] [--memory <MiB>] [--cpu <n>]
+          [--home <path>] [--keep]
+      paca image prepare <image> [--agent <path>] [--password <password>] [--port <n>]
+          [--timeout <seconds>] [--home <path>] [--force] [--keep]
       paca image pull <reference> [--name <name>] [--home <path>] [--store <path>] [--force]
       paca image resolve <reference> [--store <path>]
       paca image list [--home <path>]
@@ -377,6 +419,8 @@ struct PacaMain {
     pull resolves the reference, verifies every blob digest, and assembles a
     tart-compatible VM directory (config.json, disk.img, nvram.bin) under
     <home>/vms/<name>. Default home is $PACA_HOME or ~/.paca.
+    prepare installs paca-agent and a launchd job into an assembled image; runs
+    of a prepared image use the agent over vsock instead of SSH.
     resolve only fetches the manifest (useful for inspecting an image).
     """
 

@@ -25,13 +25,15 @@ regression signal, not a claim.
 | R4 | The OCI contract: image compatibility vs runtime-spec, decided and prototyped | Documented, tested contract used outside the repo |
 | R5 | Distribution: pull/push with auth and digest pinning | An image round-trips to another machine by digest |
 
-R0 status: `paca image resolve|pull|list` and `paca run <image> -- <cmd>` work.
-Images are pulled, digest-verified and assembled into a VM directory; runs clone
-the image, boot it with Virtualization.framework (no tart), execute a command and
-propagate its exit status. Ubuntu 24.04 runs in ~7 s end to end and macOS 26 in
-~10 s on the reference host. Command execution currently goes over SSH with the
-image's default account, which is an explicit R0 stopgap; R1 replaces it with
-Paca's own agent over vsock.
+R0/R1 status: `paca image resolve|pull|list|prepare` and `paca run <image> --
+<cmd>` work. Images are pulled, digest-verified and assembled into a VM
+directory; `paca image prepare <image>` installs Paca's guest agent and a launchd
+job into the image. Runs clone the image, boot it with Virtualization.framework
+(no tart), execute a command over the agent on vsock, stream stdout/stderr and
+propagate the exit status. Ubuntu 24.04 runs in ~7 s end to end; a prepared macOS
+26 image in ~6.8 s, including a wrong `--password`, which proves the agent path
+does not touch SSH. Images that are not prepared still fall back to SSH as the
+R0 stopgap.
 
 The efficiency-first framing and its E1–E5 targets are retired. The harness in
 [`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)

@@ -9,6 +9,7 @@ public struct RunOptions {
   public var user: String
   public var password: String
   public var timeout: Double
+  public var bootTimeout: Double
   public var keep: Bool
   public var cpuCount: Int?
   public var memoryMiB: Int?
@@ -20,6 +21,7 @@ public struct RunOptions {
     user: String = "admin",
     password: String,
     timeout: Double = 600,
+    bootTimeout: Double = 180,
     keep: Bool = false,
     cpuCount: Int? = nil,
     memoryMiB: Int? = nil
@@ -30,6 +32,7 @@ public struct RunOptions {
     self.user = user
     self.password = password
     self.timeout = timeout
+    self.bootTimeout = bootTimeout
     self.keep = keep
     self.cpuCount = cpuCount
     self.memoryMiB = memoryMiB
@@ -73,9 +76,23 @@ public enum RunSession {
       machine = vm
       try await vm.start()
 
+      // Prepared images carry Paca's agent; use it and skip SSH entirely.
+      if let agent = ImagePreparation.marker(in: imageDirectory) {
+        let client = try await vm.connectToAgent(port: agent.port, timeout: options.bootTimeout)
+        let status = try await client.exec(
+          command: options.command,
+          timeout: options.timeout,
+          onStdout: { FileHandle.standardOutput.write($0) },
+          onStderr: { FileHandle.standardError.write($0) })
+        client.close()
+        await vm.stop()
+        finish(runDirectory, keep: options.keep)
+        return status
+      }
+
       let host: String
       do {
-        host = try GuestNetwork.waitForSSH(mac: mac, timeout: options.timeout)
+        host = try GuestNetwork.waitForSSH(mac: mac, timeout: options.bootTimeout)
       } catch {
         let serial = (try? String(contentsOf: serialLog, encoding: .utf8)) ?? ""
         throw RuntimeError.network(

@@ -11,6 +11,17 @@ let package = Package(
       path: "Sources/paca"
     ),
     .target(
+      name: "PacaProtocol",
+      path: "Sources/PacaProtocol",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .executableTarget(
+      name: "paca-agent",
+      dependencies: ["PacaProtocol"],
+      path: "Sources/paca-agent",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .target(
       name: "PacaSupport",
       path: "Sources/PacaSupport",
       swiftSettings: [.swiftLanguageMode(.v5)]
@@ -23,7 +34,7 @@ let package = Package(
     ),
     .target(
       name: "PacaRuntime",
-      dependencies: ["PacaSupport", "PacaOCI"],
+      dependencies: ["PacaSupport", "PacaOCI", "PacaProtocol"],
       path: "Sources/PacaRuntime",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
@@ -42,6 +53,12 @@ let package = Package(
       name: "PacaOCITests",
       dependencies: ["PacaOCI"],
       path: "Tests/PacaOCITests",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .testTarget(
+      name: "PacaProtocolTests",
+      dependencies: ["PacaProtocol"],
+      path: "Tests/PacaProtocolTests",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
     .testTarget(

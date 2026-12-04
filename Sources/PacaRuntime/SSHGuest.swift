@@ -18,7 +18,9 @@ public struct SSHRunner {
     self.port = port
   }
 
-  public func run(host: String, command: [String], timeout: Double = 600) throws -> CommandResult {
+  public func run(
+    host: String, command: [String], timeout: Double = 600, stdin: URL? = nil
+  ) throws -> CommandResult {
     let remote = command.map(Self.shellQuote).joined(separator: " ")
     let script = try writeAskpass()
     defer { try? FileManager.default.removeItem(at: script.deletingLastPathComponent()) }
@@ -41,7 +43,7 @@ public struct SSHRunner {
       "\(user)@\(host)",
       remote,
     ]
-    let result = try Host.run(argv, env: environment, timeout: timeout)
+    let result = try Host.run(argv, env: environment, stdin: stdin, timeout: timeout)
     if result.status == 255 {
       // 255 is SSH's own failure (auth, connection), not the remote command's.
       throw RuntimeError.ssh(

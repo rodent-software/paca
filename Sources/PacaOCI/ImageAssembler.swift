@@ -279,7 +279,7 @@ enum MonotonicClock {
 }
 
 extension ISO8601DateFormatter {
-  static let pacaOCI: ISO8601DateFormatter = {
+  public static let pacaOCI: ISO8601DateFormatter = {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime]
     return formatter

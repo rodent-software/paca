@@ -159,6 +159,34 @@ final class SSHQuoteTests: XCTestCase {
   }
 }
 
+final class ImagePreparationTests: XCTestCase {
+  func testLaunchdPlistCarriesLabelAndPort() {
+    let plist = ImagePreparation.launchdPlist(port: 9090)
+    XCTAssertTrue(plist.contains("<string>dev.paca.agent</string>"))
+    XCTAssertTrue(plist.contains("<string>9090</string>"))
+    XCTAssertTrue(plist.contains("<key>RunAtLoad</key>"))
+    XCTAssertTrue(plist.contains(ImagePreparation.agentDestination))
+  }
+
+  func testMarkerRoundTrip() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-marker-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    XCTAssertNil(ImagePreparation.marker(in: directory))
+    let marker = PreparedAgent(
+      protocolVersion: 1, port: 8080, user: "root", installedAt: "now",
+      agentPath: "/usr/local/bin/paca-agent", guestOS: "darwin")
+    try JSONEncoder().encode(marker).write(
+      to: directory.appendingPathComponent(ImagePreparation.markerName))
+    let loaded = try XCTUnwrap(ImagePreparation.marker(in: directory))
+    XCTAssertEqual(loaded.port, 8080)
+    XCTAssertEqual(loaded.user, "root")
+    XCTAssertEqual(loaded.protocolVersion, 1)
+  }
+}
+
 final class RunIDTests: XCTestCase {
   func testRunIDIsFilesystemSafe() {
     let id = RunSession.runID()
