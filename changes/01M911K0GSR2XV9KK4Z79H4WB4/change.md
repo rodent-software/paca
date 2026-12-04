@@ -1,11 +1,15 @@
 ---
 title: "M0: bench harness, baselines and viability probes"
-state: open
+state: merged
 author: keenan
 base: main
 head: a39cfbb266f6f715459b7af94d393ba80499850c
 head_ref: m0/bench-harness
 created: 2026-12-04T17:28:17Z
+merged_base: cc33e635a9e80c1fd5cc95a9847fce511c4df98a
+merged_head: a39cfbb266f6f715459b7af94d393ba80499850c
+merged_by: keenan
+merged_at: 2026-12-04T19:17:56Z
 ---
 First M0 slice: harness + probes. Not ready to merge until the committed
 baseline table exists and two runs agree (that is M0's exit in #1).
