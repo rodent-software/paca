@@ -1,11 +1,15 @@
 ---
 title: "R0: paca run — boot an image and propagate the command's exit status"
-state: open
+state: merged
 author: keenan
 base: main
 head: c857aa33e5ab56d18e9d2d3b38117aed0c06d572
 head_ref: oci/r0-run
 created: 2026-12-04T19:55:39Z
+merged_base: beae4ea31a7a5f84636413d5a466075098c59133
+merged_head: c857aa33e5ab56d18e9d2d3b38117aed0c06d572
+merged_by: keenan
+merged_at: 2026-12-04T20:51:39Z
 ---
 `paca run` works end to end, with no tart process in a run.
 
