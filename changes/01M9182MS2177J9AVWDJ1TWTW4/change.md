@@ -3,7 +3,7 @@ title: "R0: OCI reference, content store and manifest resolution"
 state: open
 author: keenan
 base: main
-head: 7a77f08f5dc34ba39ebec56739aa39ed0c6b3cf8
+head: beae4ea31a7a5f84636413d5a466075098c59133
 head_ref: oci/r0-image-resolve
 created: 2026-12-04T19:21:41Z
 ---
