@@ -65,6 +65,11 @@ paca bench raw-restore --vm tahoe-base-clone --boot-seconds 120 --cycles 5
 `Scripts/make-fixture.sh bench/fixtures/repo` creates the E5 fixture: 50 000
 tracked files, 500 dirty entries, 500 untracked files.
 
+`Scripts/run-m0.sh <suffix> [base-vm]` runs the whole sequence in a fixed order
+with fixed sample counts and writes `bench/runs/m0-<suffix>-*`. Two invocations
+with different suffixes are the reproducibility check. `PACA_RAW=1` adds the raw
+VZ probes (slow, ~4 min per headless variant).
+
 ## What each metric means in the CSV
 
 The definitions come from #1. Where the harness can only approximate a

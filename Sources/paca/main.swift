@@ -75,7 +75,8 @@ struct PacaMain {
     case "e1", "e2", "e3", "e4", "e5", "all", "probe-a", "probe-b":
       let base = try arguments.required("base")
       let options = try benchOptions(arguments, base: base)
-      let recorder = try Recorder(guestImage: base)
+      let recorder = try Recorder(
+        runID: arguments.string("run-id"), guestImage: base)
       print("run \(recorder.runID) -> \(recorder.directory.path)")
 
       switch command {
@@ -102,7 +103,8 @@ struct PacaMain {
       let vm = try arguments.required("vm")
       let seconds = arguments.double("seconds") ?? 180
       let graphics = arguments.flag("graphics")
-      let recorder = try Recorder(guestImage: vm)
+      let recorder = try Recorder(
+        runID: arguments.string("run-id"), guestImage: vm)
       let log = recorder.rawDirectory.appendingPathComponent(
         "raw-headless-\(graphics ? "graphics" : "nographics").log")
       let result = try await RawVZ.headlessBoot(
@@ -137,7 +139,8 @@ struct PacaMain {
       let vm = try arguments.required("vm")
       let bootSeconds = arguments.double("boot-seconds") ?? 120
       let cycles = arguments.int("cycles") ?? 5
-      let recorder = try Recorder(guestImage: vm)
+      let recorder = try Recorder(
+        runID: arguments.string("run-id"), guestImage: vm)
       let stateURL = recorder.rawDirectory.appendingPathComponent("state.vzvmsave")
       let log = recorder.rawDirectory.appendingPathComponent("raw-restore-boot.log")
       let result = try await RawVZ.stateRestore(
@@ -194,7 +197,7 @@ struct PacaMain {
       paca bench machine
       paca bench e1|e2|e3|e4|e5|all --base <tart-vm>
           [--samples N] [--warmup N] [--memory MB] [--cpu N]
-          [--density 4,8] [--fixture <git-repo>]
+          [--density 4,8] [--fixture <git-repo>] [--run-id <id>]
       paca bench probe-a --base <tart-vm> [--samples N]   # state save/restore
       paca bench probe-b --base <tart-vm> [--samples N]   # headless (tart)
       paca bench raw-headless --vm <tart-vm> [--seconds N] [--graphics]
