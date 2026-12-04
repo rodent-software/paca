@@ -1,5 +1,6 @@
 import Foundation
 import PacaBench
+import PacaOCI
 
 @main
 struct PacaMain {
@@ -21,12 +22,19 @@ struct PacaMain {
       print(usage)
       return
     }
+
+    if area == "help" || area == "--help" || area == "-h" {
+      print(usage)
+      return
+    }
+
+    if area == "image" {
+      try await imageCommand(arguments)
+      return
+    }
+
     guard area == "bench" else {
-      if area == "help" || area == "--help" || area == "-h" {
-        print(usage)
-        return
-      }
-      throw HostError.invalid("unknown command \(area); see `paca bench help`")
+      throw HostError.invalid("unknown command \(area); see `paca help`")
     }
 
     guard let command = arguments.next() else {
@@ -214,8 +222,85 @@ struct PacaMain {
     )
   }
 
+  @MainActor
+  static func imageCommand(_ arguments: Arguments) async throws {
+    guard let subcommand = arguments.next() else {
+      print(imageUsage)
+      return
+    }
+    let storeRoot = arguments.string("store").map { URL(fileURLWithPath: $0) }
+    let store = try ContentStore(root: storeRoot)
+
+    switch subcommand {
+    case "help", "--help", "-h":
+      print(imageUsage)
+
+    case "resolve":
+      guard let text = arguments.next() else {
+        throw HostError.invalid("usage: paca image resolve <reference>")
+      }
+      let reference = try Reference.parse(text)
+      print("reference  \(reference)")
+      print("registry   \(reference.apiHost)")
+      let resolved = try await RegistryClient(reference: reference).resolve()
+      if let indexDigest = resolved.indexDigest {
+        print("index      \(indexDigest)")
+      }
+      if let platform = resolved.platform {
+        print("platform   \(platform)")
+      }
+      print("manifest   \(resolved.digest) (\(resolved.mediaType), "
+        + "\(resolved.manifestBytes.count) bytes)")
+      if let config = resolved.manifest.config {
+        print("config     \(config.digest) (\(config.mediaType), \(config.size) bytes)")
+      }
+      for (index, layer) in (resolved.manifest.layers ?? []).enumerated() {
+        print("layer \(index)    \(layer.digest) (\(layer.mediaType), \(layer.size) bytes)")
+      }
+      _ = try store.put(resolved.manifestBytes)
+
+    case "store":
+      let digests = try store.allDigests()
+      print("store    \(store.root.path)")
+      print("blobs    \(digests.count)")
+      print("bytes    \(try store.totalBytes())")
+      for digest in digests.prefix(20) {
+        let size = (try store.data(digest, verify: false)?.count) ?? 0
+        print("  \(digest)  \(size) bytes")
+      }
+
+    case "list":
+      // Placeholder for the image index that R0 adds once layers are pulled.
+      let digests = try store.allDigests()
+      print("no images yet; \(digests.count) blobs in \(store.root.path)")
+
+    default:
+      throw HostError.invalid("unknown image command \(subcommand); see `paca image help`")
+    }
+  }
+
+  static let imageUsage = """
+    paca image — OCI image handling (R0)
+
+    usage:
+      paca image resolve <reference> [--store <path>]
+      paca image store [--store <path>]
+      paca image list [--store <path>]
+
+    resolve talks to the registry, verifies the manifest digest, selects the
+    darwin/arm64 manifest from an index, and stores the manifest blob. Layer
+    pulling and `paca run` are the rest of R0.
+    """
+
   static let usage = """
-    paca bench — M0 harness (see #1, #2)
+    paca — macOS OCI runtime (see #6)
+
+    usage:
+      paca image resolve|store|list ...
+      paca bench e1|e2|e3|e4|e5|all|probe-a|probe-b|probe-cap|raw-headless|raw-restore ...
+      paca bench machine|version|selftest
+
+    `paca bench` is the diagnostics harness; its target numbers are historical.
 
     usage:
       paca bench machine
@@ -236,7 +321,7 @@ struct PacaMain {
     """
 }
 
-struct Arguments {
+final class Arguments {
   private var values: [String]
   private var flags: Set<String> = []
   private var options: [String: String] = [:]
@@ -264,7 +349,7 @@ struct Arguments {
     self.values = remaining
   }
 
-  mutating func next() -> String? {
+  func next() -> String? {
     guard !values.isEmpty else { return nil }
     return values.removeFirst()
   }

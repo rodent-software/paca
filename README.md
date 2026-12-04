@@ -1,58 +1,46 @@
 # Paca
 
-The most efficient way to run macOS VMs on Apple silicon.
+A macOS-capable OCI runtime for Apple silicon.
 
-**Status: pre-alpha.** No runnable code yet. Scope, targets and milestones are
-tracked in [#1](https://rodent.software/paca/issues/01M910XQTMDEKHDVZ8SBY6J811).
+**Status: pre-alpha.** The benchmark harness exists; there is no runtime yet.
+Scope and milestones: [#6](https://rodent.software/paca/issues/01M917XCX21EVYPEQSZTVNZ6MF).
 
 ## Why
 
-macOS has no namespaces or cgroups, so an isolated macOS environment is a
-virtual machine, not a process. That makes the interesting engineering problem
-VM efficiency rather than container plumbing: how fast a machine can be ready,
-how little memory and disk it costs, and how close I/O gets to the host.
-
-Paca is scoped around those numbers and nothing else. Efficiency is defined as
-five measured quantities on a pinned machine, reported p50/p95 and compared
-against baselines (`openai/tart`, a minimal raw `VirtualMachine` sample):
-
-| | Metric | Provisional target |
-|---|---|---|
-| E1 | time-to-ready, `run` → command exit | ≤ 1.0 s p50 restored |
-| E2 | host overhead per VM | ≤ 300 MB |
-| E3 | VMs on a 32 GB host at p95 | 8+ or the license cap |
-| E4 | disk added per clone | ≤ 250 MB warmed |
-| E5 | I/O vs bare metal (`xcodebuild`, `npm ci`, `git status`) | ≥ 0.7 small-file |
-
-Targets are provisional until baselines are recorded, and every milestone below
-exits on a number from the benchmark harness rather than on an opinion.
+macOS has no namespaces or cgroups, so the unit of isolation is a virtual
+machine, not a process. Paca makes those VMs consumable the way containers are:
+pull an image from an OCI registry, run a command in it, get the command's exit
+status, tear the VM down. Pulling and running is the product; speed is a
+regression signal, not a claim.
 
 ## Roadmap
 
 | | Milestone | Exit criterion |
 |---|---|---|
-| M0 | Benchmark harness and baselines | Reproducible baseline table |
-| M1 | Time-to-ready: state restore + warm pool | E1 p50 ≤ 1.0 s |
-| M2 | Instantiation via `clonefile`, sealed guest profile | 10 VMs from one base in < 1 s |
-| M3 | Memory and density | 8 VMs on 32 GB, E2 ≤ 300 MB |
-| M4 | I/O parity on real workloads | E5 targets met or characterized |
-| M5 | Daemon, crash safety, soak | 100 cycles, flat RSS and disk |
-| M6 | Prove the composite (jobs/hour/host) | Beat the baseline |
+| R0 | Image in, command out: resolve/pull OCI images, `run <ref> -- cmd` | Real registry image pulled by digest, exit status propagated |
+| R1 | Own guest agent over vsock (no tart components) | Agent runs from a Paca-prepared image |
+| R2 | Lifecycle: ephemeral runs, `exec`, env, signals, cleanup | Start/exec/kill/delete leaves nothing behind |
+| R3 | I/O and networking: copy-in default, opt-in shares, ports | Working tree in, build, results out |
+| R4 | The OCI contract: image compatibility vs runtime-spec, decided and prototyped | Documented, tested contract used outside the repo |
+| R5 | Distribution: pull/push with auth and digest pinning | An image round-trips to another machine by digest |
 
-If restore-to-ready cannot get under ~3 s, the latency thesis is dead and the
-project becomes a density play instead. That is decided with data in M0/M1.
+The efficiency-first framing and its E1–E5 targets are retired. The harness in
+[`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)
+records what the baseline actually does, and the two findings that shape the
+runtime are the 2-concurrent-macOS-VM cap and copy-in being the honest default
+over live virtiofs.
 
 ## Requirements
 
 - Apple silicon. Intel Macs are not supported.
 - Host macOS 26 as the primary target, tracking the newest
-  `Virtualization.framework` capabilities. The floor is confirmed by the M0
-  probes, not assumed.
+  `Virtualization.framework` capabilities.
+- macOS guests for v1. Linux guests are not subject to the 2-VM cap, but are out
+  of scope until v1 works.
 
 ## Non-goals (for now)
 
-Registries, `build`, Dockerfile semantics, OCI media types and layer formats,
-multi-host orchestration, GUI apps, and Xcode baked into images. Images come
-from `paca image create --ipsw` into a local content-addressed store.
-
-Distribution is not efficiency. Those features get reconsidered after M6.
+Multi-host orchestration, GUI apps, nested virtualization, Linux guests, and
+Dockerfile/Containerfile build semantics. Whether the OCI contract is image
+compatibility or runtime-spec compliance is decided in R4 of
+[#6](https://rodent.software/paca/issues/01M917XCX21EVYPEQSZTVNZ6MF).

@@ -1,5 +1,11 @@
 # M0 baseline results (first table)
 
+> Historical. These were collected under the efficiency-first scope (#1),
+> which #6 supersedes. They are kept as diagnostics and design inputs: the
+> efficiency targets are retired, and the measurements that still shape the
+> runtime are the 2-VM macOS cap, restore being state-size bound, and copy-in
+> beating live virtiofs on small files.
+
 Everything below comes from `bench/runs/m0-*` on the pinned machine:
 
 - MacBookPro18,1, Apple M1 Pro (10 cores), 32 GiB, macOS 26.6.2 (25G83)

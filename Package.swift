@@ -7,7 +7,7 @@ let package = Package(
   targets: [
     .executableTarget(
       name: "paca",
-      dependencies: ["PacaBench"],
+      dependencies: ["PacaBench", "PacaOCI"],
       path: "Sources/paca"
     ),
     .target(
@@ -15,10 +15,21 @@ let package = Package(
       path: "Sources/PacaBench",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
+    .target(
+      name: "PacaOCI",
+      path: "Sources/PacaOCI",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
     .testTarget(
       name: "PacaBenchTests",
       dependencies: ["PacaBench"],
       path: "Tests/PacaBenchTests",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .testTarget(
+      name: "PacaOCITests",
+      dependencies: ["PacaOCI"],
+      path: "Tests/PacaOCITests",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
   ]

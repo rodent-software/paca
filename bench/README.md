@@ -1,4 +1,7 @@
-# bench — M0 harness
+# bench — diagnostics harness
+
+> The efficiency-first scope (#1) was superseded by #6. This harness is kept as
+> a regression/diagnostic tool; its targets are historical, not product claims.
 
 Baselines for the metrics in [#1](https://rodent.software/paca/issues/01M910XQTMDEKHDVZ8SBY6J811).
 No product code lives here: the harness measures `tart` (and, for probes, raw
