@@ -25,8 +25,8 @@ regression signal, not a claim.
 | R4 | The OCI contract: image compatibility vs runtime-spec, decided and prototyped | Documented, tested contract used outside the repo |
 | R5 | Distribution: pull/push with auth and digest pinning | An image round-trips to another machine by digest |
 
-R0/R1 status: `paca image resolve|pull|list|prepare` and `paca run <image> --
-<cmd>` work. Images are pulled, digest-verified and assembled into a VM
+R0/R1/R2 status: `paca image resolve|pull|list|prepare`, `paca run <image> --
+<cmd>` and `paca create|ps|exec|stop|rm|gc` work. Images are pulled, digest-verified and assembled into a VM
 directory; `paca image prepare <image>` installs Paca's guest agent and a launchd
 job into the image. Runs clone the image, boot it with Virtualization.framework
 (no tart), execute a command over the agent on vsock, stream stdout/stderr and
@@ -34,6 +34,14 @@ propagate the exit status. Ubuntu 24.04 runs in ~7 s end to end; a prepared macO
 26 image in ~6.8 s, including a wrong `--password`, which proves the agent path
 does not touch SSH. Images that are not prepared still fall back to SSH as the
 R0 stopgap.
+
+Created runs are VM-host daemons with a control socket: `paca exec` streams
+stdio and propagates the exit status, forwards SIGINT/SIGTERM/SIGHUP to the
+guest process group, and enforces `--timeout`. `paca ps` distinguishes ready,
+booting and orphaned runs, `paca gc` removes orphans, and `paca rm` stops and
+deletes. Two known rough edges: guest DHCP occasionally fails to come up on a
+cold boot (image preparation retries once), and the agent still runs commands as
+root (user selection is not implemented yet).
 
 The efficiency-first framing and its E1–E5 targets are retired. The harness in
 [`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)

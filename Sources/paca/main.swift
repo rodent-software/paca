@@ -9,6 +9,7 @@ import PacaRuntime
 struct PacaMain {
   @MainActor
   static func main() async {
+    signal(SIGPIPE, SIG_IGN)
     do {
       try await run()
     } catch {
@@ -31,6 +32,14 @@ struct PacaMain {
       return
     }
 
+    if area == "__vmhost" {
+      let runDirectory = try arguments.required("run-dir")
+      try await VMHost.serve(
+        runDirectory: URL(fileURLWithPath: runDirectory, isDirectory: true),
+        bootTimeout: arguments.double("boot-timeout") ?? 180)
+      return
+    }
+
     if area == "image" {
       try await imageCommand(arguments)
       return
@@ -38,6 +47,11 @@ struct PacaMain {
 
     if area == "run" {
       try await runCommand(arguments)
+      return
+    }
+
+    if ["create", "ps", "exec", "stop", "rm", "gc"].contains(area) {
+      try await sessionCommand(area, arguments)
       return
     }
 
@@ -354,6 +368,153 @@ struct PacaMain {
   }
 
   @MainActor
+  static func sessionCommand(_ subcommand: String, _ arguments: Arguments) async throws {
+    let home = arguments.string("home").map { URL(fileURLWithPath: $0, isDirectory: true) }
+      ?? PacaHome.root
+
+    switch subcommand {
+    case "create":
+      guard let image = arguments.next() else {
+        throw HostError.invalid("usage: paca create <image> [--name <name>]")
+      }
+      let state = try await SessionCreate.create(
+        image: image,
+        name: arguments.string("name"),
+        home: home,
+        bootTimeout: arguments.double("boot-timeout") ?? 180)
+      print("created \(state.name) (pid \(state.pid), image \(state.image))")
+      print("exec    paca exec \(state.name) -- <command>")
+
+    case "ps":
+      let runs = try RunState.list(home: home)
+      if runs.isEmpty {
+        print("no runs")
+        return
+      }
+      for (_, state) in runs {
+        let status: String
+        if state.isAlive {
+          status = state.isReady ? "ready" : "booting"
+        } else {
+          status = "orphan"
+        }
+        print("\(state.name)\t\(status)\tpid \(state.pid)\t\(state.image)\t\(state.createdAt)")
+      }
+
+    case "exec":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca exec <run> [--] <command> [args...]")
+      }
+      let command = arguments.remaining()
+      guard !command.isEmpty else {
+        throw HostError.invalid("usage: paca exec \(name) -- <command> [args...]")
+      }
+      let state = try RunState.find(name: name, home: home)
+      guard state.isAlive else {
+        throw RuntimeError.vm("run '\(name)' is not running; `paca ps` or `paca gc`")
+      }
+      let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
+      let sources = SignalForwarder.install(client: client)
+      defer {
+        sources.forEach { $0.cancel() }
+        client.close()
+      }
+      var environment: [String: String] = [:]
+      for entry in arguments.list("env") {
+        guard let equals = entry.firstIndex(of: "=") else {
+          throw HostError.invalid("--env expects KEY=VALUE, got '\(entry)'")
+        }
+        environment[String(entry[..<equals])] = String(entry[entry.index(after: equals)...])
+      }
+      let status = try client.exec(
+        command: command,
+        cwd: arguments.string("cwd"),
+        environment: environment.isEmpty ? nil : environment,
+        timeout: arguments.double("timeout") ?? 600,
+        onStdout: { FileHandle.standardOutput.write($0) },
+        onStderr: { FileHandle.standardError.write($0) })
+      exit(status)
+
+    case "stop":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca stop <run>")
+      }
+      let state = try RunState.find(name: name, home: home)
+      if state.isAlive {
+        let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
+        try client.stop()
+        client.close()
+      }
+      try waitForStop(state, timeout: arguments.double("timeout") ?? 60)
+      print("stopped \(name)")
+
+    case "rm":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca rm <run>")
+      }
+      let state = try RunState.find(name: name, home: home)
+      if state.isAlive {
+        if let client = try? ControlClient.connect(runDirectory: state.directoryURL, timeout: 5) {
+          try? client.stop()
+          client.close()
+        }
+        try waitForStop(state, timeout: arguments.double("timeout") ?? 60)
+      }
+      guard !state.isAlive else {
+        throw RuntimeError.vm("run '\(name)' did not stop; not removing it")
+      }
+      try FileManager.default.removeItem(at: state.directoryURL)
+      print("removed \(name)")
+
+    case "gc":
+      let dryRun = arguments.flag("dry-run")
+      let runs = try RunState.list(home: home)
+      var removed = 0
+      for (directory, state) in runs where !state.isAlive {
+        if dryRun {
+          print("would remove \(state.name) (orphan)")
+        } else {
+          try? FileManager.default.removeItem(at: directory)
+          removed += 1
+          print("removed \(state.name) (orphan)")
+        }
+      }
+      // Ephemeral run directories have no run.json; only sweep old ones so a
+      // concurrent `paca run` is never deleted out from under itself.
+      let runsDirectory = home.appendingPathComponent("runs", isDirectory: true)
+      let entries = (try? FileManager.default.contentsOfDirectory(
+        at: runsDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+      for entry in entries {
+        if FileManager.default.fileExists(
+          atPath: entry.appendingPathComponent(RunState.stateName).path) { continue }
+        let modified = (try? entry.resourceValues(forKeys: [.contentModificationDateKey])
+          .contentModificationDate) ?? Date()
+        guard Date().timeIntervalSince(modified) > 3600 else { continue }
+        if dryRun {
+          print("would remove \(entry.lastPathComponent) (stale ephemeral)")
+        } else {
+          try? FileManager.default.removeItem(at: entry)
+          print("removed \(entry.lastPathComponent) (stale ephemeral)")
+        }
+      }
+      if dryRun || removed == 0 {
+        print("nothing else to collect")
+      }
+
+    default:
+      throw HostError.invalid("unknown command \(subcommand)")
+    }
+  }
+
+  static func waitForStop(_ state: RunState, timeout: Double) throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if !state.isAlive { return }
+      Thread.sleep(forTimeInterval: 0.2)
+    }
+    throw RuntimeError.vm("run '\(state.name)' did not stop within \(Int(timeout))s")
+  }
+
   static func defaultAgentBinary() -> URL {
     if let executable = Bundle.main.executableURL {
       return executable.deletingLastPathComponent().appendingPathComponent("paca-agent")
@@ -429,7 +590,9 @@ struct PacaMain {
 
     usage:
       paca run <image> [--] <command> [args...]
-      paca image resolve|pull|store|list ...
+      paca create <image> [--name <name>]     then: paca exec <name> -- <command>
+      paca ps | paca stop <name> | paca rm <name> | paca gc [--dry-run]
+      paca image resolve|pull|prepare|store|list ...
       paca bench e1|e2|e3|e4|e5|all|probe-a|probe-b|probe-cap|raw-headless|raw-restore ...
       paca bench machine|version|selftest
 
@@ -458,6 +621,7 @@ final class Arguments {
   private var values: [String]
   private var flags: Set<String> = []
   private var options: [String: String] = [:]
+  private var multi: [String: [String]] = [:]
 
   init(_ values: [String]) {
     var remaining: [String] = []
@@ -471,9 +635,15 @@ final class Arguments {
       if value.hasPrefix("--") {
         let body = value.dropFirst(2)
         if let equals = body.firstIndex(of: "=") {
-          options[String(body[..<equals])] = String(body[body.index(after: equals)...])
+          let key = String(body[..<equals])
+          let value = String(body[body.index(after: equals)...])
+          options[key] = value
+          multi[key, default: []].append(value)
         } else if index + 1 < values.count, !values[index + 1].hasPrefix("-") {
-          options[String(body)] = values[index + 1]
+          let key = String(body)
+          let value = values[index + 1]
+          options[key] = value
+          multi[key, default: []].append(value)
           index += 1
         } else {
           flags.insert(String(body))
@@ -498,6 +668,7 @@ final class Arguments {
   }
 
   func string(_ key: String) -> String? { options[key] }
+  func list(_ key: String) -> [String] { multi[key] ?? [] }
   func int(_ key: String) -> Int? { options[key].flatMap { Int($0) } }
   func double(_ key: String) -> Double? { options[key].flatMap(Double.init) }
   func flag(_ key: String) -> Bool { flags.contains(key) }
@@ -507,5 +678,32 @@ final class Arguments {
       throw HostError.invalid("missing --\(key)")
     }
     return value
+  }
+}
+
+
+/// Forwards SIGINT/SIGTERM/SIGHUP from `paca exec` to the guest process through
+/// the control connection. A separate non-actor type keeps the dispatch
+/// handlers off the main actor.
+enum SignalForwarder {
+  static func install(client: ControlClient) -> [DispatchSourceSignal] {
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    signal(SIGHUP, SIG_IGN)
+    var sources: [DispatchSourceSignal] = []
+    for signum in [SIGINT, SIGTERM, SIGHUP] {
+      let source = DispatchSource.makeSignalSource(signal: signum, queue: .global())
+      source.setEventHandler {
+        if ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil {
+          FileHandle.standardError.write(Data("paca: forwarding signal \(signum)\n".utf8))
+        }
+        do { try client.sendSignal(Int32(signum)) } catch {
+          FileHandle.standardError.write(Data("paca: signal forwarding failed: \(error)\n".utf8))
+        }
+      }
+      source.resume()
+      sources.append(source)
+    }
+    return sources
   }
 }

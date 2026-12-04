@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import PacaProtocol
 @testable import PacaRuntime
 @testable import PacaSupport
 
@@ -192,5 +193,93 @@ final class RunIDTests: XCTestCase {
     let id = RunSession.runID()
     XCTAssertTrue(id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }, id)
     XCTAssertEqual(id.count, "yyyyMMdd-HHmmss".count + 7)
+  }
+}
+
+final class RunStateTests: XCTestCase {
+  func testRoundTripAndNameValidation() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-runstate-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let state = RunState(
+      name: "test-run", image: "macos", imageDirectory: "/images/macos",
+      runDirectory: directory.path, createdAt: "now", pid: 1,
+      macAddress: "02:11:22:33:44:55", agentPort: 8080)
+    try state.save()
+    let loaded = try RunState.load(from: directory)
+    XCTAssertEqual(loaded, state)
+    XCTAssertEqual(loaded.controlSocketPath, directory.appendingPathComponent("control.sock").path)
+    XCTAssertEqual(loaded.readyPath, directory.appendingPathComponent("agent.ready").path)
+
+    XCTAssertTrue(RunState.isValidName("a-b_c.1"))
+    XCTAssertFalse(RunState.isValidName(""))
+    XCTAssertFalse(RunState.isValidName("has space"))
+    XCTAssertFalse(RunState.isValidName(String(repeating: "a", count: 65)))
+  }
+
+  func testAliveCheck() {
+    let selfState = RunState(
+      name: "x", image: "i", imageDirectory: "/", runDirectory: "/tmp/x", createdAt: "now",
+      pid: getpid(), macAddress: "02:11:22:33:44:55", agentPort: 8080)
+    XCTAssertTrue(selfState.isAlive)
+    let deadState = RunState(
+      name: "x", image: "i", imageDirectory: "/", runDirectory: "/tmp/x", createdAt: "now",
+      pid: 999_999, macAddress: "02:11:22:33:44:55", agentPort: 8080)
+    XCTAssertFalse(deadState.isAlive)
+  }
+
+  func testListSkipsDirectoriesWithoutState() throws {
+    let home = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-home-\(UUID().uuidString)", isDirectory: true)
+    let runs = home.appendingPathComponent("runs", isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: runs.appendingPathComponent("good", isDirectory: true), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+      at: runs.appendingPathComponent("empty", isDirectory: true), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+
+    let state = RunState(
+      name: "good", image: "macos", imageDirectory: "/i",
+      runDirectory: runs.appendingPathComponent("good").path, createdAt: "now", pid: 1,
+      macAddress: "02:11:22:33:44:55", agentPort: 8080)
+    try state.save()
+    let listed = try RunState.list(home: home)
+    XCTAssertEqual(listed.map(\.1.name), ["good"])
+  }
+}
+
+final class UnixSocketTests: XCTestCase {
+  func testFrameExchangeOverUnixSocket() throws {
+    // macOS limits unix socket paths to ~104 bytes, so keep this one short.
+    let path = "/tmp/paca-sock-\(UUID().uuidString.prefix(8)).sock"
+    defer { try? FileManager.default.removeItem(atPath: path) }
+
+    let listener = try UnixListener(path: path)
+    let served = expectation(description: "server handled one request")
+    DispatchQueue.global().async {
+      defer { served.fulfill() }
+      guard let descriptor = try? listener.accept() else { return }
+      let socket = FrameSocket(fd: descriptor)
+      defer { socket.close() }
+      guard let request = try? socket.readFrame() else { return }
+      XCTAssertEqual(request.type, .status)
+      try? socket.writeJSON(
+        .status,
+        StatusMessage(
+          name: "sock", image: "macos", pid: getpid(), agentPort: 8080,
+          running: true, ready: true))
+    }
+
+    let descriptor = try UnixSocket.connect(path: path, timeout: 2)
+    let client = FrameSocket(fd: descriptor)
+    defer { client.close() }
+    try client.writeFrame(Frame(type: .status))
+    let (type, status) = try client.readPayload(StatusMessage.self)
+    XCTAssertEqual(type, .status)
+    XCTAssertEqual(status.name, "sock")
+    wait(for: [served], timeout: 5)
+    listener.close()
   }
 }

@@ -43,6 +43,36 @@ public enum ImagePreparation {
     keep: Bool = false,
     force: Bool = false
   ) async throws -> PreparedAgent {
+    var lastError: Error?
+    // Guest networking occasionally fails to come up on a cold boot (no DHCP
+    // lease after the guest reached login). One clean retry turns that from a
+    // failed prepare into a slower one.
+    for attempt in 1...2 {
+      do {
+        return try await attemptPrepare(
+          image: image, home: home, password: password, agentBinary: agentBinary,
+          port: port, timeout: timeout, keep: keep, force: force)
+      } catch {
+        lastError = error
+        FileHandle.standardError.write(Data((
+          "prepare attempt \(attempt) failed: \(error)\n").utf8))
+        if attempt == 1 { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+      }
+    }
+    throw lastError ?? RuntimeError.vm("preparation failed")
+  }
+
+  @MainActor
+  static func attemptPrepare(
+    image: String,
+    home: URL,
+    password: String,
+    agentBinary: URL,
+    port: UInt32,
+    timeout: Double,
+    keep: Bool,
+    force: Bool
+  ) async throws -> PreparedAgent {
     let imageDirectory = home
       .appendingPathComponent("vms", isDirectory: true)
       .appendingPathComponent(image, isDirectory: true)

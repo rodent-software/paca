@@ -10,6 +10,9 @@ public enum FrameType: UInt8 {
   case error = 6
   case ping = 7
   case pong = 8
+  case stop = 9
+  case status = 10
+  case signal = 11
 }
 
 public struct Frame {

@@ -46,6 +46,7 @@ struct PacaAgentMain {
 
   static func serve(_ descriptor: Int32) {
     let socket = FrameSocket(fd: descriptor)
+    defer { socket.close() }
     do {
       try socket.writeJSON(.hello, HelloMessage(uid: getuid(), pid: getpid()))
       let frame = try socket.readFrame()
@@ -80,60 +81,191 @@ enum AgentExec {
       throw AgentError("empty command")
     }
 
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = request.command
-    if let cwd = request.cwd {
-      process.currentDirectoryURL = URL(fileURLWithPath: cwd)
+    var environment = ProcessInfo.processInfo.environment
+    if let extra = request.environment {
+      for (key, value) in extra { environment[key] = value }
     }
-    if let environment = request.environment {
-      process.environment = environment
-    }
-
-    let stdout = Pipe()
-    let stderr = Pipe()
-    process.standardOutput = stdout
-    process.standardError = stderr
-    process.standardInput = FileHandle.nullDevice
-
-    try process.run()
-    // The parent must drop its write ends or the readers never see EOF.
-    try? stdout.fileHandleForWriting.close()
-    try? stderr.fileHandleForWriting.close()
+    let child = try spawn(
+      command: request.command, cwd: request.cwd, environment: environment)
+    let broken = AtomicFlag()
 
     let group = DispatchGroup()
-    let broken = AtomicFlag()
     func pump(_ handle: FileHandle, type: FrameType) {
       group.enter()
       DispatchQueue.global().async {
         defer { group.leave() }
+        // FileHandle.read(upToCount:) waits for EOF on a pipe, which turns
+        // streaming into "everything at exit". Raw read(2) returns whatever is
+        // available.
+        let descriptor = handle.fileDescriptor
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
-          let data: Data
-          do {
-            data = try handle.read(upToCount: 64 * 1024) ?? Data()
-          } catch {
+          let count = buffer.withUnsafeMutableBytes { raw in
+            Darwin.read(descriptor, raw.baseAddress, raw.count)
+          }
+          if count < 0 {
+            if errno == EINTR { continue }
             return
           }
-          if data.isEmpty { return }
+          if count == 0 { return }
           do {
-            try socket.writeFrame(Frame(type: type, payload: data))
+            try socket.writeFrame(Frame(type: type, payload: Data(buffer[0..<count])))
           } catch {
             broken.set()
-            // Stop the child so it does not outlive the connection.
-            if process.isRunning { process.terminate() }
+            killGroup(child.pid, SIGTERM)
             return
           }
         }
       }
     }
-    pump(stdout.fileHandleForReading, type: .stdout)
-    pump(stderr.fileHandleForReading, type: .stderr)
+    pump(child.stdout, type: .stdout)
+    pump(child.stderr, type: .stderr)
 
-    process.waitUntilExit()
-    group.wait()
-    if !broken.get() {
-      try socket.writeJSON(.exit, ExitMessage(status: process.terminationStatus))
+    // While the command runs, keep reading for signal frames and for the host
+    // closing the connection. EOF means the host went away: stop the group.
+    let reader = Thread {
+      while true {
+        let frame: Frame
+        do {
+          frame = try socket.readFrame()
+        } catch {
+          broken.set()
+          killGroup(child.pid, SIGTERM)
+          return
+        }
+        switch frame.type {
+        case .signal:
+          if let message = try? JSONDecoder().decode(SignalMessage.self, from: frame.payload) {
+            let result = Darwin.kill(-child.pid, message.signal)
+            let code = errno
+            FileHandle.standardError.write(Data((
+              "paca-agent: signal \(message.signal) to group \(child.pid): "
+                + "result \(result) errno \(code)\n").utf8))
+            if result != 0 { Darwin.kill(child.pid, message.signal) }
+          }
+        case .ping:
+          try? socket.writeFrame(Frame(type: .pong))
+        default:
+          break
+        }
+      }
     }
+    reader.start()
+
+    let status = waitForExit(child.pid)
+    // Give the pumps a moment to flush buffered output, but never wait forever:
+    // a grandchild can keep the pipes open after the command itself exits.
+    let deadline = Date().addingTimeInterval(2)
+    while group.wait(timeout: .now()) == .timedOut, Date() < deadline {
+      Thread.sleep(forTimeInterval: 0.02)
+    }
+    if !broken.get() {
+      try socket.writeJSON(.exit, ExitMessage(status: status))
+    }
+    socket.close()
+  }
+
+  static func killGroup(_ pid: pid_t, _ signal: Int32) {
+    // The child is a process-group leader, so negative pid reaches the whole
+    // pipeline (sleep, xcodebuild, ...), not just the shell we spawned.
+    if Darwin.kill(-pid, signal) != 0 {
+      Darwin.kill(pid, signal)
+    }
+  }
+
+  struct Child {
+    var pid: pid_t
+    var stdout: FileHandle
+    var stderr: FileHandle
+  }
+
+  static func spawn(
+    command: [String], cwd: String?, environment: [String: String]
+  ) throws -> Child {
+    var outPipe: [Int32] = [0, 0]
+    var errPipe: [Int32] = [0, 0]
+    guard pipe(&outPipe) == 0 else { throw AgentError("pipe: \(String(cString: strerror(errno)))") }
+    guard pipe(&errPipe) == 0 else {
+      close(outPipe[0]); close(outPipe[1])
+      throw AgentError("pipe: \(String(cString: strerror(errno)))")
+    }
+
+    var actions: posix_spawn_file_actions_t?
+    posix_spawn_file_actions_init(&actions)
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    posix_spawn_file_actions_adddup2(&actions, outPipe[1], STDOUT_FILENO)
+    posix_spawn_file_actions_adddup2(&actions, errPipe[1], STDERR_FILENO)
+    for descriptor in [outPipe[0], outPipe[1], errPipe[0], errPipe[1]] {
+      posix_spawn_file_actions_addclose(&actions, descriptor)
+    }
+    if let cwd {
+      let result = posix_spawn_file_actions_addchdir_np(&actions, cwd)
+      guard result == 0 else {
+        close(outPipe[0]); close(outPipe[1]); close(errPipe[0]); close(errPipe[1])
+        throw AgentError("chdir \(cwd): \(String(cString: strerror(result)))")
+      }
+    }
+
+    var attributes: posix_spawnattr_t?
+    posix_spawnattr_init(&attributes)
+    defer { posix_spawnattr_destroy(&attributes) }
+    var defaults = sigset_t()
+    sigemptyset(&defaults)
+    for signum in [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE] {
+      sigaddset(&defaults, signum)
+    }
+    posix_spawnattr_setsigdefault(&attributes, &defaults)
+    var mask = sigset_t()
+    sigemptyset(&mask)
+    posix_spawnattr_setsigmask(&attributes, &mask)
+    let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
+    posix_spawnattr_setflags(&attributes, Int16(flags))
+    posix_spawnattr_setpgroup(&attributes, 0)
+
+    func duplicate(_ value: String) -> UnsafeMutablePointer<CChar>? {
+      value.withCString { strdup($0) }
+    }
+    var arguments: [UnsafeMutablePointer<CChar>?] = [duplicate("env")]
+    arguments.append(contentsOf: command.map { duplicate($0) })
+    arguments.append(nil)
+    var environmentPointers: [UnsafeMutablePointer<CChar>?] =
+      environment.map { duplicate("\($0.key)=\($0.value)") }
+    environmentPointers.append(nil)
+    defer {
+      for pointer in arguments where pointer != nil { free(pointer) }
+      for pointer in environmentPointers where pointer != nil { free(pointer) }
+    }
+
+    var pid: pid_t = 0
+    let result = arguments.withUnsafeBufferPointer { argv in
+      environmentPointers.withUnsafeBufferPointer { envp in
+        posix_spawn(
+          &pid, "/usr/bin/env", &actions, &attributes,
+          UnsafeMutablePointer(mutating: argv.baseAddress!),
+          UnsafeMutablePointer(mutating: envp.baseAddress!))
+      }
+    }
+    close(outPipe[1])
+    close(errPipe[1])
+    guard result == 0 else {
+      close(outPipe[0]); close(errPipe[0])
+      throw AgentError("spawn: \(String(cString: strerror(result)))")
+    }
+    return Child(
+      pid: pid,
+      stdout: FileHandle(fileDescriptor: outPipe[0], closeOnDealloc: true),
+      stderr: FileHandle(fileDescriptor: errPipe[0], closeOnDealloc: true))
+  }
+
+  static func waitForExit(_ pid: pid_t) -> Int32 {
+    var status: Int32 = 0
+    while waitpid(pid, &status, 0) == -1 {
+      if errno == EINTR { continue }
+      return 1
+    }
+    let terminatingSignal = status & 0x7F
+    if terminatingSignal == 0 { return (status >> 8) & 0xFF }
+    return 128 + terminatingSignal
   }
 }
 

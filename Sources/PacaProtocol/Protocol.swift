@@ -31,6 +31,29 @@ public struct ExecRequest: Codable {
   }
 }
 
+public struct SignalMessage: Codable {
+  public var signal: Int32
+  public init(signal: Int32) { self.signal = signal }
+}
+
+public struct StatusMessage: Codable {
+  public var name: String
+  public var image: String
+  public var pid: Int32
+  public var agentPort: UInt32
+  public var running: Bool
+  public var ready: Bool
+  public init(name: String, image: String, pid: Int32, agentPort: UInt32,
+              running: Bool, ready: Bool) {
+    self.name = name
+    self.image = image
+    self.pid = pid
+    self.agentPort = agentPort
+    self.running = running
+    self.ready = ready
+  }
+}
+
 public struct ExitMessage: Codable {
   public var status: Int32
   public init(status: Int32) { self.status = status }

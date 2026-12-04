@@ -106,6 +106,11 @@ public final class GuestAgentClient {
     }
   }
 
+  /// Forwards a signal to the running child (the agent maps it to kill(2)).
+  public func sendSignal(_ signal: Int32) throws {
+    try socket.writeJSON(.signal, SignalMessage(signal: signal))
+  }
+
   public func close() {
     socket.close()
   }

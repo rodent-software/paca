@@ -125,3 +125,26 @@ final class ProtocolMessageTests: XCTestCase {
     XCTAssertEqual(pacaAgentProtocolVersion, 1)
   }
 }
+
+final class ControlMessageTests: XCTestCase {
+  func testSignalMessageRoundTrip() throws {
+    let data = try JSONEncoder().encode(SignalMessage(signal: 15))
+    XCTAssertEqual(try JSONDecoder().decode(SignalMessage.self, from: data).signal, 15)
+  }
+
+  func testStatusMessageRoundTrip() throws {
+    let status = StatusMessage(
+      name: "run", image: "macos", pid: 42, agentPort: 8080, running: true, ready: true)
+    let data = try JSONEncoder().encode(status)
+    let decoded = try JSONDecoder().decode(StatusMessage.self, from: data)
+    XCTAssertEqual(decoded.name, "run")
+    XCTAssertEqual(decoded.pid, 42)
+    XCTAssertTrue(decoded.running)
+  }
+
+  func testControlFrameTypesAreStable() {
+    XCTAssertEqual(FrameType.stop.rawValue, 9)
+    XCTAssertEqual(FrameType.status.rawValue, 10)
+    XCTAssertEqual(FrameType.signal.rawValue, 11)
+  }
+}
