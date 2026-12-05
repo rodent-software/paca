@@ -1,11 +1,15 @@
 ---
 title: "Install and document the Paca-backed Vole runner"
-state: open
+state: merged
 author: keenan
 base: main
 head: f81cd6af8101199bc2391783db3a611d8b2f2f9d
 head_ref: feat/vole-runner-service
 created: 2026-12-05T03:54:21Z
+merged_base: 3fa8e860d109ebfc03ddc338a45ceb8833f5a498
+merged_head: f61a6e4177b496f91119a5768d5302e30b0fb8b8
+merged_by: keenan
+merged_at: 2026-12-05T04:41:36Z
 ---
 Adds a reproducible per-user launchd install for the Paca-backed Vole runner.
 
