@@ -10,8 +10,9 @@ macOS track of #25.
   `/workspace`, `/cache` and `/run/vole`.
 - Vole #429 added `ci/execute/paca` and `vole runner --executor paca`.
 - Paca #35 adds the manual `macOS Smoke` workflow.
-- Paca #37 adds `Examples/macos-xcode` and the manual `macOS Xcode` workflow,
-  which builds a Swift package with `xcodebuild`.
+- Paca #37 adds `Examples/macos-xcode` and the `macOS Xcode` workflow, which
+  builds a Swift package with `xcodebuild`. It is manually dispatchable and runs
+  on main-branch pushes that touch the example.
 - This Mac is registered as a user launchd runner with `--jobs 2`, the explicit
   repository allowlist `paca`, and the labels `macos, arm64`.
 
@@ -146,7 +147,9 @@ Two simultaneous dispatches ran in overlapping intervals (started 03:51:30 and
 03:51:32, finished 03:51:46 and 03:51:49), confirming the two-VM runner budget.
 The run record says `environment: tahoe-base via paca`.
 
-The Xcode workflow is `.vole/workflows/macos-xcode.yaml`:
+The Xcode workflow is `.vole/workflows/macos-xcode.yaml`; it runs on manual
+dispatch and on main-branch pushes touching `Examples/macos-xcode` (or the
+workflow itself):
 
 ```text
 id:         01M926054XAFD17W6PVK2MZCM6

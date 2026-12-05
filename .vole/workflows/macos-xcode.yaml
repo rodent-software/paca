@@ -2,6 +2,11 @@ version: 1
 name: macOS Xcode
 on:
   workflow-dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Examples/macos-xcode/**
+      - .vole/workflows/macos-xcode.yaml
 jobs:
   build:
     runs-on: [macos]
