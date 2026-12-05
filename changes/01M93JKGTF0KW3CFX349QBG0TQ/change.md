@@ -1,6 +1,6 @@
 ---
 title: "Paca docs: copy-in is the job-tree default"
-state: open
+state: closed
 author: keenan
 base: feat/macos-signing
 head: 83e98d1784ae6835c1eabe4ca815744b8feddf0d
