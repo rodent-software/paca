@@ -4,17 +4,25 @@ Paca is macOS-only. Linux workflow jobs stay on Podman/Docker/Apple
 `container`; a Vole macOS job runs in a Paca-prepared macOS VM. This is the
 macOS track of #25.
 
+Paca is the backend because Vole cannot depend on Tart: it is FSL-1.1-ALv2 and
+Vole would be shipping a substantially similar product. What has to be true
+before this is a replacement is [tart-parity.md](tart-parity.md); this note is
+the integration, not the parity claim.
+
 ## Status
 
 - Paca #34 added explicit guest mount paths and the prepared-image directories
   `/workspace`, `/cache` and `/run/vole`.
-- Vole #429 added `ci/execute/paca` and `vole runner --executor paca`.
+- [Vole #429](https://rodent.software/vole/n/429) added `ci/execute/paca` and `vole runner --executor paca`.
 - Paca #35 adds the manual `macOS Smoke` workflow.
 - Paca #37 adds `Examples/macos-xcode` and the `macOS Xcode` workflow, which
   builds a Swift package with `xcodebuild`. It is manually dispatchable and runs
   on main-branch pushes that touch the example.
 - This Mac is registered as a user launchd runner with `--jobs 2`, the explicit
   repository allowlist `paca`, and the labels `macos, arm64`.
+- The remaining gap to a Tart replacement is the parity table in
+  [tart-parity.md](tart-parity.md), tracked as
+  [Vole #434](https://rodent.software/vole/n/434).
 
 M1 (job contract/routing) and M2 (Paca backend) are implemented. M3 now includes
 a real unsigned Xcode build; signing, keychains and notarization remain.
@@ -41,6 +49,21 @@ fields onto a VM:
 The backend reports honest capabilities: no job network, services or cgroup
 limits, and steps run as the guest admin user. A workflow that asks for one of
 those is refused before a VM starts.
+
+Two directions here are not settled and should not be read as the target:
+
+- **The job tree is a virtiofs share, but copy-in is the measured default.** The
+  shares in step 2 are how the current backend works, not what the benchmark
+  says to do: `git status` on 50 000 files took 15.1 s over virtiofs and 0.19 s
+  on the host, a ratio of 0.013 (`bench/RESULTS.md`, `m0-a-e5`). The target is
+  `paca cp` in for the checkout and out for the artifacts, with `--share` kept
+  for large sequential trees. Artifacts are published from the host checkout
+  today only because the workspace is a live share.
+- **`network: none` is not enforced.** Every Paca VM gets a
+  `VZNATNetworkDeviceAttachment`, so a job that declares no network still has
+  outbound access. Vole's promise for `none` is that a job cannot exfiltrate;
+  the target is a VM started without a network device, which the agent path
+  allows because exec and `paca cp` go over vsock.
 
 ## Guest paths and images
 
@@ -165,10 +188,22 @@ real Xcode compile and link, not a Command Line Tools invocation.
 
 ## Remaining work
 
+Parity with Tart is the roadmap; [tart-parity.md](tart-parity.md) is the table and
+[Vole #434](https://rodent.software/vole/n/434) is
+the Vole side of it. In rough order:
+
+- Network-off mode, so `network: none` means what Vole says it means, then
+  advertise `Network` and implement `network: bridge` as the VM's NAT offering.
+- `image:` as a registry reference in `Prepare` (pull and assemble in the
+  backend, not by hand on the host), and the VM meaning of `image-file:`.
+- The Xcode image pipeline: `tahoe-xcode` is built by hand on one host and
+  never leaves it. It has to be built, pushed and pulled by digest, in the Tart
+  media types Paca already reads and writes.
 - Keychain and signing-identity injection and cleanup for Xcode jobs.
-- Xcode image distribution (the local `tahoe-xcode` is a host operation).
-- Pull an OCI macOS image in `Prepare`; today the image must already be local.
 - Cancellation and job-level cleanup for a VM that is booting or wedged.
-- Network, services and per-job limits are intentionally unsupported.
+- Memory and CPU limits mapped from the job and advertised in `Capabilities`.
+- `Executor.Prune`: reclaim VM disk and images by age; it is a no-op today.
+- Services are still undecided (see #434): an OCI Linux service image cannot
+  run inside a macOS guest.
 - `vole workflow run` locally still uses the container backend; the Paca path is
   wired into the runner only.
