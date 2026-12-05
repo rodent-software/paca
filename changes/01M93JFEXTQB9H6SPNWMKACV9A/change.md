@@ -1,6 +1,6 @@
 ---
 title: "Paca: script the Xcode image build and push"
-state: open
+state: closed
 author: keenan
 base: feat/image-file-vm-recipe
 head: 687e29e6284247dd3004134c7c0f2f0a61472445
