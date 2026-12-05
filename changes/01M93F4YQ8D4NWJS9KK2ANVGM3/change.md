@@ -1,11 +1,15 @@
 ---
 title: "Define what replacing Tart means"
-state: open
+state: merged
 author: keenan
 base: main
 head: c5696708ff378c28efd5238b3172795e13ed6288
 head_ref: docs/tart-replacement
 created: 2026-12-05T16:03:46Z
+merged_base: bf71c482713df99851d6844e92771a787f919323
+merged_head: db431bf89d6e81717539e7eef55e313aaa831b52
+merged_by: keenan
+merged_at: 2026-12-05T16:15:33Z
 ---
 The docs described a project that does not exist any more: the README said there
 was no runtime and a roadmap R0–R5 that is met, and docs/vole-macos.md presented
