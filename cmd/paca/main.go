@@ -1,0 +1,222 @@
+// Command paca is the portable Go implementation in progress.
+//
+// This first slice is the M1 foundation: image inspection and the OCI model.
+// VM lifecycle drivers are added in later milestones.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/image"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		return
+	}
+	switch os.Args[1] {
+	case "version", "--version", "-v":
+		fmt.Println("paca dev (go)")
+	case "image":
+		imageCommand(os.Args[2:])
+	case "help", "--help", "-h":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "paca: unknown command %q\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+}
+
+func usage() {
+	fmt.Println(`paca — portable OCI VM runtime
+
+Usage:
+  paca version
+  paca image list [--home <path>]
+  paca image inspect <image> [--json] [--home <path>]
+  paca image store [--home <path>]
+
+This Go binary currently implements the M1 image model. VM lifecycle commands
+remain on the Swift implementation until the VZ driver lands.`)
+}
+
+func imageCommand(args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store>")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "list":
+		imageList(args[1:])
+	case "inspect":
+		imageInspect(args[1:])
+	case "store":
+		imageStore(args[1:])
+	default:
+		fmt.Fprintf(os.Stderr, "paca image: unknown command %q\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func homeDir(flagHome string) (string, error) {
+	if flagHome != "" {
+		return filepath.Abs(flagHome)
+	}
+	return home.Dir()
+}
+
+func imageList(args []string) {
+	fs := flag.NewFlagSet("image list", flag.ExitOnError)
+	flagHome := fs.String("home", "", "Paca home (defaults to PACA_HOME or ~/.paca)")
+	_ = fs.Parse(args)
+	dir, err := homeDir(*flagHome)
+	if err != nil {
+		fail(err)
+	}
+	images, err := image.List(dir)
+	if err != nil {
+		fail(err)
+	}
+	if len(images) == 0 {
+		fmt.Printf("no local images in %s\n", home.VMs(dir))
+		return
+	}
+	fmt.Printf("%-32s %-16s %-10s %10s  %s\n", "NAME", "PLATFORM", "STATE", "DISK", "REFERENCE")
+	for _, img := range images {
+		state := "unprepared"
+		if img.Prepared() {
+			state = "prepared"
+		}
+		reference := "-"
+		if img.Source != nil {
+			reference = img.Source.Reference
+		}
+		fmt.Printf("%-32s %-16s %-10s %10s  %s\n",
+			img.Name, img.GuestPlatform().String(), state,
+			humanBytes(img.Summary().DiskBytes), reference)
+	}
+}
+
+func imageInspect(args []string) {
+	// Accept both "inspect <image> --json" and "inspect --json <image>".
+	var (
+		flagHome string
+		asJSON   bool
+		name     string
+	)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--json":
+			asJSON = true
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "paca image inspect: --home needs a path")
+				os.Exit(2)
+			}
+			i++
+			flagHome = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			fmt.Fprintf(os.Stderr, "paca image inspect: unknown option %q\n", args[i])
+			os.Exit(2)
+		default:
+			if name != "" {
+				fmt.Fprintln(os.Stderr, "usage: paca image inspect <image> [--json]")
+				os.Exit(2)
+			}
+			name = args[i]
+		}
+	}
+	if name == "" {
+		fmt.Fprintln(os.Stderr, "usage: paca image inspect <image> [--json]")
+		os.Exit(2)
+	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	img, err := image.Load(home.ImageDir(dir, name))
+	if err != nil {
+		fail(err)
+	}
+	summary := img.Summary()
+	if asJSON {
+		data, err := json.MarshalIndent(summary, "", "  ")
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println(string(data))
+		return
+	}
+	fmt.Printf("image      %s\n", summary.Name)
+	if summary.Reference != "" {
+		fmt.Printf("reference  %s\n", summary.Reference)
+	}
+	if summary.Digest != "" {
+		fmt.Printf("digest     %s\n", summary.Digest)
+	}
+	fmt.Printf("platform   %s\n", imagePlatform(summary))
+	fmt.Printf("driver     %s\n", summary.Driver)
+	fmt.Printf("disk       %s (%s)\n", humanBytes(summary.DiskBytes), summary.DiskFormat)
+	if summary.NVRAMBytes > 0 {
+		fmt.Printf("nvram      %s\n", humanBytes(summary.NVRAMBytes))
+	}
+	if summary.Prepared {
+		fmt.Printf("agent      prepared, protocol %d, port %d\n", summary.AgentProtocol, summary.AgentPort)
+		if summary.InstalledAt != "" {
+			fmt.Printf("installed  %s\n", summary.InstalledAt)
+		}
+	} else {
+		fmt.Println("agent      not prepared")
+	}
+	if summary.AssembledAt != "" {
+		fmt.Printf("assembled  %s (%d chunks)\n", summary.AssembledAt, summary.Chunks)
+	}
+}
+
+func imageStore(args []string) {
+	fs := flag.NewFlagSet("image store", flag.ExitOnError)
+	flagHome := fs.String("home", "", "Paca home (defaults to PACA_HOME or ~/.paca)")
+	_ = fs.Parse(args)
+	dir, err := homeDir(*flagHome)
+	if err != nil {
+		fail(err)
+	}
+	fmt.Println(home.Store(dir))
+}
+
+func imagePlatform(summary image.Summary) string {
+	return summary.OS + "/" + summary.Arch
+}
+
+func humanBytes(bytes int64) string {
+	const (
+		KiB = 1024
+		MiB = 1024 * KiB
+		GiB = 1024 * MiB
+	)
+	switch {
+	case bytes >= GiB:
+		return fmt.Sprintf("%.1f GiB", float64(bytes)/GiB)
+	case bytes >= MiB:
+		return fmt.Sprintf("%.1f MiB", float64(bytes)/MiB)
+	case bytes >= KiB:
+		return fmt.Sprintf("%.1f KiB", float64(bytes)/KiB)
+	default:
+		return fmt.Sprintf("%d B", bytes)
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "paca:", err)
+	os.Exit(1)
+}

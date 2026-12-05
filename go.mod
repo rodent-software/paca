@@ -2,7 +2,10 @@ module rodent.software/paca
 
 go 1.25.0
 
-require github.com/Code-Hex/vz/v3 v3.8.0
+require (
+	github.com/Code-Hex/vz/v3 v3.8.0
+	golang.org/x/sys v0.45.0
+)
 
 require (
 	github.com/Code-Hex/go-infinity-channel v1.0.0 // indirect

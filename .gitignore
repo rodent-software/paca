@@ -7,3 +7,7 @@ bench/runs/*/raw/
 .DS_Store
 /data/
 __pycache__/
+
+# Go build outputs
+/paca
+/vz
