@@ -1,11 +1,15 @@
 ---
 title: "M0: prove the Go/VZ path"
-state: open
+state: merged
 author: keenan
 base: main
 head: 15827947653963ac49bd07fa834aaa9eeada0e7c
 head_ref: spike/m0-vz
 created: 2026-12-05T19:34:04Z
+merged_base: 895e58c8cfe99f0b8e48b479033a075af1cc31b6
+merged_head: 15827947653963ac49bd07fa834aaa9eeada0e7c
+merged_by: keenan
+merged_at: 2026-12-05T19:39:02Z
 ---
 M0-A: prove that the macOS backend can move to Go/VZ.
 
