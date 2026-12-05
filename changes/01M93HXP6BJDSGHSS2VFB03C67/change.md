@@ -1,6 +1,6 @@
 ---
 title: "Paca: enforce network none and VM limits"
-state: open
+state: closed
 author: keenan
 base: main
 head: 273c0f68b76fa86437762ff67d1d83c4692ae93e
