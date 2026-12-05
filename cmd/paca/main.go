@@ -32,6 +32,8 @@ func main() {
 		imageCommand(os.Args[2:])
 	case "agent":
 		agentCommand(os.Args[2:])
+	case "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "__vmhost":
+		sessionCommand(os.Args[1], os.Args[2:])
 	case "help", "--help", "-h":
 		usage()
 	default:
@@ -51,9 +53,15 @@ Usage:
   paca image resolve <reference> [--username <user> --password <pass>]
   paca image pull <reference> [--name <name>] [--force] [--home <path>]
   paca image push <image> [--to <reference>] [--home <path>]
+  paca image commit <run> <image> [--force] [--home <path>]
   paca image store [--home <path>]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64> <path>
+  paca create <image> [--name <name>] [--network none|bridge] [--memory <MiB>]
+              [--cpu <n>] [--boot-timeout <seconds>] [--share <host>[:<tag>][:<guest-path>][:ro]]...
+  paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... -- <command>
+  paca cp <host-path> <run>:<guest-path>   (or the reverse)
+  paca stop <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc
 
 This Go binary currently implements the M1 image model and embedded agent
 payloads. VM lifecycle commands remain on the Swift implementation until the VZ
@@ -116,6 +124,8 @@ func imageCommand(args []string) {
 		imagePull(args[1:])
 	case "push":
 		imagePush(args[1:])
+	case "commit":
+		imageCommitCommand(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "paca image: unknown command %q\n", args[0])
 		os.Exit(2)

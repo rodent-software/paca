@@ -1,0 +1,42 @@
+// Package hypervisor defines the small, backend-neutral machine contract.
+//
+// Hypervisor code owns boot, firmware, disks, networking and stop. Guest
+// process semantics (exec, copy, users, shares) belong to the agent.
+package hypervisor
+
+import (
+	"context"
+	"net"
+	"time"
+)
+
+// Share is one host directory exported to the guest.
+type Share struct {
+	HostPath string
+	Tag      string
+	ReadOnly bool
+}
+
+// Spec describes one machine to boot.
+type Spec struct {
+	Directory     string
+	DiskPath      string
+	NVRAMPath     string
+	HardwareModel string
+	ECID          string
+	MACAddress    string
+	CPUCount      int
+	MemoryBytes   uint64
+	Network       string // "none" or "nat"
+	Shares        []Share
+	SerialLog     string
+}
+
+// Machine is one booted (or bootable) guest.
+type Machine interface {
+	Start(ctx context.Context) error
+	AgentConn(ctx context.Context, port uint32, timeout time.Duration) (net.Conn, error)
+	State() string
+	Stop(ctx context.Context) error
+	Close() error
+}

@@ -167,8 +167,7 @@ func run(image, network, share, command string, bootTimeout time.Duration, keep 
 		MemoryBytes:   config.MemorySize,
 		Network:       network,
 		MACAddress:    config.MACAddress,
-		ShareHost:     shareHost,
-		ShareTag:      shareTag,
+		Shares:        shareConfig(shareHost, shareTag),
 	})
 	if err != nil {
 		return nil, err
@@ -209,6 +208,13 @@ func run(image, network, share, command string, bootTimeout time.Duration, keep 
 		Stdout:      string(stdout),
 		Stderr:      string(stderr),
 	}, nil
+}
+
+func shareConfig(host, tag string) []vz.Share {
+	if host == "" || tag == "" {
+		return nil
+	}
+	return []vz.Share{{HostPath: host, Tag: tag}}
 }
 
 func loadImage(dir string) (guestConfig, agentMarker, error) {

@@ -295,6 +295,19 @@ payload for image preparation.
   cleanup.
 - Gate: `macos-smoke` and `macos-xcode` pass with the Go binary.
 
+M2 status: the Go binary now boots prepared macOS images through Paca's VZ
+bridge and runs Vole's local `macos-smoke` and `macos-xcode` workflows. The
+implemented surface is `create`, `exec`, `cp`, `stop`, `rm`, `ps`, `gc`, `ip`
+and `image commit`, with `--network none|bridge`, CPU/memory limits, multiple
+virtiofs shares and the existing `~/.paca` run-state layout. Copy-in is still
+the default; `/workspace` is a per-run RAM disk so a job can write it without
+changing the sealed macOS root, and cache/run shares remain virtiofs.
+
+Still on the M2 list: SSH-based first-time `image prepare` for an image that has
+no agent, the full runc-compatible `start/state/kill/delete` surface, and
+publish port forwarding. The clean shutdown path used by `image commit` is
+implemented and verified.
+
 ### M3 — Hyper-V vertical slice
 
 - Hand-built prepared Windows image.

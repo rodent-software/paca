@@ -16,6 +16,7 @@ import "C"
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -77,8 +78,14 @@ type Config struct {
 	MemoryBytes   uint64
 	Network       string // "none" or "nat"
 	MACAddress    string
-	ShareHost     string
-	ShareTag      string
+	Shares        []Share
+}
+
+// Share is one host directory exported over virtiofs.
+type Share struct {
+	HostPath string `json:"host"`
+	Tag      string `json:"tag"`
+	ReadOnly bool   `json:"readOnly"`
 }
 
 // VM is one VZ virtual machine.
@@ -104,21 +111,23 @@ func New(config Config) (*VM, error) {
 	ecid := C.CString(config.ECID)
 	network := C.CString(config.Network)
 	mac := C.CString(config.MACAddress)
-	shareHost := C.CString(config.ShareHost)
-	shareTag := C.CString(config.ShareTag)
+	shares, err := json.Marshal(config.Shares)
+	if err != nil {
+		return nil, err
+	}
+	sharesJSON := C.CString(string(shares))
 	defer C.free(unsafe.Pointer(disk))
 	defer C.free(unsafe.Pointer(nvram))
 	defer C.free(unsafe.Pointer(hardware))
 	defer C.free(unsafe.Pointer(ecid))
 	defer C.free(unsafe.Pointer(network))
 	defer C.free(unsafe.Pointer(mac))
-	defer C.free(unsafe.Pointer(shareHost))
-	defer C.free(unsafe.Pointer(shareTag))
+	defer C.free(unsafe.Pointer(sharesJSON))
 
 	var cErr *C.char
 	ptr := C.paca_vz_create(disk, nvram, hardware, ecid,
 		C.uint(config.CPUCount), C.ulonglong(config.MemoryBytes),
-		network, mac, shareHost, shareTag, &cErr)
+		network, mac, sharesJSON, &cErr)
 	if ptr == nil {
 		return nil, takeError(cErr)
 	}

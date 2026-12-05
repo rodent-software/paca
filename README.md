@@ -152,6 +152,11 @@ The Go port's M1 foundation is buildable now: `go build ./...` and
 `Scripts/build-agents.sh`, which embeds the Darwin and Windows guest agents and
 produces `.build/paca-go`.
 
+The M2 macOS/VZ path now boots prepared images and runs Vole's local
+`macos-smoke` and `macos-xcode` workflows with the Go binary. Use
+`.build/paca-go` as `PACA_BIN`; the existing Swift binary remains the fallback
+until cutover.
+
 ## Non-goals (for now)
 
 Multi-host orchestration, GUI apps, nested virtualization, Linux guests, and

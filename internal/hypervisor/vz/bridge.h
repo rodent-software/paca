@@ -31,8 +31,7 @@ static PacaVZ *paca_vz_create(const char *disk_path,
                               unsigned long long memory_size,
                               const char *network_mode,
                               const char *mac_address,
-                              const char *share_host,
-                              const char *share_tag,
+                              const char *shares_json,
                               char **error) {
     @autoreleasepool {
         VZMacHardwareModel *hardware = nil;
@@ -127,17 +126,47 @@ static PacaVZ *paca_vz_create(const char *disk_path,
             configuration.networkDevices = @[network];
         }
 
-        if (share_host != NULL && share_host[0] != '\0' && share_tag != NULL && share_tag[0] != '\0') {
-            NSURL *shareURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:share_host]];
-            VZSharedDirectory *shared =
-                [[[VZSharedDirectory alloc] initWithURL:shareURL readOnly:NO] autorelease];
-            VZSingleDirectoryShare *directoryShare =
-                [[[VZSingleDirectoryShare alloc] initWithDirectory:shared] autorelease];
-            VZVirtioFileSystemDeviceConfiguration *filesystem =
-                [[[VZVirtioFileSystemDeviceConfiguration alloc] initWithTag:
-                    [NSString stringWithUTF8String:share_tag]] autorelease];
-            filesystem.share = directoryShare;
-            configuration.directorySharingDevices = @[filesystem];
+        if (shares_json != NULL && shares_json[0] != '\0') {
+            NSData *sharesData = [[NSString stringWithUTF8String:shares_json]
+                dataUsingEncoding:NSUTF8StringEncoding];
+            NSError *sharesError = nil;
+            NSArray *shares = [NSJSONSerialization JSONObjectWithData:sharesData
+                                                               options:0
+                                                                 error:&sharesError];
+            if (shares == nil || ![shares isKindOfClass:[NSArray class]]) {
+                paca_vz_set_error(error, sharesError != nil ? [sharesError localizedDescription]
+                                                             : @"invalid shares description");
+                [configuration release];
+                return NULL;
+            }
+            NSMutableArray *devices = [NSMutableArray array];
+            for (NSDictionary *share in shares) {
+                if (![share isKindOfClass:[NSDictionary class]]) {
+                    paca_vz_set_error(error, @"invalid share entry");
+                    [configuration release];
+                    return NULL;
+                }
+                NSString *host = share[@"host"];
+                NSString *tag = share[@"tag"];
+                NSNumber *readOnly = share[@"readOnly"];
+                if (![host isKindOfClass:[NSString class]] || host.length == 0 ||
+                    ![tag isKindOfClass:[NSString class]] || tag.length == 0) {
+                    paca_vz_set_error(error, @"share host and tag are required");
+                    [configuration release];
+                    return NULL;
+                }
+                NSURL *shareURL = [NSURL fileURLWithPath:host];
+                VZSharedDirectory *shared = [[[VZSharedDirectory alloc]
+                    initWithURL:shareURL
+                       readOnly:readOnly.boolValue] autorelease];
+                VZSingleDirectoryShare *directoryShare =
+                    [[[VZSingleDirectoryShare alloc] initWithDirectory:shared] autorelease];
+                VZVirtioFileSystemDeviceConfiguration *filesystem =
+                    [[[VZVirtioFileSystemDeviceConfiguration alloc] initWithTag:tag] autorelease];
+                filesystem.share = directoryShare;
+                [devices addObject:filesystem];
+            }
+            configuration.directorySharingDevices = devices;
         }
 
         configuration.graphicsDevices = @[];
