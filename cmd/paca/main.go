@@ -45,6 +45,7 @@ Usage:
   paca image list [--home <path>]
   paca image inspect <image> [--json] [--home <path>]
   paca image resolve <reference> [--username <user> --password <pass>]
+  paca image pull <reference> [--name <name>] [--force] [--home <path>]
   paca image store [--home <path>]
 
 This Go binary currently implements the M1 image model. VM lifecycle commands
@@ -65,6 +66,8 @@ func imageCommand(args []string) {
 		imageStore(args[1:])
 	case "resolve":
 		imageResolve(args[1:])
+	case "pull":
+		imagePull(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "paca image: unknown command %q\n", args[0])
 		os.Exit(2)
@@ -189,19 +192,46 @@ func imageInspect(args []string) {
 }
 
 func imageResolve(args []string) {
-	fs := flag.NewFlagSet("image resolve", flag.ExitOnError)
-	username := fs.String("username", "", "registry username")
-	password := fs.String("password", "", "registry password")
-	_ = fs.Parse(args)
-	if fs.NArg() != 1 {
+	var (
+		username, password string
+		reference          string
+	)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--username":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--username needs a value"))
+			}
+			i++
+			username = args[i]
+		case strings.HasPrefix(args[i], "--username="):
+			username = strings.TrimPrefix(args[i], "--username=")
+		case args[i] == "--password":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--password needs a value"))
+			}
+			i++
+			password = args[i]
+		case strings.HasPrefix(args[i], "--password="):
+			password = strings.TrimPrefix(args[i], "--password=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			if reference != "" {
+				fail(fmt.Errorf("usage: paca image resolve <reference>"))
+			}
+			reference = args[i]
+		}
+	}
+	if reference == "" {
 		fmt.Fprintln(os.Stderr, "usage: paca image resolve <reference> [--username <user> --password <pass>]")
 		os.Exit(2)
 	}
-	ref, err := oci.ParseReference(fs.Arg(0))
+	ref, err := oci.ParseReference(reference)
 	if err != nil {
 		fail(err)
 	}
-	credentials, err := oci.LoadCredentials(ref.Registry, *username, *password, nil)
+	credentials, err := oci.LoadCredentials(ref.Registry, username, password, nil)
 	if err != nil {
 		fail(err)
 	}
@@ -226,6 +256,115 @@ func imageResolve(args []string) {
 		fmt.Printf("layer %-3d  %s (%s, %d bytes)\n", index, layer.Digest,
 			layer.MediaType, layer.Size)
 	}
+}
+
+func imagePull(args []string) {
+	var (
+		name, flagHome, username, password string
+		reference                          string
+		force                              bool
+	)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--name":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--name needs a value"))
+			}
+			i++
+			name = args[i]
+		case strings.HasPrefix(args[i], "--name="):
+			name = strings.TrimPrefix(args[i], "--name=")
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--home needs a value"))
+			}
+			i++
+			flagHome = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case args[i] == "--username":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--username needs a value"))
+			}
+			i++
+			username = args[i]
+		case strings.HasPrefix(args[i], "--username="):
+			username = strings.TrimPrefix(args[i], "--username=")
+		case args[i] == "--password":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--password needs a value"))
+			}
+			i++
+			password = args[i]
+		case strings.HasPrefix(args[i], "--password="):
+			password = strings.TrimPrefix(args[i], "--password=")
+		case args[i] == "--force":
+			force = true
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			if reference != "" {
+				fail(fmt.Errorf("usage: paca image pull <reference>"))
+			}
+			reference = args[i]
+		}
+	}
+	if reference == "" {
+		fmt.Fprintln(os.Stderr, "usage: paca image pull <reference> [--name <name>] [--force]")
+		os.Exit(2)
+	}
+	ref, err := oci.ParseReference(reference)
+	if err != nil {
+		fail(err)
+	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	localName := name
+	if localName == "" {
+		localName = oci.DefaultImageName(ref)
+	}
+	if !imageNameValid(localName) {
+		fail(fmt.Errorf("invalid local image name %q", localName))
+	}
+	credentials, err := oci.LoadCredentials(ref.Registry, username, password, nil)
+	if err != nil {
+		fail(err)
+	}
+	client := oci.NewRegistryClient(ref, credentials)
+	fmt.Fprintf(os.Stderr, "resolving %s\n", ref)
+	resolved, err := client.Resolve(context.Background())
+	if err != nil {
+		fail(err)
+	}
+	store, err := oci.NewContentStore(home.Store(dir))
+	if err != nil {
+		fail(err)
+	}
+	blobs := &oci.CachingBlobSource{Store: store, Remote: client}
+	target := home.ImageDir(dir, localName)
+	fmt.Fprintf(os.Stderr, "pulling %s as %s\n", resolved.Digest, localName)
+	source, err := image.Assemble(context.Background(), resolved, localName, target, force, blobs, func(message string) {
+		fmt.Fprintln(os.Stderr, message)
+	})
+	if err != nil {
+		fail(err)
+	}
+	fmt.Printf("pulled %s as %s\n", source.Digest, localName)
+}
+
+func imageNameValid(name string) bool {
+	if name == "" || len(name) > 128 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') &&
+			!(r >= '0' && r <= '9') && r != '.' && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func imageStore(args []string) {
