@@ -3,7 +3,7 @@ title: "Go macOS image preparation"
 state: open
 author: keenan
 base: main
-head: 193333d427e3b6f6a9715f317858dc243a4bb96c
+head: 79c9b28e481a10df45430f3d64c906adda06b44a
 head_ref: feat/go-image-prepare
 created: 2026-12-05T23:32:54Z
 ---
