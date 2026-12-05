@@ -3,7 +3,7 @@ title: "Let the round-trip script target any registry"
 state: open
 author: keenan
 base: main
-head: 9b7f4d41c0fb33ed4ab956f7ae6c2da383ffa413
+head: a1bc51229db59cfe51bc1b0ee88e13f27c00f75e
 head_ref: test/private-target
 created: 2026-12-05T01:57:52Z
 ---
