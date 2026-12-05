@@ -19,7 +19,7 @@ edges, in rough priority order.
   tested against a local distribution server.
 - [ ] Chunked/multi-part blob uploads (monolithic only).
 - [ ] Multi-platform manifest/index push (single darwin/arm64 manifest today).
-- [ ] `paca image rm` and store pruning for unreferenced blobs.
+- [x] `paca image rm` and store pruning for unreferenced blobs. Done in #18.
 - [ ] Guest background processes are still reaped when the exec connection
   closes, so service-style commands do not survive.
 - [ ] The guest agent still runs commands as root; user selection is not
