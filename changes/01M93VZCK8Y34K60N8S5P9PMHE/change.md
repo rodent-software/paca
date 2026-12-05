@@ -2,7 +2,7 @@
 title: "Go core: assemble Tart images and pull"
 state: open
 author: keenan
-base: feat/go-registry
+base: main
 head: 8f4ea1a49f72a1b8fed68d38ec694cc1acce5462
 head_ref: feat/go-assemble
 created: 2026-12-05T19:47:55Z
