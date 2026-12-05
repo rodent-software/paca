@@ -2,7 +2,7 @@
 title: "Own the Virtualization.framework bridge"
 state: open
 author: keenan
-base: feat/go-push
+base: main
 head: 7d7f4ab9e91b5b2af2952acf75c05c64ba063314
 head_ref: feat/own-vz-bridge
 created: 2026-12-05T21:08:46Z
