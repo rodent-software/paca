@@ -1,11 +1,15 @@
 ---
 title: "R4: OCI runtime-spec surface mapped onto the guest"
-state: open
+state: merged
 author: keenan
 base: main
 head: 2e750f16177c9b904ce074291d31ad8d8a54aa79
 head_ref: oci/r4-contract
 created: 2026-12-05T01:01:44Z
+merged_base: 4db7607e4e96911dde484463e2d2a74f0a554711
+merged_head: 2e750f16177c9b904ce074291d31ad8d8a54aa79
+merged_by: keenan
+merged_at: 2026-12-05T01:09:58Z
 ---
 R4: decide and prototype the OCI contract.
 
