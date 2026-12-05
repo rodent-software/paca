@@ -1,5 +1,5 @@
 ---
-title: "Tracking: run Vole CI workflows with Paca"
+title: "Tracking: run Vole CI workflows with Paca (Linux and macOS)"
 state: open
 author: keenan
 created: 2026-12-05T02:12:12Z
@@ -7,42 +7,71 @@ labels:
   - tracking
   - v2
 ---
-Vole jobs always run in a Linux OCI container (the runner starts one container
-per job, requires `/bin/sh`, and supports docker/podman/nerdctl). Paca currently
-runs macOS guests only. This issue tracks the work needed for a Vole runner to
-use Paca as its job runtime, so workflows execute in per-job VMs instead of
-Docker.
+Vole jobs always run in a Linux OCI container today (the runner starts one
+container per job, requires `/bin/sh`, and supports docker/podman/nerdctl).
+Paca can run both macOS and Linux guests. This issue tracks the work needed for
+a Vole runner to use Paca as its job runtime for **both**:
 
-This is not the same as giving Paca a macOS CI runner. It is about Paca
-becoming a CI runtime for Vole's Linux workflow images.
+- Linux workflow jobs, in a Linux guest with a workflow-image rootfs.
+- macOS workflow jobs, in a prepared macOS guest with a macOS toolchain.
+
+Both tracks need Apple silicon Macs, because Paca uses Virtualization.framework.
+A macOS CI job cannot run in a Linux container, and a Linux workflow image
+cannot run as a macOS guest, so these are two job classes rather than one
+adapter.
 
 ## Why
 
-Vole workflows name Linux images such as `golang:1.27-bookworm`, then expect a
+Linux workflows name images such as `golang:1.27-bookworm`, then expect a
 container with a checkout, `/bin/sh`, environment, `/cache`,
 `/run/vole/event.json`, network policy, step exec, log streaming, timeouts and
-exit statuses. Paca has the VM lifecycle, OCI pull/assembly, exec and copy
-primitives and already boots Linux over the SSH fallback, but has no Linux
-agent for persistent exec and no container-runtime interface.
+exit statuses.
+
+macOS workflows (Xcode builds, code signing, notarization, macOS-only tools)
+need a macOS host and toolchain, not a Linux container. Paca already boots
+prepared macOS images and runs commands through its agent, so it is the natural
+runtime for those jobs. Vole has no macOS job class yet, and Paca has no CI job
+contract on top of its VM lifecycle.
 
 ## Current blockers
 
+Linux track:
+
 - Linux guests: the agent and image preparation are macOS-specific; Linux
-  images need boot, init, networking and an agent path.
+  images need boot, init, networking and an agent path. One-off commands work
+  over the SSH fallback, not as persistent exec yet.
 - Linux image assembly: Paca assembles tart macOS disks and mounts a rootfs over
-  virtiofs. Vole jobs need a Linux workflow image's filesystem as the job root,
+  virtiofs. Vole needs a Linux workflow image's filesystem as the job root,
   including multi-platform index selection for linux/arm64.
 - Runner interface: Vole's `--container-runtime` accepts docker, podman or
   nerdctl. Paca has no compatible create/start/exec/rm/logs/wait surface.
+
+macOS track:
+
+- Vole has no macOS job class: every job requires a Linux `image:` or
+  `image-file:`, and `runs-on` labels only select runners. Vole needs a native
+  macOS job mode before a runner can offer one.
+- Paca v1 has prepared macOS images, the agent, shares, copy and persistent
+  `create`/`exec`, but no CI contract: no per-job workspace/cache, per-step
+  environment or artifact collection. `paca run` is one command, not a job VM.
+- macOS job images: a prepared image with Xcode and signing tools, a defined
+  update/prepare path, and enough disk for build products.
+- Secrets and signing: keychains, certificates and notarization credentials
+  need a policy that does not put them in a workflow file or a shared image.
+
+Both tracks:
+
 - Host constraint: Virtualization.framework means runners must be Apple silicon
-  Macs. Vole jobs are otherwise Linux-container shaped, so this is a
-  self-hosted Mac runner design, not a drop-in for a Linux fleet.
+  Macs, so this is a self-hosted Mac runner design, not a drop-in for a Linux
+  fleet.
 - Density: macOS VMs are capped at 2 concurrent guests on the reference host.
-  Vole defaults to one job per runner, so a pool needs an explicit VM budget.
+  Linux guests may differ, but a runner's `--jobs` needs an explicit VM budget.
 
 ## Milestones
 
-- [x] M0: decide the integration shape. Done in #27: see
+Linux track:
+
+- [x] M0: decide the Linux integration shape. Done in #27: see
       `docs/vole-runner.md`. Vole invokes a small Docker-CLI subset (`info`,
       `run`, `exec`, `rm`, `image inspect`, `inspect`, `logs`, `network`); the
       recommendation is a thin `paca-runtime` shim plus a companion Vole change
@@ -61,16 +90,31 @@ agent for persistent exec and no container-runtime interface.
 - [ ] M3: expose the job lifecycle: create, start, exec a step, stream
         stdout/stderr, wait, kill, remove; environment, workdir, user, bind
         mounts, network none/bridge.
-- [ ] M4: Vole parity: checkout copy, `/cache`, secrets as env,
+- [ ] M4: Vole parity for Linux jobs: checkout copy, `/cache`, secrets as env,
         `/run/vole/event.json`, step timeouts, cancellation, artifacts and
         exit status.
-- [ ] M5: run one real repository workflow under a Paca-backed Vole runner and
-        document the Mac-runner setup, VM budget and rollback to Docker.
+- [ ] M5: run one real Linux repository workflow under a Paca-backed Vole
+        runner and document the Mac-runner setup, VM budget and rollback to
+        Docker.
+
+macOS track:
+
+- [ ] M6: define the Vole macOS job contract (companion Vole change). Decide
+      the job field for a Paca image versus an OCI macOS image, the shell and
+      step model, checkout, environment, secrets, event data, cache, artifacts,
+      timeouts and exit status. `runs-on` must select a macOS-capable runner.
+- [ ] M7: Paca macOS job backend: clone and boot a prepared macOS image per
+      job, mount the checkout and cache over virtiofs, exec each step through
+      the agent, collect artifacts, and stop/delete the VM. Respect the 2-VM
+      cap and keep a rollback to the current Docker/Linux path.
+- [ ] M8: run a real macOS workflow (build, test, sign) under a Paca-backed
+      Vole runner. Document image preparation, toolchains, keychain/signing
+      policy, cache behavior, concurrency and rollback.
 
 ## Non-goals
 
-- Running macOS Vole jobs. Vole's images are Linux; a macOS CI runner is a
-  separate offering and not what this issue delivers.
+- Running macOS jobs inside Linux containers. Both backends still use Paca VMs;
+  the job class decides which guest runs the steps.
 - A general Docker Desktop replacement or a long-lived container daemon.
 - Nested virtualization or running Vole runners inside a Paca guest.
 
@@ -80,9 +124,13 @@ agent for persistent exec and no container-runtime interface.
   without rebuilding the disk?
 - How much of Vole's runner contract can be expressed through a small adapter
   before needing Docker API compatibility?
+- What is the Vole job field for a macOS image: a Paca image name, an OCI
+  darwin/arm64 reference, or a prepared VM snapshot?
+- How do macOS signing identities and keychains reach a job without living in
+  the base image or a workflow file?
 - Is a 2-VM cap acceptable for CI, or does this need save/restore or a Linux
   boot path faster than the current macOS boot?
 
-Related: #6 (v1 macOS runtime), #16 (distribution polish). The registry check
-script added alongside this issue is manual because Vole runners cannot yet run
-Paca.
+Related: #6 (v1 macOS runtime), #16 (distribution polish), #27 (Linux
+integration shape), #28 (Linux rootfs proof). The registry check script added
+alongside this issue is manual because Vole runners cannot yet run Paca.
