@@ -22,7 +22,8 @@ Vole workflows name Linux images such as `golang:1.27-bookworm`, then expect a
 container with a checkout, `/bin/sh`, environment, `/cache`,
 `/run/vole/event.json`, network policy, step exec, log streaming, timeouts and
 exit statuses. Paca has the VM lifecycle, OCI pull/assembly, exec and copy
-primitives, but no Linux guest support and no container-runtime interface.
+primitives and already boots Linux over the SSH fallback, but has no Linux
+agent for persistent exec and no container-runtime interface.
 
 ## Current blockers
 
