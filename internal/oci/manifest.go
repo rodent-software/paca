@@ -104,3 +104,14 @@ func SelectPlatform(index Index, platform Platform, reference string) (Descripto
 	return Descriptor{}, fmt.Errorf("no %s manifest for %s; available: %v",
 		platform, reference, available)
 }
+
+// ResolvedImage is the concrete manifest a reference resolved to.
+type ResolvedImage struct {
+	Reference     Reference
+	Platform      *Platform
+	MediaType     string
+	Digest        Digest
+	Manifest      Manifest
+	ManifestBytes []byte
+	IndexDigest   *Digest
+}

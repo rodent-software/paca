@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/oci"
 )
 
 func main() {
@@ -42,6 +44,7 @@ Usage:
   paca version
   paca image list [--home <path>]
   paca image inspect <image> [--json] [--home <path>]
+  paca image resolve <reference> [--username <user> --password <pass>]
   paca image store [--home <path>]
 
 This Go binary currently implements the M1 image model. VM lifecycle commands
@@ -60,6 +63,8 @@ func imageCommand(args []string) {
 		imageInspect(args[1:])
 	case "store":
 		imageStore(args[1:])
+	case "resolve":
+		imageResolve(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "paca image: unknown command %q\n", args[0])
 		os.Exit(2)
@@ -180,6 +185,46 @@ func imageInspect(args []string) {
 	}
 	if summary.AssembledAt != "" {
 		fmt.Printf("assembled  %s (%d chunks)\n", summary.AssembledAt, summary.Chunks)
+	}
+}
+
+func imageResolve(args []string) {
+	fs := flag.NewFlagSet("image resolve", flag.ExitOnError)
+	username := fs.String("username", "", "registry username")
+	password := fs.String("password", "", "registry password")
+	_ = fs.Parse(args)
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: paca image resolve <reference> [--username <user> --password <pass>]")
+		os.Exit(2)
+	}
+	ref, err := oci.ParseReference(fs.Arg(0))
+	if err != nil {
+		fail(err)
+	}
+	credentials, err := oci.LoadCredentials(ref.Registry, *username, *password, nil)
+	if err != nil {
+		fail(err)
+	}
+	client := oci.NewRegistryClient(ref, credentials)
+	resolved, err := client.Resolve(context.Background())
+	if err != nil {
+		fail(err)
+	}
+	fmt.Printf("reference  %s\n", resolved.Reference)
+	if resolved.Platform != nil {
+		fmt.Printf("platform   %s\n", resolved.Platform)
+	}
+	fmt.Printf("manifest   %s (%s)\n", resolved.Digest, resolved.MediaType)
+	if resolved.IndexDigest != nil {
+		fmt.Printf("index      %s\n", resolved.IndexDigest)
+	}
+	if resolved.Manifest.Config != nil {
+		fmt.Printf("config     %s (%s, %d bytes)\n", resolved.Manifest.Config.Digest,
+			resolved.Manifest.Config.MediaType, resolved.Manifest.Config.Size)
+	}
+	for index, layer := range resolved.Manifest.Layers {
+		fmt.Printf("layer %-3d  %s (%s, %d bytes)\n", index, layer.Digest,
+			layer.MediaType, layer.Size)
 	}
 }
 
