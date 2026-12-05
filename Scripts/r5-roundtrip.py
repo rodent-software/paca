@@ -46,6 +46,7 @@ def digest(data):
 
 def main():
     real = "--real" in sys.argv
+    chunked = "--chunked" in sys.argv
     if not os.path.exists(PACA):
         sys.exit("build first: ./Scripts/build.sh")
     ubuntu = os.path.expanduser("~/.paca/vms/ubuntu-24.04")
@@ -131,16 +132,23 @@ def main():
             handle.write(config_bytes)
 
         registry = load_registry().RegistryServer(
-            registry_dir, USERNAME, PASSWORD).start()
+            registry_dir, USERNAME, PASSWORD,
+            reject_monolithic=chunked).start()
+        push_env = {"PACA_UPLOAD_CHUNK_SIZE": "16384"} if chunked else None
         base = f"127.0.0.1:{registry.port}/test/tiny"
         try:
             print(f"registry  127.0.0.1:{registry.port}")
             print("push      tiny")
             result = run(
                 PACA, "image", "push", "tiny", "--to", f"{base}:r5",
-                "--home", push_home, "--username", USERNAME, "--password", PASSWORD)
+                "--home", push_home, "--username", USERNAME, "--password", PASSWORD,
+                env=push_env)
             assert manifest_digest in result.stdout, result.stdout
             assert str(registry.port) in result.stdout
+            if chunked:
+                patches = registry.httpd.registry.patch_count
+                assert patches > 0, "chunked fallback sent no PATCH requests"
+                print(f"chunked   {patches} PATCH requests")
 
             print("inspect   remote manifest")
             inspected = run(

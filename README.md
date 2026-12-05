@@ -67,7 +67,9 @@ config `auths`, `credHelpers`, or `credsStore` (credential helpers are run
 through their `get` protocol). Loopback registries use
 HTTP; everything else uses HTTPS unless `PACA_INSECURE_REGISTRY` lists it.
 Pulls take a per-image lock, so a second pull of the same name fails instead of
-racing. Pushing to `ref@sha256:...` uploads the manifest by digest and the
+racing. Blob uploads try the monolithic PUT first and fall back to chunked
+PATCH uploads when a registry rejects it (some implement only the chunked
+flow). Pushing to `ref@sha256:...` uploads the manifest by digest and the
 registry's echoed digest is verified.
 
 `paca image rm <image>` removes a local image directory; `paca image prune
@@ -77,7 +79,9 @@ race an in-flight pull or push.
 
 `Scripts/r5-roundtrip.py` pushes to a local bearer-token registry, pulls the
 image back by digest into a fresh `PACA_HOME`, verifies the assembled disk hash,
-and checks auth failure and lock behaviour.
+and checks auth failure and lock behaviour. `--chunked` makes that registry
+reject monolithic uploads and forces the chunked path; `--real` repeats the
+round trip against ttl.sh.
 
 A created run gets a deterministic address derived from its name
 (`192.168.64.200-250`) assigned over the agent, so host-to-guest traffic does

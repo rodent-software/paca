@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """A small distribution-spec registry used by the R5 integration test.
 
-Implements blobs, monolithic uploads and manifests with bearer-token auth
-(the token endpoint requires Basic credentials). Not a production registry.
+Implements blobs, monolithic and chunked uploads, and manifests with
+bearer-token auth (the token endpoint requires Basic credentials). Not a
+production registry.
 """
 import base64
 import hashlib
@@ -15,11 +16,14 @@ from urllib.parse import parse_qs, urlparse
 
 
 class Registry:
-    def __init__(self, directory, username, password):
+    def __init__(self, directory, username, password, reject_monolithic=False):
         self.directory = directory
         self.username = username
         self.password = password
+        self.reject_monolithic = reject_monolithic
         self.tokens = set()
+        self.uploads = {}
+        self.patch_count = 0
         self.manifests = {}
         self.blob_dir = os.path.join(directory, "blobs")
         os.makedirs(self.blob_dir, exist_ok=True)
@@ -93,6 +97,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         self.dispatch()
 
+    def do_PATCH(self):
+        self.dispatch()
+
+    def do_DELETE(self):
+        self.dispatch()
+
     def dispatch(self):
         parsed = urlparse(self.path)
         path = parsed.path
@@ -111,8 +121,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.start_upload()
         if len(parts) >= 2 and parts[-2] == "blobs" and self.command in ("GET", "HEAD"):
             return self.blob(parts[-1])
+        if len(parts) >= 2 and parts[-2] == "uploads" and self.command == "PATCH":
+            return self.patch_upload(parts[-1])
         if len(parts) >= 2 and parts[-2] == "uploads" and self.command == "PUT":
             return self.finish_upload(parts[-1], parsed.query)
+        if len(parts) >= 2 and parts[-2] == "uploads" and self.command == "DELETE":
+            self.registry.uploads.pop(parts[-1], None)
+            return self.send(204)
         if len(parts) >= 2 and parts[-2] == "manifests":
             name = "/".join(parts[:-2])
             return self.manifest(name, parts[-1])
@@ -142,14 +157,47 @@ class Handler(BaseHTTPRequestHandler):
 
     def start_upload(self):
         base = urlparse(self.path).path.rstrip("/")
-        location = f"{base}/{uuid.uuid4().hex}"
-        self.send(202, b"", {"Location": location, "Docker-Upload-UUID": location})
+        upload_id = uuid.uuid4().hex
+        self.registry.uploads[upload_id] = b""
+        location = f"{base}/{upload_id}"
+        self.send(202, b"", {"Location": location, "Docker-Upload-UUID": upload_id})
+
+    def patch_upload(self, upload_id):
+        current = self.registry.uploads.get(upload_id)
+        if current is None:
+            return self.send(404)
+        chunk = self.body()
+        content_range = self.headers.get("Content-Range")
+        if content_range:
+            try:
+                span = content_range.split("/", 1)[0]
+                start, end = (int(part) for part in span.split("-", 1))
+            except ValueError:
+                return self.send(416)
+            if start != len(current) or end != start + len(chunk) - 1:
+                detail = (f"range={content_range} current={len(current)} "
+                          f"chunk={len(chunk)}").encode()
+                return self.send(416, detail)
+        self.registry.uploads[upload_id] = current + chunk
+        self.registry.patch_count += 1
+        total = len(self.registry.uploads[upload_id])
+        return self.send(202, b"", {
+            "Location": urlparse(self.path).path,
+            "Range": f"0-{total - 1}" if total else "0-0",
+            "Docker-Upload-UUID": upload_id,
+        })
 
     def finish_upload(self, upload_id, query):
         digest = parse_qs(query).get("digest", [None])[0]
         if not digest:
             return self.send(400)
-        data = self.body()
+        current = self.registry.uploads.pop(upload_id, None)
+        if current is None:
+            return self.send(404)
+        body = self.body()
+        if self.registry.reject_monolithic and not current and body:
+            return self.send(405, b'{"errors":[{"code":"UNSUPPORTED"}]}')
+        data = current + body
         if not self.registry.put_blob(digest, data):
             return self.send(400, b'{"errors":[{"code":"DIGEST_INVALID"}]}')
         return self.send(201, b"", {"Docker-Content-Digest": digest})
@@ -180,9 +228,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class RegistryServer:
-    def __init__(self, directory, username, password, port=0):
+    def __init__(self, directory, username, password, port=0, reject_monolithic=False):
         self.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        self.httpd.registry = Registry(directory, username, password)
+        self.httpd.registry = Registry(
+            directory, username, password, reject_monolithic=reject_monolithic)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 
     @property
@@ -207,8 +256,11 @@ if __name__ == "__main__":
     parser.add_argument("--username", default="user")
     parser.add_argument("--password", default="pass")
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--reject-monolithic", action="store_true")
     args = parser.parse_args()
-    server = RegistryServer(args.dir, args.username, args.password, args.port).start()
+    server = RegistryServer(
+        args.dir, args.username, args.password, args.port,
+        reject_monolithic=args.reject_monolithic).start()
     print(server.port, flush=True)
     try:
         while True:

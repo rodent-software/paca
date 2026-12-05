@@ -351,11 +351,39 @@ public final class RegistryClient: @unchecked Sendable {
     }
   }
 
-  /// Monolithic upload. Returns true when bytes were sent, false when the blob
-  /// was already present.
+  /// Uploads a blob. Monolithic first (the fast path registries usually take),
+  /// falling back to a chunked upload when the registry rejects it. Returns true
+  /// when bytes were sent, false when the blob was already present.
+  ///
+  /// `PACA_UPLOAD_CHUNK_SIZE` overrides the chunk size (used by the tests).
   @discardableResult
   public func uploadBlob(_ digest: Digest, data: Data) async throws -> Bool {
     if try await blobExists(digest) { return false }
+    let start = try await beginUpload()
+    do {
+      try await monolithicUpload(digest: digest, data: data, start: start)
+      return true
+    } catch RegistryError.unsupportedHTTP(let status, _)
+      where [400, 404, 405, 413, 415, 501].contains(status) {
+      // Some registries implement only the chunked flow.
+      try? await discardUpload(start)
+      let fresh = try await beginUpload()
+      try await chunkedUpload(
+        digest: digest, data: data, start: fresh,
+        chunkSize: Self.uploadChunkSize)
+      return true
+    }
+  }
+
+  static var uploadChunkSize: Int {
+    if let raw = ProcessInfo.processInfo.environment["PACA_UPLOAD_CHUNK_SIZE"],
+       let size = Int(raw), size > 0 {
+      return size
+    }
+    return 8 << 20
+  }
+
+  private func beginUpload() async throws -> URL {
     guard let start = URL(string:
       "\(scheme)://\(reference.apiHost)/v2/\(reference.repository)/blobs/uploads/") else {
       throw RegistryError.invalidManifest("bad upload URL")
@@ -363,16 +391,25 @@ public final class RegistryClient: @unchecked Sendable {
     var post = URLRequest(url: start)
     post.httpMethod = "POST"
     post.setValue("0", forHTTPHeaderField: "Content-Length")
-    let (postBody, postHTTP) = try await authorizedData(post, actions: "pull,push")
-    guard postHTTP.statusCode == 202 else {
+    let (body, http) = try await authorizedData(post, actions: "pull,push")
+    guard http.statusCode == 202 else {
       throw RegistryError.unsupportedHTTP(
-        status: postHTTP.statusCode,
-        body: String(data: postBody, encoding: .utf8) ?? "")
+        status: http.statusCode, body: String(data: body, encoding: .utf8) ?? "")
     }
-    guard let location = postHTTP.value(forHTTPHeaderField: "Location"),
+    guard let location = http.value(forHTTPHeaderField: "Location"),
           let uploadURL = URL(string: location, relativeTo: start)?.absoluteURL else {
       throw RegistryError.invalidManifest("upload response has no Location")
     }
+    return uploadURL
+  }
+
+  private func discardUpload(_ url: URL) async throws {
+    var request = URLRequest(url: url)
+    request.httpMethod = "DELETE"
+    _ = try await authorizedData(request, actions: "pull,push")
+  }
+
+  private func finishUpload(_ digest: Digest, uploadURL: URL, data: Data) async throws {
     var components = URLComponents(url: uploadURL, resolvingAgainstBaseURL: true)
     var queryItems = components?.queryItems ?? []
     queryItems.append(URLQueryItem(name: "digest", value: digest.string))
@@ -384,13 +421,41 @@ public final class RegistryClient: @unchecked Sendable {
     put.httpMethod = "PUT"
     put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
     put.httpBody = data
-    let (putBody, putHTTP) = try await authorizedData(put, actions: "pull,push")
-    guard putHTTP.statusCode == 201 else {
+    let (body, http) = try await authorizedData(put, actions: "pull,push")
+    guard http.statusCode == 201 else {
       throw RegistryError.unsupportedHTTP(
-        status: putHTTP.statusCode,
-        body: String(data: putBody, encoding: .utf8) ?? "")
+        status: http.statusCode, body: String(data: body, encoding: .utf8) ?? "")
     }
-    return true
+  }
+
+  private func monolithicUpload(digest: Digest, data: Data, start: URL) async throws {
+    try await finishUpload(digest, uploadURL: start, data: data)
+  }
+
+  private func chunkedUpload(
+    digest: Digest, data: Data, start: URL, chunkSize: Int
+  ) async throws {
+    var location = start
+    var offset = 0
+    while offset < data.count {
+      let end = min(offset + chunkSize, data.count)
+      var patch = URLRequest(url: location)
+      patch.httpMethod = "PATCH"
+      patch.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+      patch.setValue("\(offset)-\(end - 1)", forHTTPHeaderField: "Content-Range")
+      patch.httpBody = data.subdata(in: offset..<end)
+      let (body, http) = try await authorizedData(patch, actions: "pull,push")
+      guard http.statusCode == 202 || http.statusCode == 201 else {
+        throw RegistryError.unsupportedHTTP(
+          status: http.statusCode, body: String(data: body, encoding: .utf8) ?? "")
+      }
+      if let next = http.value(forHTTPHeaderField: "Location"),
+         let resolved = URL(string: next, relativeTo: location)?.absoluteURL {
+        location = resolved
+      }
+      offset = end
+    }
+    try await finishUpload(digest, uploadURL: location, data: Data())
   }
 
   /// Writes a manifest by tag or by digest and verifies the registry's echo of
