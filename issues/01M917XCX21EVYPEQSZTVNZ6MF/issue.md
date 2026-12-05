@@ -1,6 +1,6 @@
 ---
 title: "Tracking: functional macOS OCI runtime (v1)"
-state: open
+state: closed
 author: keenan
 created: 2026-12-04T19:18:49Z
 labels:
