@@ -565,6 +565,8 @@ struct PacaMain {
         let state = try await SessionCreate.create(
           image: image, name: id, home: home,
           bootTimeout: arguments.double("boot-timeout") ?? 180,
+          password: arguments.string("password")
+            ?? ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"] ?? "admin",
           shares: [OCIContract.rootfsShare(bundle)] + extraShares,
           runsRoot: runsRoot)
         try RunState.update(at: state.directoryURL) {
@@ -614,6 +616,8 @@ struct PacaMain {
         name: arguments.string("name"),
         home: home,
         bootTimeout: arguments.double("boot-timeout") ?? 180,
+        password: arguments.string("password")
+          ?? ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"] ?? "admin",
         publish: publish,
         shares: shares,
         runsRoot: runsRoot)
@@ -1215,7 +1219,7 @@ struct PacaMain {
     usage:
       paca run <image> [--] <command> [args...]
       paca create <image> [--name <name>] [--publish <host>:<guest>]...
-                          [--share <host-dir>[:<tag>][:ro]]...
+                          [--share <host-dir>[:<tag>][:ro]]... [--password <password>]
                                               (publish maps 127.0.0.1:<host> to the guest;
                                                share mounts a directory at /Volumes/paca/<tag>)
                                               then: paca exec <name> -- <command>

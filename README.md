@@ -110,6 +110,13 @@ up. `--publish` proxies loopback TCP ports to that address. `--share
 in the guest at `/Volumes/paca/<tag>` (tag defaults to the directory name);
 `ro` makes it read-only.
 
+An unprepared image (currently Linux) can also be used directly: `paca create`
+boots it with DHCP and uses SSH for exec instead of the agent. It supports
+`exec`, `--user`, `--cwd`, `--env`, shares, `stop`, `rm` and `ip`, but output is
+buffered per command, stdin/signals and `start`/`cp` are unsupported, and the
+guest password is stored in the run's private state directory. Prepare the
+image or use a prepared macOS image for the full feature set.
+
 Known rough edges: first-time image preparation still needs SSH and a DHCP
 lease (agent refreshes and runs do not); `--user` selects a guest account but
 the OCI `gid` is ignored; live shares are opt-in and use virtiofs directly
