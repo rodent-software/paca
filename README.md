@@ -82,7 +82,25 @@ race an in-flight pull or push.
 image back by digest into a fresh `PACA_HOME`, verifies the assembled disk hash,
 and checks auth failure and lock behaviour. `--chunked` makes that registry
 reject monolithic uploads and forces the chunked path; `--real` repeats the
-round trip against ttl.sh.
+round trip against ttl.sh. `--target <reference>` runs the same push/pull/verify
+cycle against any configured registry (credentials from `--username/--password`,
+`PACA_REGISTRY_*`, or the Docker config), so a private registry can be checked
+without changing the script.
+
+`Scripts/check-registry.sh` runs the local and chunked checks, and optionally
+the real and private ones:
+
+```sh
+Scripts/check-registry.sh                       # local, chunked
+PACA_REAL_REGISTRY=1 Scripts/check-registry.sh  # also ttl.sh
+PACA_PRIVATE_TARGET=ghcr.io/you/paca-test:ci \
+  PACA_REGISTRY_USERNAME=... PACA_REGISTRY_PASSWORD=... \
+  Scripts/check-registry.sh                     # also a private registry
+```
+
+This needs a macOS build host: Vole runner jobs are Linux containers and cannot
+run Paca yet (see #25). Credentials stay in the environment or Docker config;
+do not commit them.
 
 A created run gets a deterministic address derived from its name
 (`192.168.64.200-250`) assigned over the agent, so host-to-guest traffic does
