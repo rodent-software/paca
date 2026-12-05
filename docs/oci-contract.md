@@ -20,12 +20,15 @@ paca exec [--process <process.json>] <id> -- <command> [args...]
 paca kill <id> [signal]
 paca delete [--force] <id>
 paca list [--format json]
+paca ps <id> [--format json]
 ```
 
 `--root <dir>` is accepted runc-style and relocates **run state** only
 (`<root>/runs`); images and the content store still come from Paca's home
 (`PACA_HOME` or `--home`). `--debug` is accepted and ignored. `paca list`
 prints a runc-like table, or the same rows as JSON with `--format json`.
+Bare `paca ps` is Paca's container summary; `paca ps <id>` follows runc and
+lists the guest's processes (pid/ppid/user/command), as a table or JSON.
 
 - `create` boots a VM from the base image, exports the bundle rootfs over
   virtiofs, and records the container as `created`. It does not run the
