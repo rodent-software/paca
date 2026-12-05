@@ -63,6 +63,36 @@ public struct StatusMessage: Codable {
   }
 }
 
+/// The guest pid of a freshly spawned process, sent before any output.
+public struct PIDMessage: Codable {
+  public var pid: Int32
+  public init(pid: Int32) { self.pid = pid }
+}
+
+/// A request to run a container's main process detached from the control
+/// connection, with its output written to host files.
+public struct StartMessage: Codable {
+  public var command: [String]
+  public var cwd: String?
+  public var environment: [String: String]?
+  public var stdout: String
+  public var stderr: String
+  public init(command: [String], cwd: String? = nil,
+              environment: [String: String]? = nil,
+              stdout: String, stderr: String) {
+    self.command = command
+    self.cwd = cwd
+    self.environment = environment
+    self.stdout = stdout
+    self.stderr = stderr
+  }
+}
+
+public struct StartedMessage: Codable {
+  public var pid: Int32?
+  public init(pid: Int32?) { self.pid = pid }
+}
+
 public struct NetworkMessage: Codable {
   public var address: String?
   /// Publish mappings that could not be started (for example a busy host port).

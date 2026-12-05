@@ -86,6 +86,32 @@ public enum VMHost {
     return failures
   }
 
+  final class FileSink: @unchecked Sendable {
+    enum Stream { case stdout, stderr }
+    private let lock = NSLock()
+    private var handles: [Stream: FileHandle] = [:]
+
+    init(stdout: String, stderr: String) throws {
+      for (path, stream) in [(stdout, Stream.stdout), (stderr, Stream.stderr)] {
+        FileManager.default.createFile(atPath: path, contents: nil)
+        handles[stream] = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+      }
+    }
+
+    func write(_ data: Data, to stream: Stream) {
+      lock.lock()
+      defer { lock.unlock() }
+      handles[stream]?.write(data)
+    }
+
+    func close() {
+      lock.lock()
+      defer { lock.unlock() }
+      for handle in handles.values { try? handle.close() }
+      handles.removeAll()
+    }
+  }
+
   static func debug(_ message: String) {
     guard ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil else { return }
     FileHandle.standardError.write(Data("vmhost: \(message)\n".utf8))
@@ -139,6 +165,50 @@ public enum VMHost {
         try control.writeJSON(.network, NetworkMessage(
           address: configured ? address : nil,
           errors: failures.isEmpty ? nil : failures))
+
+      case .start:
+        let request = try JSONDecoder().decode(StartMessage.self, from: frame.payload)
+        let current = (try? RunState.load(from: state.directoryURL)) ?? state
+        if current.mainStarted == true {
+          throw RuntimeError.vm("main process has already been started")
+        }
+        try? RunState.update(at: state.directoryURL) {
+          $0.mainStarted = true
+          $0.mainPID = nil
+          $0.mainExit = nil
+        }
+        let client = try await vm.connectToAgent(port: state.agentPort, timeout: 60)
+        let sink = try FileSink(stdout: request.stdout, stderr: request.stderr)
+        let directory = state.directoryURL
+        Task.detached {
+          do {
+            let status = try await client.exec(
+              command: request.command, cwd: request.cwd,
+              environment: request.environment, timeout: 30 * 24 * 3600,
+              onPID: { pid in
+                try? RunState.update(at: directory) { $0.mainPID = pid }
+              },
+              onStdout: { sink.write($0, to: .stdout) },
+              onStderr: { sink.write($0, to: .stderr) })
+            try? RunState.update(at: directory) { $0.mainExit = status }
+          } catch {
+            try? RunState.update(at: directory) {
+              $0.mainExit = $0.mainExit ?? -1
+            }
+          }
+          sink.close()
+          client.close()
+        }
+        var pid: Int32?
+        for _ in 0..<100 {
+          if let latest = try? RunState.load(from: directory),
+             let known = latest.mainPID {
+            pid = known
+            break
+          }
+          try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try control.writeJSON(.started, StartedMessage(pid: pid))
 
       case .stop:
         await vm.stop()

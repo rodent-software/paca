@@ -50,7 +50,8 @@ struct PacaMain {
       return
     }
 
-    if ["create", "ps", "exec", "stop", "rm", "gc", "cp", "ip"].contains(area) {
+    if ["create", "ps", "exec", "stop", "rm", "gc", "cp", "ip",
+        "start", "state", "kill", "delete"].contains(area) {
       try await sessionCommand(area, arguments)
       return
     }
@@ -374,6 +375,52 @@ struct PacaMain {
 
     switch subcommand {
     case "create":
+      if let bundlePath = arguments.string("bundle") {
+        guard let id = arguments.next() else {
+          throw HostError.invalid("usage: paca create --bundle <dir> <id>")
+        }
+        guard RunState.isValidName(id) else {
+          throw HostError.invalid("invalid container id '\(id)'")
+        }
+        let bundle = try OCIContract.loadBundle(bundlePath)
+        guard arguments.list("publish").isEmpty else {
+          throw HostError.invalid("--publish is not supported with --bundle")
+        }
+        guard let image = arguments.string("image")
+          ?? bundle.config.annotations?[OCIContract.imageAnnotation] else {
+          throw HostError.invalid(
+            "no base image: pass --image or set the '\(OCIContract.imageAnnotation)' annotation")
+        }
+        var extraShares: [ShareSpec] = []
+        for (index, raw) in arguments.list("share").enumerated() {
+          let share = try ShareSpec.parse(raw, index: index)
+          guard share.tag != OCIContract.rootfsTag else {
+            throw HostError.invalid("share tag '\(OCIContract.rootfsTag)' is reserved")
+          }
+          extraShares.append(share)
+        }
+        let state = try await SessionCreate.create(
+          image: image, name: id, home: home,
+          bootTimeout: arguments.double("boot-timeout") ?? 180,
+          shares: [OCIContract.rootfsShare(bundle)] + extraShares)
+        try RunState.update(at: state.directoryURL) {
+          $0.bundle = bundle.directory.path
+          $0.processArgs = bundle.config.process?.args
+          $0.processEnv = bundle.config.process?.env
+          $0.processCwd = bundle.config.process?.cwd
+          $0.processTerminal = bundle.config.process?.terminal
+          $0.rootfsGuestPath = OCIContract.rootfsMountPoint
+          $0.rootfsHostPath = bundle.rootfs.path
+          $0.annotations = bundle.config.annotations
+          $0.mainStarted = false
+        }
+        if let pidFile = arguments.string("pid-file") {
+          try "\(state.pid)\n".write(
+            toFile: pidFile, atomically: true, encoding: .utf8)
+        }
+        print("created \(id) (bundle \(bundle.directory.path))")
+        return
+      }
       guard let image = arguments.next() else {
         throw HostError.invalid("usage: paca create <image> [--name <name>]")
       }
@@ -430,13 +477,31 @@ struct PacaMain {
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca exec <run> [--] <command> [args...]")
       }
-      let command = arguments.remaining()
-      guard !command.isEmpty else {
-        throw HostError.invalid("usage: paca exec \(name) -- <command> [args...]")
-      }
       let state = try RunState.find(name: name, home: home)
       guard state.isAlive else {
         throw RuntimeError.vm("run '\(name)' is not running; `paca ps` or `paca gc`")
+      }
+      var command = arguments.remaining()
+      var processCwd = arguments.string("cwd")
+      var processEnvironment: [String: String] = [:]
+      if let processFile = arguments.string("process") {
+        let data = try Data(contentsOf: URL(fileURLWithPath: processFile))
+        let process = try JSONDecoder().decode(BundleConfig.Process.self, from: data)
+        command = process.args ?? []
+        processCwd = OCIContract.mapCwd(
+          process.cwd, rootfsHost: state.rootfsHostPath,
+          mountPoint: state.rootfsGuestPath)
+        processEnvironment = OCIContract.environment(process.env)
+      } else if state.rootfsHostPath != nil {
+        command = OCIContract.mapCommand(
+          command, rootfsHost: state.rootfsHostPath,
+          mountPoint: state.rootfsGuestPath)
+        processCwd = OCIContract.mapCwd(
+          processCwd, rootfsHost: state.rootfsHostPath,
+          mountPoint: state.rootfsGuestPath)
+      }
+      guard !command.isEmpty else {
+        throw HostError.invalid("usage: paca exec \(name) -- <command> [args...]")
       }
       let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
       let sources = SignalForwarder.install(client: client)
@@ -444,7 +509,7 @@ struct PacaMain {
         sources.forEach { $0.cancel() }
         client.close()
       }
-      var environment: [String: String] = [:]
+      var environment = processEnvironment
       for entry in arguments.list("env") {
         guard let equals = entry.firstIndex(of: "=") else {
           throw HostError.invalid("--env expects KEY=VALUE, got '\(entry)'")
@@ -453,7 +518,7 @@ struct PacaMain {
       }
       let status = try client.exec(
         command: command,
-        cwd: arguments.string("cwd"),
+        cwd: processCwd,
         environment: environment.isEmpty ? nil : environment,
         timeout: arguments.double("timeout") ?? 600,
         onStdout: { FileHandle.standardOutput.write($0) },
@@ -490,6 +555,102 @@ struct PacaMain {
         throw RuntimeError.network("run '\(name)' has no guest IP yet")
       }
       print(address)
+
+    case "start":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca start <container-id>")
+      }
+      let state = try RunState.find(name: name, home: home)
+      guard state.isAlive else {
+        throw RuntimeError.vm("container '\(name)' is stopped")
+      }
+      guard let args = state.processArgs, !args.isEmpty else {
+        throw HostError.invalid("'\(name)' has no OCI process; use `paca exec`")
+      }
+      let command = OCIContract.mapCommand(
+        args, rootfsHost: state.rootfsHostPath, mountPoint: state.rootfsGuestPath)
+      let cwd = OCIContract.mapCwd(
+        state.processCwd, rootfsHost: state.rootfsHostPath,
+        mountPoint: state.rootfsGuestPath)
+      let environment = OCIContract.environment(state.processEnv)
+      let stdout = arguments.string("stdout")
+        ?? state.directoryURL.appendingPathComponent("stdout.log").path
+      let stderr = arguments.string("stderr")
+        ?? state.directoryURL.appendingPathComponent("stderr.log").path
+      let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
+      defer { client.close() }
+      let started = try client.start(StartMessage(
+        command: command, cwd: cwd,
+        environment: environment.isEmpty ? nil : environment,
+        stdout: stdout, stderr: stderr))
+      if let pid = started.pid {
+        print("started \(name) (guest pid \(pid))")
+      } else {
+        print("started \(name)")
+      }
+
+    case "state":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca state [--format json] <container-id>")
+      }
+      let state = try RunState.find(name: name, home: home)
+      let format = arguments.string("format") ?? "json"
+      if format == "json" {
+        FileHandle.standardOutput.write(try OCIContract.stateJSON(state))
+        FileHandle.standardOutput.write(Data("\n".utf8))
+      } else {
+        print("id: \(state.name)")
+        print("status: \(OCIContract.status(state))")
+        print("pid: \(state.pid)")
+        if let bundle = state.bundle { print("bundle: \(bundle)") }
+      }
+
+    case "kill":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca kill <container-id> [signal]")
+      }
+      let signalText = arguments.next() ?? "TERM"
+      guard let signal = OCIContract.signal(signalText) else {
+        throw HostError.invalid("unknown signal '\(signalText)'")
+      }
+      let state = try RunState.find(name: name, home: home)
+      guard state.isAlive else {
+        throw RuntimeError.vm("container '\(name)' is stopped")
+      }
+      guard let pid = state.mainPID else {
+        throw RuntimeError.vm("container '\(name)' has no running main process")
+      }
+      let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
+      defer { client.close() }
+      let status = try client.exec(
+        command: ["/bin/sh", "-c", "kill -s \(signal) -- -\(pid) 2>/dev/null || kill -\(signal) -\(pid)"],
+        timeout: 30, onStdout: { _ in }, onStderr: { _ in })
+      guard status == 0 else {
+        throw RuntimeError.vm("could not signal guest process group \(pid)")
+      }
+
+    case "delete":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca delete [--force] <container-id>")
+      }
+      let state = try RunState.find(name: name, home: home)
+      let running = state.mainStarted == true && state.mainExit == nil && state.isAlive
+      if running && !arguments.flag("force") {
+        throw RuntimeError.vm("container '\(name)' is running (use --force)")
+      }
+      if state.isAlive {
+        if let client = try? ControlClient.connect(
+          runDirectory: state.directoryURL, timeout: 5) {
+          try? client.stop()
+          client.close()
+        }
+        try waitForStop(state, timeout: arguments.double("timeout") ?? 60)
+      }
+      guard !state.isAlive else {
+        throw RuntimeError.vm("container '\(name)' did not stop; not deleting it")
+      }
+      try FileManager.default.removeItem(at: state.directoryURL)
+      print("deleted \(name)")
 
     case "stop":
       guard let name = arguments.next() else {
@@ -771,6 +932,11 @@ struct PacaMain {
                                               (publish maps 127.0.0.1:<host> to the guest;
                                                share mounts a directory at /Volumes/paca/<tag>)
                                               then: paca exec <name> -- <command>
+      paca create --bundle <dir> [--image <image>] [--pid-file <path>] <id>
+      paca start <id> | paca state [--format json|text] <id>
+      paca kill <id> [signal] | paca delete [--force] <id>
+      paca exec [--process <process.json>] <id> -- <command>
+                                              (OCI runtime-spec mapping; see docs/oci-contract.md)
       paca ps | paca stop <name> | paca rm <name> | paca gc [--dry-run]
       paca cp <host-path> <run>:<guest-path>     (and the reverse direction)
       paca ip <name>
@@ -800,6 +966,8 @@ struct PacaMain {
 }
 
 final class Arguments {
+  /// Boolean switches never consume the following token.
+  private static let booleanFlags: Set<String> = ["force", "dry-run"]
   private var values: [String]
   private var flags: Set<String> = []
   private var options: [String: String] = [:]
@@ -821,6 +989,8 @@ final class Arguments {
           let value = String(body[body.index(after: equals)...])
           options[key] = value
           multi[key, default: []].append(value)
+        } else if Self.booleanFlags.contains(String(body)) {
+          flags.insert(String(body))
         } else if index + 1 < values.count, !values[index + 1].hasPrefix("-") {
           let key = String(body)
           let value = values[index + 1]

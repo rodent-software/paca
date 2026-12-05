@@ -334,3 +334,75 @@ final class ShareSpecTests: XCTestCase {
     XCTAssertThrowsError(try ShareSpec.parse("\(dir):bad tag"))
   }
 }
+
+final class OCIContractTests: XCTestCase {
+  func makeBundle() throws -> (URL, OCIContract.Bundle) {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let rootfs = directory.appendingPathComponent("rootfs", isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: rootfs.appendingPathComponent("bin"), withIntermediateDirectories: true)
+    FileManager.default.createFile(
+      atPath: rootfs.appendingPathComponent("bin/tool").path, contents: Data())
+    let config: [String: Any] = [
+      "ociVersion": "1.0.2",
+      "process": ["args": ["/bin/tool"], "cwd": "/work"],
+      "root": ["path": "rootfs"],
+      "annotations": ["org.paca.image": "base"],
+    ]
+    try JSONSerialization.data(withJSONObject: config)
+      .write(to: directory.appendingPathComponent("config.json"))
+    return (directory, try OCIContract.loadBundle(directory.path))
+  }
+
+  func testLoadBundleResolvesRootfsAndAnnotations() throws {
+    let (directory, bundle) = try makeBundle()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    XCTAssertEqual(bundle.rootfs.lastPathComponent, "rootfs")
+    XCTAssertEqual(bundle.config.annotations?["org.paca.image"], "base")
+    XCTAssertEqual(bundle.config.process?.cwd, "/work")
+  }
+
+  func testPathMapping() throws {
+    let (directory, bundle) = try makeBundle()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let mount = "/Volumes/paca/rootfs"
+    XCTAssertEqual(
+      OCIContract.mapPath("/bin/tool", rootfsHost: bundle.rootfs.path, mountPoint: mount),
+      mount + "/bin/tool")
+    XCTAssertEqual(
+      OCIContract.mapPath("/bin/sh", rootfsHost: bundle.rootfs.path, mountPoint: mount),
+      "/bin/sh")
+    XCTAssertEqual(
+      OCIContract.mapCwd("/work", rootfsHost: bundle.rootfs.path, mountPoint: mount),
+      mount + "/work")
+    XCTAssertEqual(
+      OCIContract.mapCwd("/", rootfsHost: bundle.rootfs.path, mountPoint: mount), mount)
+  }
+
+  func testSignals() {
+    XCTAssertEqual(OCIContract.signal("TERM"), SIGTERM)
+    XCTAssertEqual(OCIContract.signal("SIGKILL"), SIGKILL)
+    XCTAssertEqual(OCIContract.signal("9"), 9)
+    XCTAssertNil(OCIContract.signal("NOPE"))
+  }
+
+  func testStateJSON() throws {
+    var state = RunState(
+      name: "c1", image: "base",
+      imageDirectory: "/tmp/i", runDirectory: "/tmp/r",
+      createdAt: "now", pid: getpid(), macAddress: "02:00:00:00:00:01", agentPort: 8080)
+    state.bundle = "/tmp/bundle"
+    state.mainStarted = false
+    XCTAssertEqual(OCIContract.status(state), "created")
+    state.mainStarted = true
+    XCTAssertEqual(OCIContract.status(state), "running")
+    state.mainExit = 3
+    XCTAssertEqual(OCIContract.status(state), "stopped")
+    let data = try OCIContract.stateJSON(state)
+    let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    XCTAssertEqual(object?["id"] as? String, "c1")
+    XCTAssertEqual(object?["status"] as? String, "stopped")
+    XCTAssertEqual(object?["pid"] as? Int, 0)
+  }
+}

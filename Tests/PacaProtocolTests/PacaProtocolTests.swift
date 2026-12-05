@@ -174,3 +174,11 @@ final class NetworkMessageTests: XCTestCase {
     XCTAssertEqual(decoded.address, "192.168.64.219")
   }
 }
+
+final class StartFrameTests: XCTestCase {
+  func testLifecycleFrameTypesAreStable() {
+    XCTAssertEqual(FrameType.pid.rawValue, 15)
+    XCTAssertEqual(FrameType.started.rawValue, 16)
+    XCTAssertEqual(FrameType.start.rawValue, 17)
+  }
+}

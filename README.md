@@ -45,6 +45,14 @@ working tree can be copied in, built, and the result copied out without guest
 networking. `paca ip` reports the guest's address and `paca create --publish
 <host>:<guest>` forwards a loopback TCP port to the guest.
 
+## OCI runtime-spec surface
+
+On top of the image contract, Paca implements a mapping of the runc verbs:
+`create --bundle`, `start`, `state`, `exec`, `kill`, `delete`. It is a macOS
+translation (rootfs is a virtiofs mount, no namespaces/cgroups), documented in
+[docs/oci-contract.md](docs/oci-contract.md) and exercised by
+[Examples/oci-caller/paca-smoke.py](Examples/oci-caller/paca-smoke.py).
+
 A created run gets a deterministic address derived from its name
 (`192.168.64.200-250`) assigned over the agent, so host-to-guest traffic does
 not depend on vmnet DHCP; DHCP is left running and supplies DNS when it comes

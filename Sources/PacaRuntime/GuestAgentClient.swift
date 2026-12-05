@@ -68,6 +68,7 @@ public final class GuestAgentClient {
     timeout: Double = 600,
     stdin: FileHandle? = nil,
     stdinOpen: Bool = false,
+    onPID: ((Int32) -> Void)? = nil,
     onStdout: @escaping (Data) -> Void,
     onStderr: @escaping (Data) -> Void
   ) async throws -> Int32 {
@@ -113,6 +114,9 @@ public final class GuestAgentClient {
               onStdout(frame.payload)
             case .stderr:
               onStderr(frame.payload)
+            case .pid:
+              let pid = try JSONDecoder().decode(PIDMessage.self, from: frame.payload)
+              onPID?(pid.pid)
             case .exit:
               let exit = try JSONDecoder().decode(ExitMessage.self, from: frame.payload)
               continuation.resume(returning: exit.status)

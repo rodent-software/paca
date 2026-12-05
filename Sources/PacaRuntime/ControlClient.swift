@@ -37,6 +37,21 @@ public final class ControlClient {
     return try JSONDecoder().decode(NetworkMessage.self, from: frame.payload)
   }
 
+  /// Launches a container's main process in the VM host; output is written to
+  /// the given host files. Returns once the guest pid is known (or null).
+  public func start(_ request: StartMessage) throws -> StartedMessage {
+    try socket.writeJSON(.start, request)
+    let frame = try socket.readFrame()
+    if frame.type == .error {
+      let error = try JSONDecoder().decode(ErrorMessage.self, from: frame.payload)
+      throw RuntimeError.ssh(error.message)
+    }
+    guard frame.type == .started else {
+      throw RuntimeError.vm("control server answered \(frame.type) to start")
+    }
+    return try JSONDecoder().decode(StartedMessage.self, from: frame.payload)
+  }
+
   public func stop() throws {
     try socket.writeFrame(Frame(type: .stop))
     while true {

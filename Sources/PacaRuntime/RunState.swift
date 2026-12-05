@@ -78,6 +78,19 @@ public struct RunState: Codable, Equatable {
   public var publish: [String]?
   /// Opt-in live host directory shares, mounted by the guest at boot.
   public var shares: [ShareSpec]?
+  /// OCI runtime-spec mapping: bundle path, process and rootfs details.
+  public var bundle: String?
+  public var processArgs: [String]?
+  public var processEnv: [String]?
+  public var processCwd: String?
+  public var processTerminal: Bool?
+  public var rootfsGuestPath: String?
+  public var rootfsHostPath: String?
+  public var annotations: [String: String]?
+  /// Main process launched by `paca start`.
+  public var mainStarted: Bool?
+  public var mainPID: Int32?
+  public var mainExit: Int32?
 
   public static let stateName = "run.json"
   public static let controlName = "control.sock"
@@ -116,6 +129,18 @@ public struct RunState: Codable, Equatable {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(self).write(
       to: directoryURL.appendingPathComponent(Self.stateName))
+  }
+
+  private static let updateLock = NSLock()
+
+  /// Read-modify-write under a process-wide lock. The daemon has several
+  /// writers (network setup, main-process launch, exit reporting).
+  public static func update(at directory: URL, _ body: (inout RunState) -> Void) throws {
+    updateLock.lock()
+    defer { updateLock.unlock() }
+    var state = try load(from: directory)
+    body(&state)
+    try state.save()
   }
 
   public static func list(home: URL = PacaHome.root) throws -> [(URL, RunState)] {

@@ -88,6 +88,7 @@ enum AgentExec {
     let child = try spawn(
       command: request.command, cwd: request.cwd, environment: environment,
       wantsStdin: request.stdin == true)
+    try socket.writeJSON(.pid, PIDMessage(pid: child.pid))
     let stdinSink = StdinSink(child.stdin)
     let broken = AtomicFlag()
     let finished = AtomicFlag()
