@@ -8,7 +8,8 @@ let package = Package(
     .executableTarget(
       name: "paca",
       dependencies: ["PacaBench", "PacaOCI", "PacaRuntime", "PacaSupport"],
-      path: "Sources/paca"
+      path: "Sources/paca",
+      swiftSettings: [.swiftLanguageMode(.v5)]
     ),
     .target(
       name: "PacaProtocol",

@@ -77,7 +77,7 @@ public enum RegistryError: Error, CustomStringConvertible {
 
 /// A minimal OCI distribution client: anonymous bearer-token auth, manifest
 /// resolution, and platform selection. It does not fetch layers yet.
-public final class RegistryClient {
+public final class RegistryClient: @unchecked Sendable {
   public static let manifestAccept = [
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.oci.image.manifest.v1+json",
@@ -86,12 +86,38 @@ public final class RegistryClient {
   ].joined(separator: ", ")
 
   public let reference: Reference
+  public let credentials: RegistryCredentials?
   private let session: URLSession
   private var token: String?
+  private var basicHeader: String?
 
-  public init(reference: Reference, session: URLSession = .shared) {
+  public init(
+    reference: Reference, credentials: RegistryCredentials? = nil,
+    session: URLSession = .shared
+  ) {
     self.reference = reference
+    self.credentials = credentials
     self.session = session
+    self.basicHeader = credentials?.basicHeader
+  }
+
+  /// Registries on loopback are plain HTTP (local test registries); everything
+  /// else is HTTPS unless listed in PACA_INSECURE_REGISTRY.
+  public var scheme: String {
+    let host = reference.apiHost
+    if Self.insecureHosts().contains(host) { return "http" }
+    if host == "localhost" || host.hasPrefix("localhost:")
+      || host.hasPrefix("127.") || host.hasPrefix("[::1]") {
+      return "http"
+    }
+    return "https"
+  }
+
+  static func insecureHosts(
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> Set<String> {
+    let value = environment["PACA_INSECURE_REGISTRY"] ?? ""
+    return Set(value.split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init))
   }
 
   /// Resolves the reference to a concrete macOS manifest. If the registry
@@ -155,7 +181,7 @@ public final class RegistryClient {
   }
 
   private func fetchManifest(_ reference: String) async throws -> (Data, String) {
-    let url = URL(string: "https://\(self.reference.apiHost)/v2/\(self.reference.repository)/manifests/\(reference)")!
+    let url = URL(string: "\(scheme)://\(self.reference.apiHost)/v2/\(self.reference.repository)/manifests/\(reference)")!
     var request = URLRequest(url: url)
     request.setValue(Self.manifestAccept, forHTTPHeaderField: "Accept")
     let (data, http) = try await authorizedData(request)
@@ -172,7 +198,7 @@ public final class RegistryClient {
   /// Downloads and verifies one blob (config, disk chunk or NVRAM).
   public func fetchBlob(_ digest: Digest, expectedSize: Int? = nil) async throws -> Data {
     guard let url = URL(
-      string: "https://\(reference.apiHost)/v2/\(reference.repository)/blobs/\(digest.string)")
+      string: "\(scheme)://\(reference.apiHost)/v2/\(reference.repository)/blobs/\(digest.string)")
     else {
       throw RegistryError.invalidManifest("could not build blob URL for \(digest)")
     }
@@ -197,18 +223,26 @@ public final class RegistryClient {
     return try Data(contentsOf: fileURL)
   }
 
-  private func authorizedData(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-    var request = request
+  func applyAuthorization(_ request: inout URLRequest) {
     if let token {
       request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    } else if let basicHeader {
+      request.setValue(basicHeader, forHTTPHeaderField: "Authorization")
     }
+  }
+
+  private func authorizedData(
+    _ request: URLRequest, actions: String = "pull"
+  ) async throws -> (Data, HTTPURLResponse) {
+    var request = request
+    applyAuthorization(&request)
     var (data, response) = try await session.data(for: request)
     guard var http = response as? HTTPURLResponse else {
       throw RegistryError.invalidManifest("non-HTTP response from \(request.url?.absoluteString ?? "?")")
     }
     if http.statusCode == 401 {
-      let fresh = try await refreshToken(http)
-      request.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+      let header = try await authorization(response: http, actions: actions)
+      request.setValue(header, forHTTPHeaderField: "Authorization")
       (data, response) = try await session.data(for: request)
       guard let retried = response as? HTTPURLResponse else {
         throw RegistryError.invalidManifest("non-HTTP response on retry")
@@ -218,18 +252,18 @@ public final class RegistryClient {
     return (data, http)
   }
 
-  private func authorizedDownload(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+  private func authorizedDownload(
+    _ request: URLRequest, actions: String = "pull"
+  ) async throws -> (URL, HTTPURLResponse) {
     var request = request
-    if let token {
-      request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-    }
+    applyAuthorization(&request)
     var (fileURL, response) = try await session.download(for: request)
     guard var http = response as? HTTPURLResponse else {
       throw RegistryError.invalidManifest("non-HTTP response from \(request.url?.absoluteString ?? "?")")
     }
     if http.statusCode == 401 {
-      let fresh = try await refreshToken(http)
-      request.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+      let header = try await authorization(response: http, actions: actions)
+      request.setValue(header, forHTTPHeaderField: "Authorization")
       (fileURL, response) = try await session.download(for: request)
       guard let retried = response as? HTTPURLResponse else {
         throw RegistryError.invalidManifest("non-HTTP response on retry")
@@ -239,18 +273,29 @@ public final class RegistryClient {
     return (fileURL, http)
   }
 
-  private func refreshToken(_ response: HTTPURLResponse) async throws -> String {
+  /// Turns a 401 challenge into an Authorization header value and caches it.
+  private func authorization(response: HTTPURLResponse, actions: String) async throws -> String {
     let header = response.value(forHTTPHeaderField: "WWW-Authenticate") ?? ""
-    guard let challenge = AuthChallenge.parse(header),
-          challenge.scheme.lowercased() == "bearer" else {
+    guard let challenge = AuthChallenge.parse(header) else {
       throw RegistryError.invalidAuthChallenge(header)
     }
-    let fresh = try await fetchToken(challenge)
-    token = fresh
-    return fresh
+    switch challenge.scheme.lowercased() {
+    case "bearer":
+      let fresh = try await fetchToken(challenge, actions: actions)
+      token = fresh
+      return "Bearer \(fresh)"
+    case "basic":
+      guard let credentials else {
+        throw RegistryError.authentication("registry requires credentials")
+      }
+      basicHeader = credentials.basicHeader
+      return credentials.basicHeader
+    default:
+      throw RegistryError.invalidAuthChallenge(header)
+    }
   }
 
-  private func fetchToken(_ challenge: AuthChallenge) async throws -> String {
+  private func fetchToken(_ challenge: AuthChallenge, actions: String = "pull") async throws -> String {
     guard let realm = challenge.parameters["realm"], var components = URLComponents(string: realm) else {
       throw RegistryError.authentication("challenge has no usable realm")
     }
@@ -259,14 +304,21 @@ public final class RegistryClient {
       items.append(URLQueryItem(name: "service", value: service))
     }
     let scope = challenge.parameters["scope"]
-      ?? "repository:\(reference.repository):pull"
+      ?? "repository:\(reference.repository):\(actions)"
     items.append(URLQueryItem(name: "scope", value: scope))
+    if let username = credentials?.username {
+      items.append(URLQueryItem(name: "account", value: username))
+    }
     components.queryItems = (components.queryItems ?? []) + items
     guard let url = components.url else {
       throw RegistryError.authentication("could not build token URL from \(realm)")
     }
 
-    let (data, response) = try await session.data(from: url)
+    var request = URLRequest(url: url)
+    if let credentials {
+      request.setValue(credentials.basicHeader, forHTTPHeaderField: "Authorization")
+    }
+    let (data, response) = try await session.data(for: request)
     guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
       let code = (response as? HTTPURLResponse)?.statusCode ?? -1
       let body = String(data: data, encoding: .utf8) ?? ""
@@ -281,6 +333,89 @@ public final class RegistryClient {
       throw RegistryError.authentication("token response had no token")
     }
     return token
+  }
+
+  // MARK: - Push
+
+  public func blobExists(_ digest: Digest) async throws -> Bool {
+    let url = URL(string:
+      "\(scheme)://\(reference.apiHost)/v2/\(reference.repository)/blobs/\(digest.string)")!
+    var request = URLRequest(url: url)
+    request.httpMethod = "HEAD"
+    let (_, http) = try await authorizedData(request, actions: "pull,push")
+    switch http.statusCode {
+    case 200: return true
+    case 404: return false
+    default:
+      throw RegistryError.unsupportedHTTP(status: http.statusCode, body: "")
+    }
+  }
+
+  /// Monolithic upload. Returns true when bytes were sent, false when the blob
+  /// was already present.
+  @discardableResult
+  public func uploadBlob(_ digest: Digest, data: Data) async throws -> Bool {
+    if try await blobExists(digest) { return false }
+    guard let start = URL(string:
+      "\(scheme)://\(reference.apiHost)/v2/\(reference.repository)/blobs/uploads/") else {
+      throw RegistryError.invalidManifest("bad upload URL")
+    }
+    var post = URLRequest(url: start)
+    post.httpMethod = "POST"
+    post.setValue("0", forHTTPHeaderField: "Content-Length")
+    let (postBody, postHTTP) = try await authorizedData(post, actions: "pull,push")
+    guard postHTTP.statusCode == 202 else {
+      throw RegistryError.unsupportedHTTP(
+        status: postHTTP.statusCode,
+        body: String(data: postBody, encoding: .utf8) ?? "")
+    }
+    guard let location = postHTTP.value(forHTTPHeaderField: "Location"),
+          let uploadURL = URL(string: location, relativeTo: start)?.absoluteURL else {
+      throw RegistryError.invalidManifest("upload response has no Location")
+    }
+    var components = URLComponents(url: uploadURL, resolvingAgainstBaseURL: true)
+    var queryItems = components?.queryItems ?? []
+    queryItems.append(URLQueryItem(name: "digest", value: digest.string))
+    components?.queryItems = queryItems
+    guard let putURL = components?.url else {
+      throw RegistryError.invalidManifest("could not build upload PUT URL")
+    }
+    var put = URLRequest(url: putURL)
+    put.httpMethod = "PUT"
+    put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+    put.httpBody = data
+    let (putBody, putHTTP) = try await authorizedData(put, actions: "pull,push")
+    guard putHTTP.statusCode == 201 else {
+      throw RegistryError.unsupportedHTTP(
+        status: putHTTP.statusCode,
+        body: String(data: putBody, encoding: .utf8) ?? "")
+    }
+    return true
+  }
+
+  /// Writes a manifest by tag or by digest and verifies the registry's echo of
+  /// its digest when present.
+  public func putManifest(
+    _ bytes: Data, reference name: String, mediaType: String
+  ) async throws -> Digest {
+    let digest = Digest.sha256(bytes)
+    let url = URL(string:
+      "\(scheme)://\(reference.apiHost)/v2/\(reference.repository)/manifests/\(name)")!
+    var request = URLRequest(url: url)
+    request.httpMethod = "PUT"
+    request.setValue(mediaType, forHTTPHeaderField: "Content-Type")
+    request.httpBody = bytes
+    let (body, http) = try await authorizedData(request, actions: "pull,push")
+    guard http.statusCode == 201 || http.statusCode == 200 else {
+      throw RegistryError.unsupportedHTTP(
+        status: http.statusCode,
+        body: String(data: body, encoding: .utf8) ?? "")
+    }
+    if let echoed = http.value(forHTTPHeaderField: "Docker-Content-Digest"),
+       let expected = Digest(string: echoed), expected != digest {
+      throw DigestError.mismatch(expected: expected, actual: digest)
+    }
+    return digest
   }
 }
 

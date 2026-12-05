@@ -406,3 +406,20 @@ final class OCIContractTests: XCTestCase {
     XCTAssertEqual(object?["pid"] as? Int, 0)
   }
 }
+
+final class FileLockTests: XCTestCase {
+  func testSecondHolderIsRejectedUntilReleased() throws {
+    let path = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-lock-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    let first = try FileLock(path: path)
+    XCTAssertThrowsError(try FileLock(path: path)) { error in
+      guard case FileLockError.busy = error else {
+        return XCTFail("unexpected error \(error)")
+      }
+    }
+    first.close()
+    let second = try FileLock(path: path)
+    second.close()
+  }
+}

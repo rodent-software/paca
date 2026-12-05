@@ -220,3 +220,53 @@ final class ManifestSelectionTests: XCTestCase {
     }
   }
 }
+
+final class RegistryAuthTests: XCTestCase {
+  func testDockerConfigAuthsAndAliases() throws {
+    let encoded = Data("user:secret".utf8).base64EncodedString()
+    let config: [String: Any] = [
+      "auths": [
+        "https://ghcr.io": ["auth": encoded],
+        "https://index.docker.io/v1/": ["auth": encoded],
+      ],
+    ]
+    let data = try JSONSerialization.data(withJSONObject: config)
+    let parsed = RegistryCredentials.parseDockerConfig(data)
+    XCTAssertEqual(parsed["ghcr.io"]?.username, "user")
+    XCTAssertEqual(parsed["ghcr.io"]?.password, "secret")
+    XCTAssertEqual(parsed["docker.io"]?.username, "user")
+    XCTAssertEqual(parsed["index.docker.io"]?.password, "secret")
+  }
+
+  func testBasicHeader() {
+    let credentials = RegistryCredentials(username: "a", password: "b")
+    XCTAssertEqual(
+      credentials.basicHeader, "Basic " + Data("a:b".utf8).base64EncodedString())
+  }
+
+  func testIncompleteFlagsAreRejected() {
+    XCTAssertThrowsError(
+      try RegistryCredentials.load(registry: "ghcr.io", username: "only"))
+  }
+
+  func testExplicitCredentialsWin() throws {
+    let credentials = try RegistryCredentials.load(
+      registry: "ghcr.io", username: "u", password: "p",
+      environment: ["PACA_REGISTRY_USERNAME": "other",
+                    "PACA_REGISTRY_PASSWORD": "other"])
+    XCTAssertEqual(credentials?.username, "u")
+    XCTAssertEqual(credentials?.password, "p")
+  }
+
+  func testSchemeForLoopbackAndHostedRegistries() throws {
+    let local = try RegistryClient(
+      reference: Reference.parse("127.0.0.1:5000/a/b:tag"))
+    XCTAssertEqual(local.scheme, "http")
+    let hosted = try RegistryClient(
+      reference: Reference.parse("ghcr.io/a/b:tag"))
+    XCTAssertEqual(hosted.scheme, "https")
+    XCTAssertEqual(
+      RegistryClient.insecureHosts(environment: ["PACA_INSECURE_REGISTRY": "a.test, b.test"]),
+      ["a.test", "b.test"])
+  }
+}

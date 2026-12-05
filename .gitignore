@@ -6,3 +6,4 @@ bench/tmp/
 bench/runs/*/raw/
 .DS_Store
 /data/
+__pycache__/

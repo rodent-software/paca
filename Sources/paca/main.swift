@@ -269,7 +269,9 @@ struct PacaMain {
       let store = try ContentStore(root: storeRoot)
       print("reference  \(reference)")
       print("registry   \(reference.apiHost)")
-      let resolved = try await RegistryClient(reference: reference).resolve()
+      let credentials = try registryCredentials(arguments, registry: reference.registry)
+      let resolved = try await RegistryClient(
+        reference: reference, credentials: credentials).resolve()
       if let indexDigest = resolved.indexDigest {
         print("index      \(indexDigest)")
       }
@@ -316,13 +318,16 @@ struct PacaMain {
       }
       let reference = try Reference.parse(text)
       let store = try ContentStore(root: storeRoot)
-      let client = RegistryClient(reference: reference)
-      print("resolving \(reference)")
-      let resolved = try await client.resolve()
-      print("manifest  \(resolved.digest)")
+      let credentials = try registryCredentials(arguments, registry: reference.registry)
+      let client = RegistryClient(reference: reference, credentials: credentials)
       let name = arguments.string("name") ?? ImageNaming.defaultName(for: reference)
       let vms = home.appendingPathComponent("vms", isDirectory: true)
       try FileManager.default.createDirectory(at: vms, withIntermediateDirectories: true)
+      let lock = try FileLock(path: vms.appendingPathComponent(".\(name).lock").path)
+      defer { lock.close() }
+      print("resolving \(reference)")
+      let resolved = try await client.resolve()
+      print("manifest  \(resolved.digest)")
       let directory = vms.appendingPathComponent(name, isDirectory: true)
       let blobs = CachingBlobSource(store: store, remote: client)
       let assembler = ImageAssembler(blobs: blobs)
@@ -362,6 +367,105 @@ struct PacaMain {
       if found == 0 {
         print("no images in \(vms.path)")
       }
+
+    case "push":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca image push <image> [--to <reference>]")
+      }
+      let vms = home.appendingPathComponent("vms", isDirectory: true)
+      let directory = vms.appendingPathComponent(name, isDirectory: true)
+      guard let sourceData = try? Data(contentsOf: directory.appendingPathComponent("source.json")),
+            let source = try? JSONDecoder().decode(AssembledImage.self, from: sourceData) else {
+        throw RuntimeError.image(
+          "\(name) has no source.json (pull it first, or it was imported without a manifest)")
+      }
+      let manifestBytes = try Data(contentsOf: directory.appendingPathComponent("manifest.json"))
+      let manifestDigest = Digest.sha256(manifestBytes)
+      guard manifestDigest.string == source.digest else {
+        throw RuntimeError.image(
+          "manifest.json does not match source.json (\(manifestDigest) vs \(source.digest))")
+      }
+      let manifest = try JSONDecoder().decode(ImageManifest.self, from: manifestBytes)
+      let target: Reference
+      if let to = arguments.string("to") {
+        target = try Reference.parse(to)
+      } else {
+        guard var original = try? Reference.parse(source.reference) else {
+          throw HostError.invalid("--to is required (source reference is unparseable)")
+        }
+        if original.tag == nil && original.digest == nil { original.tag = "latest" }
+        target = original
+      }
+      let referenceName = target.digest?.string ?? target.tag ?? "latest"
+      let credentials = try registryCredentials(arguments, registry: target.registry)
+      let remote = RegistryClient(reference: target, credentials: credentials)
+      let sourceReference = try? Reference.parse(source.reference)
+      let sourceCredentials = try sourceReference.map {
+        try registryCredentials(arguments, registry: $0.registry)
+      } ?? nil
+      var hydrate: (@Sendable (Digest, Int) async throws -> Data)?
+      if let sourceReference {
+        hydrate = { digest, size in
+          try await RegistryClient(
+            reference: sourceReference, credentials: sourceCredentials)
+            .fetchBlob(digest, expectedSize: size > 0 ? size : nil)
+        }
+      }
+      let store = try ContentStore(root: storeRoot)
+      print("pushing   \(name) -> \(target)")
+      let outcome = try await ImagePusher.push(
+        manifestBytes: manifestBytes, manifest: manifest, target: target,
+        referenceName: referenceName, store: store, remote: remote,
+        hydrate: hydrate) { message in
+          if ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil {
+            FileHandle.standardError.write(Data((message + "\n").utf8))
+          }
+        }
+      print("pushed    \(target)@\(outcome.digest)")
+      print("blobs     \(outcome.uploaded) uploaded, \(outcome.skipped) already present, "
+        + "\(outcome.bytes) chunk bytes")
+
+    case "inspect":
+      guard let text = arguments.next() else {
+        throw HostError.invalid("usage: paca image inspect <image|reference> [--remote]")
+      }
+      if arguments.flag("remote") {
+        let reference = try Reference.parse(text)
+        let credentials = try registryCredentials(arguments, registry: reference.registry)
+        let resolved = try await RegistryClient(
+          reference: reference, credentials: credentials).resolve()
+        print("reference  \(resolved.reference)")
+        if let index = resolved.indexDigest { print("index      \(index)") }
+        if let platform = resolved.platform { print("platform   \(platform)") }
+        print("manifest   \(resolved.digest) (\(resolved.mediaType))")
+        if let config = resolved.manifest.config {
+          print("config     \(config.digest) (\(config.mediaType), \(config.size) bytes)")
+        }
+        for (index, layer) in (resolved.manifest.layers ?? []).enumerated() {
+          print("layer \(index)    \(layer.digest) (\(layer.mediaType), \(layer.size) bytes)")
+        }
+        return
+      }
+      let directory = home.appendingPathComponent("vms", isDirectory: true)
+        .appendingPathComponent(text, isDirectory: true)
+      guard let sourceData = try? Data(contentsOf: directory.appendingPathComponent("source.json")),
+            let source = try? JSONDecoder().decode(AssembledImage.self, from: sourceData) else {
+        throw RuntimeError.image("no local image '\(text)' (see `paca image list`)")
+      }
+      let manifestBytes = try Data(contentsOf: directory.appendingPathComponent("manifest.json"))
+      let manifest = try JSONDecoder().decode(ImageManifest.self, from: manifestBytes)
+      let prepared = ImagePreparation.marker(in: directory) != nil
+      print("image      \(source.name)")
+      print("reference  \(source.reference)")
+      print("digest     \(source.digest)")
+      print("mediaType  \(manifest.mediaType ?? "-")")
+      print("config     \(manifest.config?.digest ?? "-") "
+        + "(\(manifest.config?.mediaType ?? "-"))")
+      print("layers     \(manifest.layers?.count ?? 0)")
+      print("disk       \(source.uncompressedDiskBytes) bytes in \(source.chunkCount) chunks")
+      print("nvram      \(source.nvramBytes) bytes")
+      print("agent      \(prepared ? "prepared" : "not prepared")")
+      print("assembled  \(source.assembledAt)")
 
     default:
       throw HostError.invalid("unknown image command \(subcommand); see `paca image help`")
@@ -723,6 +827,15 @@ struct PacaMain {
     }
   }
 
+  static func registryCredentials(
+    _ arguments: Arguments, registry: String
+  ) throws -> RegistryCredentials? {
+    try RegistryCredentials.load(
+      registry: registry,
+      username: arguments.string("username"),
+      password: arguments.string("password"))
+  }
+
   static func waitForStop(_ state: RunState, timeout: Double) throws {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
@@ -910,13 +1023,23 @@ struct PacaMain {
       paca image prepare <image> [--agent <path>] [--password <password>] [--port <n>]
           [--timeout <seconds>] [--home <path>] [--force] [--keep]
       paca image pull <reference> [--name <name>] [--home <path>] [--store <path>] [--force]
-      paca image resolve <reference> [--store <path>]
+          [--username <user> --password <pass>]
+      paca image push <image> [--to <reference>] [--home <path>] [--store <path>]
+          [--username <user> --password <pass>]
+      paca image resolve <reference> [--store <path>] [--username --password]
+      paca image inspect <image|reference> [--remote] [--home <path>] [--username --password]
       paca image list [--home <path>]
       paca image store [--store <path>]
 
     pull resolves the reference, verifies every blob digest, and assembles a
     tart-compatible VM directory (config.json, disk.img, nvram.bin) under
-    <home>/vms/<name>. Default home is $PACA_HOME or ~/.paca.
+    <home>/vms/<name>. Default home is $PACA_HOME or ~/.paca. Pulls take a
+    per-image lock; a second pull of the same name fails instead of racing.
+    push uploads the image's manifest and blobs; --to defaults to its source
+    reference. --username/--password, PACA_REGISTRY_USERNAME/PASSWORD, or the
+    Docker config auths (~/.docker/config.json) supply credentials. Registry
+    hosts on loopback use HTTP; others HTTPS unless PACA_INSECURE_REGISTRY
+    lists them.
     prepare installs paca-agent and a launchd job into an assembled image; runs
     of a prepared image use the agent over vsock instead of SSH.
     resolve only fetches the manifest (useful for inspecting an image).
@@ -967,7 +1090,7 @@ struct PacaMain {
 
 final class Arguments {
   /// Boolean switches never consume the following token.
-  private static let booleanFlags: Set<String> = ["force", "dry-run"]
+  private static let booleanFlags: Set<String> = ["force", "dry-run", "remote"]
   private var values: [String]
   private var flags: Set<String> = []
   private var options: [String: String] = [:]

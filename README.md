@@ -53,6 +53,23 @@ translation (rootfs is a virtiofs mount, no namespaces/cgroups), documented in
 [docs/oci-contract.md](docs/oci-contract.md) and exercised by
 [Examples/oci-caller/paca-smoke.py](Examples/oci-caller/paca-smoke.py).
 
+## Distribution
+
+`paca image push <image> [--to <reference>]` uploads a locally assembled
+image's manifest and blobs; `paca image pull <reference>` verifies the manifest
+and every blob digest before assembling, and `paca image inspect [--remote]`
+shows the layers, config and sizes. Credentials come from
+`--username/--password`, `PACA_REGISTRY_USERNAME/PASSWORD`, or the Docker
+config `auths` (credential helpers are not executed). Loopback registries use
+HTTP; everything else uses HTTPS unless `PACA_INSECURE_REGISTRY` lists it.
+Pulls take a per-image lock, so a second pull of the same name fails instead of
+racing. Pushing to `ref@sha256:...` uploads the manifest by digest and the
+registry's echoed digest is verified.
+
+`Scripts/r5-roundtrip.py` pushes to a local bearer-token registry, pulls the
+image back by digest into a fresh `PACA_HOME`, verifies the assembled disk hash,
+and checks auth failure and lock behaviour.
+
 A created run gets a deterministic address derived from its name
 (`192.168.64.200-250`) assigned over the agent, so host-to-guest traffic does
 not depend on vmnet DHCP; DHCP is left running and supplies DNS when it comes

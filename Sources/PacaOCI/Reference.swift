@@ -1,7 +1,7 @@
 import Foundation
 
 /// A parsed OCI image reference: `[registry/]repository[:tag][@digest]`.
-public struct Reference: Equatable, CustomStringConvertible {
+public struct Reference: Equatable, CustomStringConvertible, Sendable {
   public var registry: String
   public var repository: String
   public var tag: String?

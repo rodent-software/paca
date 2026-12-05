@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// A content digest, currently `sha256:<64 hex>`.
-public struct Digest: Equatable, Hashable, CustomStringConvertible {
+public struct Digest: Equatable, Hashable, CustomStringConvertible, Sendable {
   public let algorithm: String
   public let hex: String
 
