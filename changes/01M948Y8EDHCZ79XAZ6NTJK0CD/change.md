@@ -1,11 +1,15 @@
 ---
 title: "Go macOS publish forwarding"
-state: open
+state: merged
 author: keenan
 base: main
 head: a4cb6443522385f299b41664aa236a7bc4d4657b
 head_ref: feat/go-publish
 created: 2026-12-05T23:34:29Z
+merged_base: 79c9b28e481a10df45430f3d64c906adda06b44a
+merged_head: a4cb6443522385f299b41664aa236a7bc4d4657b
+merged_by: keenan
+merged_at: 2026-12-05T23:34:40Z
 ---
 Add loopback publish forwarding to the Go macOS runtime.
 
