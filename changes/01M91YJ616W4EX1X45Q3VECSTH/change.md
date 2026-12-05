@@ -3,7 +3,7 @@ title: "Fall back to chunked blob uploads"
 state: open
 author: keenan
 base: main
-head: d37e9284dab0368cd0949d3f4fec4e2f395bb07a
+head: 144a0b270413c07effce9f1e3d5384233184c4d6
 head_ref: feat/chunked-uploads
 created: 2026-12-05T01:54:39Z
 ---
