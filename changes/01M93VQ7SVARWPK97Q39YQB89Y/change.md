@@ -1,11 +1,15 @@
 ---
 title: "Go core: OCI registry client and resolve"
-state: open
+state: merged
 author: keenan
 base: main
 head: 1942378553908c7dc0aa94e06693c3839588f73e
 head_ref: feat/go-registry
 created: 2026-12-05T19:43:28Z
+merged_base: 664d5aa9e1b85b07450071dca8abbeff17fdf632
+merged_head: 1942378553908c7dc0aa94e06693c3839588f73e
+merged_by: keenan
+merged_at: 2026-12-05T21:14:58Z
 ---
 Stacked on #53. Adds the OCI distribution half of the portable core.
 
