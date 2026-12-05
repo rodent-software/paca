@@ -46,6 +46,7 @@ Usage:
   paca image inspect <image> [--json] [--home <path>]
   paca image resolve <reference> [--username <user> --password <pass>]
   paca image pull <reference> [--name <name>] [--force] [--home <path>]
+  paca image push <image> [--to <reference>] [--home <path>]
   paca image store [--home <path>]
 
 This Go binary currently implements the M1 image model. VM lifecycle commands
@@ -68,6 +69,8 @@ func imageCommand(args []string) {
 		imageResolve(args[1:])
 	case "pull":
 		imagePull(args[1:])
+	case "push":
+		imagePush(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "paca image: unknown command %q\n", args[0])
 		os.Exit(2)
@@ -352,6 +355,96 @@ func imagePull(args []string) {
 		fail(err)
 	}
 	fmt.Printf("pulled %s as %s\n", source.Digest, localName)
+}
+
+func imagePush(args []string) {
+	var (
+		imageName, to, flagHome, username, password string
+	)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--to":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--to needs a reference"))
+			}
+			i++
+			to = args[i]
+		case strings.HasPrefix(args[i], "--to="):
+			to = strings.TrimPrefix(args[i], "--to=")
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--home needs a value"))
+			}
+			i++
+			flagHome = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case args[i] == "--username":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--username needs a value"))
+			}
+			i++
+			username = args[i]
+		case strings.HasPrefix(args[i], "--username="):
+			username = strings.TrimPrefix(args[i], "--username=")
+		case args[i] == "--password":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--password needs a value"))
+			}
+			i++
+			password = args[i]
+		case strings.HasPrefix(args[i], "--password="):
+			password = strings.TrimPrefix(args[i], "--password=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			if imageName != "" {
+				fail(fmt.Errorf("usage: paca image push <image> [--to <reference>]"))
+			}
+			imageName = args[i]
+		}
+	}
+	if imageName == "" {
+		fmt.Fprintln(os.Stderr, "usage: paca image push <image> [--to <reference>]")
+		os.Exit(2)
+	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	img, err := image.Load(home.ImageDir(dir, imageName))
+	if err != nil {
+		fail(err)
+	}
+	reference := to
+	if reference == "" {
+		if img.Source == nil || img.Source.Reference == "" {
+			fail(fmt.Errorf("image %s has no source reference; use --to", imageName))
+		}
+		reference = img.Source.Reference
+	}
+	ref, err := oci.ParseReference(reference)
+	if err != nil {
+		fail(err)
+	}
+	credentials, err := oci.LoadCredentials(ref.Registry, username, password, nil)
+	if err != nil {
+		fail(err)
+	}
+	store, err := oci.NewContentStore(home.Store(dir))
+	if err != nil {
+		fail(err)
+	}
+	client := oci.NewRegistryClient(ref, credentials)
+	fmt.Fprintf(os.Stderr, "pushing %s -> %s\n", imageName, ref)
+	outcome, err := image.Push(context.Background(), img, ref, store, client, func(message string) {
+		fmt.Fprintln(os.Stderr, message)
+	})
+	if err != nil {
+		fail(err)
+	}
+	fmt.Printf("pushed %s@%s (%d uploaded, %d already present, %d bytes)\n",
+		ref, outcome.Digest, outcome.Uploaded, outcome.Skipped, outcome.Bytes)
 }
 
 func imageNameValid(name string) bool {
