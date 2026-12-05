@@ -70,7 +70,8 @@ Pulls take a per-image lock, so a second pull of the same name fails instead of
 racing. Blob uploads try the monolithic PUT first and fall back to chunked
 PATCH uploads when a registry rejects it (some implement only the chunked
 flow). Pushing to `ref@sha256:...` uploads the manifest by digest and the
-registry's echoed digest is verified.
+registry's echoed digest is verified. Images are pushed as a single
+darwin/arm64 manifest; Paca does not build multi-platform indexes.
 
 `paca image rm <image>` removes a local image directory; `paca image prune
 [--dry-run]` deletes blobs that no local manifest references. Pulls and pushes
