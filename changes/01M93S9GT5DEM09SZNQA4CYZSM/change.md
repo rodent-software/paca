@@ -1,11 +1,15 @@
 ---
 title: "Plan the Go port and Hyper-V backend"
-state: open
+state: merged
 author: keenan
 base: main
 head: 895e58c8cfe99f0b8e48b479033a075af1cc31b6
 head_ref: docs/port-to-go
 created: 2026-12-05T19:01:01Z
+merged_base: db431bf89d6e81717539e7eef55e313aaa831b52
+merged_head: 895e58c8cfe99f0b8e48b479033a075af1cc31b6
+merged_by: keenan
+merged_at: 2026-12-05T19:28:29Z
 ---
 Write down the scope change.
 
