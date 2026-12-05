@@ -1,11 +1,15 @@
 ---
 title: "Polish: agent-first image preparation and Docker credential helpers"
-state: open
+state: merged
 author: keenan
 base: main
 head: 9a8a3b1e714748ff783d67e5c3b0759f2ce432b3
 head_ref: polish/prepare-credentials
 created: 2026-12-05T01:21:59Z
+merged_base: ff5c7cbad444db007d5e0a3c7ca914272c738bc0
+merged_head: 9a8a3b1e714748ff783d67e5c3b0759f2ce432b3
+merged_by: keenan
+merged_at: 2026-12-05T01:26:09Z
 ---
 First two polish items from #16: agent-first `image prepare --force`, and
 Docker credential helpers.
