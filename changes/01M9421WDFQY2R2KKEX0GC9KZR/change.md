@@ -3,7 +3,7 @@ title: "Go agent: shared server and platform adapters"
 state: open
 author: keenan
 base: main
-head: b94645666a9fa9a85fbbc1d8293bca3c056d2f75
+head: 210fd63ed83c1ab95d3d6d9a1563e5ba21856100
 head_ref: feat/go-agent
 created: 2026-12-05T21:34:08Z
 ---
