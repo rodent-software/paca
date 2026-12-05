@@ -40,6 +40,7 @@ type CreateOptions struct {
 	MemoryMiB   int
 	CPUCount    int
 	Shares      []run.Share
+	Publish     []string
 }
 
 // ExecOptions are the flags accepted by `paca exec`.
@@ -130,6 +131,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		state.MemoryMiB = &options.MemoryMiB
 	}
 	state.Shares = shares
+	state.Publish = options.Publish
 	if err := state.Save(); err != nil {
 		return run.State{}, err
 	}
@@ -303,6 +305,17 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			return err
 		}
 	}
+	state, _ = run.Load(runDir)
+	forwarders, err := startForwards(state)
+	if err != nil {
+		_ = machine.Stop(ctx)
+		return err
+	}
+	defer func() {
+		for _, closer := range forwarders {
+			_ = closer.Close()
+		}
+	}()
 	agent, err := connectAgent(ctx, machine, state.AgentPort)
 	if err != nil {
 		_ = machine.Stop(ctx)
@@ -514,6 +527,46 @@ func staticAddress(seed string) string {
 	sum := sha256.Sum256([]byte(seed))
 	offset := int(sum[0])<<8 | int(sum[1])
 	return fmt.Sprintf("192.168.64.%d", 200+(offset%51))
+}
+
+func startForwards(state run.State) ([]io.Closer, error) {
+	if len(state.Publish) == 0 {
+		return nil, nil
+	}
+	if state.GuestIP == nil || *state.GuestIP == "" {
+		return nil, errors.New("publish needs a guest network address")
+	}
+	var closers []io.Closer
+	for _, mapping := range state.Publish {
+		parts := strings.Split(mapping, ":")
+		if len(parts) != 2 {
+			return closers, fmt.Errorf("invalid publish mapping %q", mapping)
+		}
+		listener, err := net.Listen("tcp", "127.0.0.1:"+parts[0])
+		if err != nil {
+			return closers, fmt.Errorf("publish %s: %w", mapping, err)
+		}
+		closers = append(closers, listener)
+		go func(listener net.Listener, guestPort string) {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer conn.Close()
+					target, err := net.DialTimeout("tcp", net.JoinHostPort(*state.GuestIP, guestPort), 10*time.Second)
+					if err != nil {
+						return
+					}
+					defer target.Close()
+					go func() { _, _ = io.Copy(conn, target) }()
+					_, _ = io.Copy(target, conn)
+				}()
+			}
+		}(listener, parts[1])
+	}
+	return closers, nil
 }
 
 func prepareWorkspace(client *guest.Client, shares []run.Share) error {

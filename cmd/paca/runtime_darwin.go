@@ -51,6 +51,7 @@ func createCommand(args []string) error {
 		boot                           = 180
 		memory, cpu                    int
 		shares                         []run.Share
+		publish                        []string
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -134,6 +135,14 @@ func createCommand(args []string) error {
 				return err
 			}
 			shares = append(shares, share)
+		case args[i] == "--publish":
+			if i+1 >= len(args) {
+				return errors.New("--publish needs a value")
+			}
+			i++
+			publish = append(publish, args[i])
+		case strings.HasPrefix(args[i], "--publish="):
+			publish = append(publish, strings.TrimPrefix(args[i], "--publish="))
 		case args[i] == "--home":
 			if i+1 >= len(args) {
 				return errors.New("--home needs a value")
@@ -163,7 +172,7 @@ func createCommand(args []string) error {
 	}
 	state, err := runtime.Create(dir, image, runtime.CreateOptions{
 		Name: name, Network: network, BootTimeout: time.Duration(boot) * time.Second,
-		MemoryMiB: memory, CPUCount: cpu, Shares: shares,
+		MemoryMiB: memory, CPUCount: cpu, Shares: shares, Publish: publish,
 	})
 	if err != nil {
 		return err

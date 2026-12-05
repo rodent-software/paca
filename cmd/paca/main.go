@@ -59,7 +59,8 @@ Usage:
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64> <path>
   paca create <image> [--name <name>] [--network none|bridge] [--memory <MiB>]
-              [--cpu <n>] [--boot-timeout <seconds>] [--share <host>[:<tag>][:<guest-path>][:ro]]...
+              [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]...
+              [--share <host>[:<tag>][:<guest-path>][:ro]]...
   paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... -- <command>
   paca cp <host-path> <run>:<guest-path>   (or the reverse)
   paca stop <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc

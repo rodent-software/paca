@@ -307,8 +307,11 @@ changing the sealed macOS root, and cache/run shares remain virtiofs.
 image with no agent, proves it over vsock, shuts the guest down cleanly and
 promotes disk/NVRAM. `image commit` uses the same clean shutdown path.
 
+`create --publish 127.0.0.1:<host>:<guest>` now starts loopback TCP
+forwarders once bridge networking is configured.
+
 Still on the M2 list: the full runc-compatible `start/state/kill/delete`
-surface and publish port forwarding.
+surface.
 
 ### M3 — Hyper-V vertical slice
 
