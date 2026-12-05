@@ -1,11 +1,15 @@
 ---
 title: "Go core: OCI model, protocol and image inspection"
-state: open
+state: merged
 author: keenan
 base: main
 head: 664d5aa9e1b85b07450071dca8abbeff17fdf632
 head_ref: feat/go-core
 created: 2026-12-05T19:42:13Z
+merged_base: 15827947653963ac49bd07fa834aaa9eeada0e7c
+merged_head: 664d5aa9e1b85b07450071dca8abbeff17fdf632
+merged_by: keenan
+merged_at: 2026-12-05T21:14:40Z
 ---
 First M1 slice: the portable types and the image inspection command.
 
