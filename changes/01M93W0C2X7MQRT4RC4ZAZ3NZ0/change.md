@@ -2,7 +2,7 @@
 title: "Go core: push local images"
 state: open
 author: keenan
-base: feat/go-assemble
+base: main
 head: e1fa9845e4ea8034f4863b01cdbd7f6bd6f9164f
 head_ref: feat/go-push
 created: 2026-12-05T19:48:27Z
