@@ -89,8 +89,13 @@ Linux track:
         SSH password file and buffering go away.
 - [ ] M2: assemble a Linux OCI workflow image (for example
         `golang:1.27-bookworm`, linux/arm64) into a job root and run `/bin/sh`
-        in it. A minimal Alpine rootfs works (#28); unpacking a real workflow
-        image is still open.
+        in it.
+  - [x] `paca image unpack` resolves linux/arm64, verifies layers, applies
+        whiteouts and writes a rootfs; `Scripts/linux-image-proof.sh` unpacks
+        Alpine from Docker Hub and runs the chroot proof (#31).
+  - [ ] A real multi-layer workflow image (golang/bookworm) and image uid/gid
+        ownership. Host extraction gives files to the host user; a chroot as
+        root works, but a non-root step user may hit permissions.
 - [ ] M3: expose the job lifecycle: create, start, exec a step, stream
         stdout/stderr, wait, kill, remove; environment, workdir, user, bind
         mounts, network none/bridge.
