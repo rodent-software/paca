@@ -1,11 +1,15 @@
 ---
 title: "Focus Paca on macOS by removing the Linux guest path"
-state: open
+state: merged
 author: keenan
 base: main
 head: 294a658880c5eb170d4aba171642ec321c799a0a
 head_ref: cleanup/macos-only
 created: 2026-12-05T02:54:51Z
+merged_base: 8a3accbf56be66867e3206f1f437ec372735a6a7
+merged_head: 294a658880c5eb170d4aba171642ec321c799a0a
+merged_by: keenan
+merged_at: 2026-12-05T03:01:42Z
 ---
 Paca is now macOS-only. This removes the Linux guest path that was added while
 exploring Vole integration; Linux CI should use Podman/Docker/Apple container.
