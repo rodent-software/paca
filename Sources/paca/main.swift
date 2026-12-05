@@ -369,13 +369,19 @@ struct PacaMain {
       var found = 0
       for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
         let source = entry.appendingPathComponent("source.json")
-        guard let data = try? Data(contentsOf: source),
-              let image = try? JSONDecoder().decode(AssembledImage.self, from: data) else {
+        if let data = try? Data(contentsOf: source),
+           let image = try? JSONDecoder().decode(AssembledImage.self, from: data) {
+          found += 1
+          print("\(image.name)\t\(image.reference)@\(image.digest.prefix(19))\t"
+            + "\(image.uncompressedDiskBytes) bytes\t\(image.assembledAt)")
           continue
         }
-        found += 1
-        print("\(image.name)\t\(image.reference)@\(image.digest.prefix(19))\t"
-          + "\(image.uncompressedDiskBytes) bytes\t\(image.assembledAt)")
+        // Prepared and assembled VMs have no OCI manifest, but they are still
+        // local images and the runner needs to see them by name.
+        if let local = localImageSummary(directory: entry) {
+          found += 1
+          print("\(local.name)\t\(local.reference)\t\(local.diskBytes) bytes\t\(local.timestamp)")
+        }
       }
       if found == 0 {
         print("no images in \(vms.path)")
@@ -505,6 +511,15 @@ struct PacaMain {
         .appendingPathComponent(text, isDirectory: true)
       guard let sourceData = try? Data(contentsOf: directory.appendingPathComponent("source.json")),
             let source = try? JSONDecoder().decode(AssembledImage.self, from: sourceData) else {
+        if let local = localImageSummary(directory: directory) {
+          print("image      \(local.name)")
+          print("reference  \(local.reference)")
+          print("disk       \(local.diskBytes) bytes")
+          print("nvram      \(local.nvramBytes) bytes")
+          print("agent      \(local.prepared ? "prepared" : "not prepared")")
+          print("installed  \(local.timestamp)")
+          return
+        }
         throw RuntimeError.image("no local image '\(text)' (see `paca image list`)")
       }
       let manifestBytes = try Data(contentsOf: directory.appendingPathComponent("manifest.json"))
@@ -1184,7 +1199,7 @@ struct PacaMain {
   }
 
   static let imageUsage = """
-    paca image — OCI image handling (R0)
+    paca image — OCI and prepared-VM image handling
 
     usage:
       paca run <image> [--] <command> [args...] [--user <user>] [--password <password>]
@@ -1217,6 +1232,9 @@ struct PacaMain {
     prepare installs paca-agent and a launchd job into an assembled image; runs
     of a prepared image use the agent over vsock instead of SSH.
     resolve only fetches the manifest (useful for inspecting an image).
+    list and inspect also cover local VM directories without an OCI manifest:
+    a prepared image (agent.json present) or an assembled but unprepared disk.
+    rm works on those directories too; prune only touches the shared OCI store.
     """
 
   static let usage = """
@@ -1338,6 +1356,42 @@ final class Arguments {
   }
 }
 
+
+struct LocalImageSummary {
+  let name: String
+  let reference: String
+  let diskBytes: Int
+  let nvramBytes: Int
+  let prepared: Bool
+  let timestamp: String
+}
+
+/// A VM directory without an OCI manifest: a prepared image or a bare assembled
+/// disk. `nil` when the directory is not a VM at all.
+func localImageSummary(directory: URL) -> LocalImageSummary? {
+  let fileManager = FileManager.default
+  let config = directory.appendingPathComponent("config.json")
+  let disk = directory.appendingPathComponent("disk.img")
+  guard fileManager.fileExists(atPath: config.path),
+        fileManager.fileExists(atPath: disk.path) else { return nil }
+  let prepared = ImagePreparation.marker(in: directory)
+  let diskBytes = (try? disk.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+  let nvram = directory.appendingPathComponent("nvram.bin")
+  let nvramBytes = (try? nvram.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+  var timestamp = prepared?.installedAt ?? "-"
+  if prepared == nil,
+     let modified = try? disk.resourceValues(forKeys: [.contentModificationDateKey])
+      .contentModificationDate {
+    timestamp = ISO8601DateFormatter.pacaOCI.string(from: modified)
+  }
+  return LocalImageSummary(
+    name: directory.lastPathComponent,
+    reference: prepared == nil ? "local:unassembled" : "local:prepared",
+    diskBytes: diskBytes,
+    nvramBytes: nvramBytes,
+    prepared: prepared != nil,
+    timestamp: timestamp)
+}
 
 /// Forwards SIGINT/SIGTERM/SIGHUP from `paca exec` to the guest process through
 /// the control connection. A separate non-actor type keeps the dispatch
