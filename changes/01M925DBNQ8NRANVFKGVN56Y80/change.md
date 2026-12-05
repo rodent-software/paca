@@ -3,7 +3,7 @@ title: "Install and document the Paca-backed Vole runner"
 state: open
 author: keenan
 base: main
-head: 6f89110f0848b160b439921b1cd2afbdf91ef171
+head: f81cd6af8101199bc2391783db3a611d8b2f2f9d
 head_ref: feat/vole-runner-service
 created: 2026-12-05T03:54:21Z
 ---
