@@ -1,11 +1,15 @@
 ---
 title: "Mount shares at explicit guest paths and prepare job directories"
-state: open
+state: merged
 author: keenan
 base: main
 head: 2f68539a2d3e80a1dab225bad0f8d3ccd5709b94
 head_ref: feat/vole-paths
 created: 2026-12-05T03:28:05Z
+merged_base: 2c5d86801bc063d5dc3a0966955f50882369f895
+merged_head: 2f68539a2d3e80a1dab225bad0f8d3ccd5709b94
+merged_by: keenan
+merged_at: 2026-12-05T03:45:06Z
 ---
 Prepares Paca's share/image layer for Vole macOS jobs.
 
