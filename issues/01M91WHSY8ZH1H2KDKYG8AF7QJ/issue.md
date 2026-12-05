@@ -9,12 +9,12 @@ labels:
 R0–R5 in #6 are met. These are the items deliberately deferred or left as rough
 edges, in rough priority order.
 
-- [ ] `image prepare --force` should refresh an already-prepared image over its
+- [x] `image prepare --force` should refresh an already-prepared image over its
   own agent (upload the new binary, restart launchd, clean shutdown, promote the
   disk/NVRAM) and use the SSH/DHCP stopgap only for first-time preparation.
-  The current refresh path flakes when vmnet DHCP does not answer.
-- [ ] Docker credential helpers (`credHelpers`, `credsStore`), not just
-  `auths`.
+  Done in #17; the SSH path remains as a fallback.
+- [x] Docker credential helpers (`credHelpers`, `credsStore`), not just
+  `auths`. Done in #17.
 - [ ] Private real-registry push validation; bearer/basic paths are currently
   tested against a local distribution server.
 - [ ] Chunked/multi-part blob uploads (monolithic only).
