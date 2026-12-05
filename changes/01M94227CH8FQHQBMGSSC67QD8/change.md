@@ -2,7 +2,7 @@
 title: "Go agent: embed both guest payloads"
 state: open
 author: keenan
-base: feat/go-agent
+base: main
 head: c65a28e47522f7aa5fbcbaa58e4a4291cc2a762a
 head_ref: feat/go-agent-embed
 created: 2026-12-05T21:34:19Z
