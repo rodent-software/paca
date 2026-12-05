@@ -38,8 +38,9 @@ contract on top of its VM lifecycle.
 Linux track:
 
 - Linux guests: the agent and image preparation are macOS-specific; Linux
-  images need boot, init, networking and an agent path. One-off commands work
-  over the SSH fallback, not as persistent exec yet.
+  images need boot, init, networking and an agent path. Persistent exec now
+  works over the SSH fallback (#30), but streaming, stdin, signals and `cp`
+  still need a Linux agent.
 - Linux image assembly: Paca assembles tart macOS disks and mounts a rootfs over
   virtiofs. Vole needs a Linux workflow image's filesystem as the job root,
   including multi-platform index selection for linux/arm64.
@@ -78,11 +79,14 @@ Linux track:
       to accept `paca`, with one Linux base VM per job and the workflow rootfs
       over virtiofs + chroot. One VM per job is proposed; the density cap still
       needs a decision.
-- [ ] M1: boot a Linux guest and run commands.
+- [x] M1: boot a Linux guest and run commands.
   - [x] SSH fallback + Alpine rootfs over virtiofs + chroot + shared workspace,
         with two guest commands and host-side verification (#28).
-  - [ ] Persistent exec: a Linux agent or an SSH-backed run mode, so Vole can
-        issue one exec per step against a live job VM.
+  - [x] SSH-backed persistent run mode: create/exec/stop/rm, shares, cwd/env/
+        user and exit status against a live Linux VM (#30). Output is buffered;
+        stdin and signals are not forwarded.
+  - [ ] Linux agent for streaming stdout/stderr, stdin, signals and cp, so the
+        SSH password file and buffering go away.
 - [ ] M2: assemble a Linux OCI workflow image (for example
         `golang:1.27-bookworm`, linux/arm64) into a job root and run `/bin/sh`
         in it. A minimal Alpine rootfs works (#28); unpacking a real workflow
