@@ -1,123 +1,138 @@
 # Vole macOS jobs with Paca
 
-Paca is macOS-only. This note scopes the Vole integration accordingly: Linux
-workflow jobs stay on Podman/Docker/Apple `container`, and a Vole macOS job
-runs in a Paca-prepared macOS VM. It is the design context for #25.
+Paca is macOS-only. Linux workflow jobs stay on Podman/Docker/Apple
+`container`; a Vole macOS job runs in a Paca-prepared macOS VM. This is the
+macOS track of #25.
 
-## What Vole needs
+## Status
 
-Vole currently defines every job as a Linux OCI container: a job names an
-`image` or `image-file`, the runner starts a container through docker/podman/
-nerdctl, and every step is `/bin/sh -c` inside it. `runs-on` labels only select
-runners; there is no native macOS job class.
+- Paca #34 added explicit guest mount paths and the prepared-image directories
+  `/workspace`, `/cache` and `/run/vole`.
+- Vole #429 added `ci/execute/paca` and `vole runner --executor paca`.
+- Paca #35 adds the manual `macOS Smoke` workflow.
+- This Mac is registered as a user launchd runner with `--jobs 2`, the explicit
+  repository allowlist `paca`, and the labels `macos, arm64`.
 
-A macOS job therefore needs a companion Vole change before Paca can implement
-the backend:
+M1 (job contract/routing) and M2 (Paca backend) are implemented. M3 is a smoke
+test today: a real Xcode build needs an image prepared with Xcode.
 
-- a job mode that says the steps run on macOS, not in a Linux container;
-- a runner capability/label that only an Apple-silicon Mac with Paca can serve;
-- no Linux `image` for that job; instead a Paca image name or prepared-image
-  reference;
-- the same checkout, environment, secrets, event data, cache, artifact,
-  timeout, cancellation and exit-status fields the Linux path already has;
-- a step model Vole can execute (`/bin/sh` or `/bin/bash`), with logs streamed
-  back to the runner.
+## How a job runs
 
-## What Paca already provides
+Vole's job shape is unchanged: a job names an `image`, a `runs-on` label list,
+steps, environment, cache, artifacts and a timeout. The Paca executor maps those
+fields onto a VM:
 
-- Prepared macOS images: an agent installed through launchd, booting under
-  Virtualization.framework.
-- Persistent `create`/`exec`, the agent protocol with streaming stdout/stderr,
-  stdin, signals, users, timeouts and exit statuses.
-- Virtiofs shares, `cp` in both directions, deterministic guest networking and
-  host-loopback publishing.
-- An OCI image path and a documented runtime-spec subset (`create --bundle`,
-  `state`, `kill`, `delete`, `--root`).
+1. `Prepare` resolves `image:` to an already-prepared local Paca image. The
+   image must contain `agent.json`; image-file definitions and registry pulls
+   are not wired yet.
+2. `Start` runs `paca create <image> --name <attempt>` with
+   `workspace:/workspace`, `cache:/cache` and `run:/run/vole` shares. The
+   prepared image supplies those top-level directories.
+3. Each step is
+   `paca exec <name> --user admin --cwd /workspace --env ... -- /bin/sh -c`.
+4. Vole publishes declared artifacts from the host checkout after the steps;
+   no separate `paca cp` is needed for the current contract.
+5. `Stop` runs `paca rm`, and `Reconcile` removes stale `vole-*` runs after a
+   killed runner.
 
-The gaps are in the job contract, not in the VM primitive: per-job workspace and
-cache, per-step environment, event data, artifact collection, cancellation at
-the job level, and a clean lifecycle when a runner disappears.
+The backend reports honest capabilities: no job network, services or cgroup
+limits, and steps run as the guest admin user. A workflow that asks for one of
+those is refused before a VM starts.
 
-## Job model
+## Guest paths and images
 
-One prepared macOS VM per job:
+macOS seals `/`, so a prepared image has `/workspace` and `/cache` created by
+`/etc/synthetic.conf`, and `/run` as a synthetic symlink to `/private/var/run`.
+The Paca prepare path writes these idempotently.
 
-1. Clone the prepared image (clonefile) into the run directory and boot it.
-2. Export the job checkout at a fixed guest path over virtiofs.
-3. Export the cache at its own path over virtiofs.
-4. Exec each step through the agent, with the step's environment and workdir.
-5. Copy artifacts out over `paca cp`; stop and delete the VM.
-6. Respect the 2-concurrent-macOS-VM cap in the runner's job budget.
+`tahoe-base` has the Command Line Tools (`clang`, the macOS SDK) but **not
+Xcode**. In that image `xcodebuild -version` reports:
 
-This uses the VM as the isolation boundary, which is already Paca's model. It
-does not need Linux namespaces, cgroups or a container image inside the guest.
-
-## Signing and secrets
-
-Xcode builds often need certificates, provisioning profiles and notarization
-credentials. Those must not live in the base image or a workflow file. The job
-contract needs a policy for injecting a temporary keychain, locking it for the
-step, and deleting it with the VM. Vole's existing secret-to-environment path is
-not sufficient for keychains by itself.
-
-## Milestones
-
-- `M1` Define the Vole macOS job contract and runner routing (Vole change).
-- `M2` Implement the Paca macOS backend: clone/boot, workspace/cache shares,
-  step exec, artifact copy, stop/delete, VM budget.
-- `M3` Run a real macOS workflow (build, test, sign) and document image
-  preparation, toolchains, keychain policy, cache behavior, concurrency and
-  rollback.
-
-## Non-goals
-
-- Linux jobs. Paca no longer implements a Linux guest/runtime; use Podman or
-  Apple `container` for those.
-- GUI apps, nested virtualization, or a general container daemon.
-- A macOS job class in Paca alone: Vole must define the job before a runner can
-  offer it.
-
-## Open questions
-
-- Is the job image a Paca image name, an OCI darwin/arm64 reference, or a
-  prepared VM snapshot?
-- Does Vole want a per-job macOS label, a separate runner pool, or both?
-- How are keychains and signing identities scoped and cleaned up?
-- Is a two-VM cap acceptable for the intended CI, or does this need a
-  save/restore or pool path?
-
-## Proposed job shape
-
-The Vole job and the Paca invocation can be kept small:
-
-```yaml
-jobs:
-  build:
-    runs-on: [macos]
-    macos-image: tahoe-xcode
-    steps:
-      - run: xcodebuild -scheme App -destination 'platform=macOS' test
-      - run: cp -R build/App.app "$VOLE_ARTIFACTS/App.app"
+```text
+xcode-select: error: tool 'xcodebuild' requires Xcode, but active developer
+directory '/Library/Developer/CommandLineTools' is a command line tools instance
 ```
 
-Paca's side of that contract is a prepared image plus shares:
+The smoke workflow therefore asserts `sw_vers`, `uname`, `clang` and the SDK.
+An Xcode image can replace `tahoe-base` without changing the job shape.
+
+## Install the runner
+
+The runner uses the invoking user's SSH key. That account needs the runner role
+on every allowed repository; admins and maintainers are implicit. Keep the
+repository allowlist explicit: a runner can execute repository code and receives
+the secrets a job declares.
 
 ```sh
-paca create tahoe-xcode --name <job-id> \
-  --share "$WORKSPACE:workspace:/workspace" --share "$CACHE:cache:/cache" \
-  --share "$RUNDIR:run:/run/vole"
-paca exec <job-id> --user admin --cwd /workspace -- /bin/sh -c "<step>"
-paca cp <job-id>:/workspace "$ARTIFACTS"
-paca stop <job-id>
-paca rm <job-id>
+Scripts/build.sh
+Scripts/install-vole-runner.sh
 ```
 
-The guest paths are fixed at `/workspace`, `/cache` and `/run/vole`. macOS
-seals `/`, so prepared images get `/workspace` and `/cache` from
-`/etc/synthetic.conf` and `/run` is a synthetic symlink to `/private/var/run`.
-The runner owns host-side temp dirs and cleanup; Paca owns the VM and agent.
+The script writes
+`~/Library/LaunchAgents/software.rodent.vole-runner.plist` and starts a
+per-user launchd service with:
 
-`Scripts/macos-job-proof.sh` exercises that shape on a prepared `tahoe-base`:
-workspace and cache shares, two steps with `--user`, `--cwd`, `--env`, a known
-exit status, and artifact copy-out. It is a proof of the Paca half, not a Vole
-integration: Vole still needs the macOS job field and runner routing.
+```text
+vole runner --remote ssh://git@rodent.software \
+  --dir ~/Library/Caches/vole-runner --executor paca --jobs 2 \
+  --repos paca --label macos --label arm64
+```
+
+`--jobs 2` is the macOS VM budget; the M0 probe measured a host cap of two
+concurrent VMs. The service sets `PACA_BIN` and `PACA_HOME`, keeps the runner
+alive, and writes `~/Library/Logs/vole-runner/runner.{log,err}`.
+
+Operate it with:
+
+```sh
+launchctl print gui/$(id -u)/software.rodent.vole-runner
+tail -f ~/Library/Logs/vole-runner/runner.err
+launchctl kickstart -k gui/$(id -u)/software.rodent.vole-runner
+```
+
+Override the defaults with `VOLE_REPOS`, `VOLE_LABELS`, `VOLE_JOBS`,
+`VOLE_REMOTE`, `PACA_BIN`, `PACA_HOME` or `KNOWN_HOSTS`. The script refuses an
+older `vole` without `--executor`.
+
+## Verified smoke run
+
+The workflow is `.vole/workflows/macos-smoke.yaml`; it is dispatched manually
+because it is a smoke test, not a gate on every push.
+
+```sh
+vole workflow dispatch --remote origin \
+  --workflow .vole/workflows/macos-smoke.yaml --ref feat/macos-smoke
+vole run show <run-id>
+vole run logs <run-id>
+```
+
+A clean run on this Mac:
+
+```text
+environment: tahoe-base via paca, network none
+using prepared paca image tahoe-base
+--- system
+ProductName:  macOS
+ProductVersion: 26.6.2
+BuildVersion: 25G83
+arm64
+Apple clang version 21.0.0
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+--- workspace and cache
+ProductName:  macOS
+artifact macos-smoke.txt (65 B)
+```
+
+Two simultaneous dispatches ran in overlapping intervals (started 03:51:30 and
+03:51:32, finished 03:51:46 and 03:51:49), confirming the two-VM runner budget.
+The run record says `environment: tahoe-base via paca`.
+
+## Remaining work
+
+- Prepare and publish an image with Xcode, then run a real build/test/sign job.
+- Keychain and signing-identity injection and cleanup for Xcode jobs.
+- Pull an OCI macOS image in `Prepare`; today the image must already be local.
+- Cancellation and job-level cleanup for a VM that is booting or wedged.
+- Network, services and per-job limits are intentionally unsupported.
+- `vole workflow run` locally still uses the container backend; the Paca path is
+  wired into the runner only.
