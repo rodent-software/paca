@@ -1,11 +1,15 @@
 ---
 title: "Go agent: embed both guest payloads"
-state: open
+state: merged
 author: keenan
 base: main
 head: c65a28e47522f7aa5fbcbaa58e4a4291cc2a762a
 head_ref: feat/go-agent-embed
 created: 2026-12-05T21:34:19Z
+merged_base: 210fd63ed83c1ab95d3d6d9a1563e5ba21856100
+merged_head: c65a28e47522f7aa5fbcbaa58e4a4291cc2a762a
+merged_by: keenan
+merged_at: 2026-12-05T22:33:46Z
 ---
 Embed both guest agents in release builds and expose them for image
 preparation.
