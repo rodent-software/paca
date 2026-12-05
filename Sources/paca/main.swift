@@ -50,7 +50,7 @@ struct PacaMain {
       return
     }
 
-    if ["create", "ps", "exec", "stop", "rm", "gc", "cp", "ip",
+    if ["create", "ps", "list", "exec", "stop", "rm", "gc", "cp", "ip",
         "start", "state", "kill", "delete"].contains(area) {
       try await sessionCommand(area, arguments)
       return
@@ -521,6 +521,10 @@ struct PacaMain {
   static func sessionCommand(_ subcommand: String, _ arguments: Arguments) async throws {
     let home = arguments.string("home").map { URL(fileURLWithPath: $0, isDirectory: true) }
       ?? PacaHome.root
+    // runc-style --root only relocates container state; images stay in home.
+    let runsRoot = arguments.string("root").map {
+      URL(fileURLWithPath: $0, isDirectory: true)
+    }
 
     switch subcommand {
     case "create":
@@ -551,7 +555,8 @@ struct PacaMain {
         let state = try await SessionCreate.create(
           image: image, name: id, home: home,
           bootTimeout: arguments.double("boot-timeout") ?? 180,
-          shares: [OCIContract.rootfsShare(bundle)] + extraShares)
+          shares: [OCIContract.rootfsShare(bundle)] + extraShares,
+          runsRoot: runsRoot)
         try RunState.update(at: state.directoryURL) {
           $0.bundle = bundle.directory.path
           $0.processArgs = bundle.config.process?.args
@@ -600,7 +605,8 @@ struct PacaMain {
         home: home,
         bootTimeout: arguments.double("boot-timeout") ?? 180,
         publish: publish,
-        shares: shares)
+        shares: shares,
+        runsRoot: runsRoot)
       print("created \(state.name) (pid \(state.pid), image \(state.image))")
       for share in state.shares ?? [] {
         let mode = share.readOnly ? " (read-only)" : ""
@@ -608,10 +614,53 @@ struct PacaMain {
       }
       print("exec    paca exec \(state.name) -- <command>")
 
-    case "ps":
-      let runs = try RunState.list(home: home)
-      if runs.isEmpty {
+    case "ps", "list":
+      let runs = try RunState.list(home: home, root: runsRoot)
+      if arguments.string("format") == "json" {
+        struct Entry: Codable {
+          var id: String
+          var pid: Int32
+          var status: String
+          var bundle: String?
+          var created: String
+        }
+        let entries = runs.map { (_, state) -> Entry in
+          let status: String
+          if !state.isAlive {
+            status = "stopped"
+          } else if state.mainStarted == nil {
+            status = "running"
+          } else {
+            status = OCIContract.status(state)
+          }
+          return Entry(
+            id: state.name, pid: state.isAlive ? state.pid : 0,
+            status: status, bundle: state.bundle, created: state.createdAt)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        FileHandle.standardOutput.write(try encoder.encode(entries))
+        FileHandle.standardOutput.write(Data("\n".utf8))
+        return
+      }
+      if runs.isEmpty && subcommand == "ps" {
         print("no runs")
+        return
+      }
+      if subcommand == "list" {
+        print("ID\tPID\tSTATUS\tBUNDLE\tCREATED")
+        for (_, state) in runs {
+          let status: String
+          if !state.isAlive {
+            status = "stopped"
+          } else if state.mainStarted == nil {
+            status = "running"
+          } else {
+            status = OCIContract.status(state)
+          }
+          print("\(state.name)\t\(state.isAlive ? state.pid : 0)\t\(status)\t"
+            + "\(state.bundle ?? "-")\t\(state.createdAt)")
+        }
         return
       }
       for (_, state) in runs {
@@ -629,7 +678,7 @@ struct PacaMain {
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca exec <run> [--] <command> [args...]")
       }
-      let state = try RunState.find(name: name, home: home)
+      let state = try RunState.find(name: name, home: home, root: runsRoot)
       guard state.isAlive else {
         throw RuntimeError.vm("run '\(name)' is not running; `paca ps` or `paca gc`")
       }
@@ -686,8 +735,8 @@ struct PacaMain {
       guard let source = arguments.next(), let destination = arguments.next() else {
         throw HostError.invalid("usage: paca cp <host-path> <run>:<guest-path> | paca cp <run>:<guest-path> <host-path>")
       }
-      let guestSource = resolveGuestPath(source, home: home)
-      let guestDestination = resolveGuestPath(destination, home: home)
+      let guestSource = resolveGuestPath(source, home: home, root: runsRoot)
+      let guestDestination = resolveGuestPath(destination, home: home, root: runsRoot)
       if let guestSource, guestDestination == nil {
         try copyOut(state: guestSource.0, guestPath: guestSource.1, hostPath: destination)
       } else if let guestDestination, guestSource == nil {
@@ -702,7 +751,7 @@ struct PacaMain {
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca ip <run>")
       }
-      let state = try RunState.find(name: name, home: home)
+      let state = try RunState.find(name: name, home: home, root: runsRoot)
       guard state.isAlive else {
         throw RuntimeError.vm("run '\(name)' is not running")
       }
@@ -717,7 +766,7 @@ struct PacaMain {
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca start <container-id>")
       }
-      let state = try RunState.find(name: name, home: home)
+      let state = try RunState.find(name: name, home: home, root: runsRoot)
       guard state.isAlive else {
         throw RuntimeError.vm("container '\(name)' is stopped")
       }
@@ -750,7 +799,7 @@ struct PacaMain {
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca state [--format json] <container-id>")
       }
-      let state = try RunState.find(name: name, home: home)
+      let state = try RunState.find(name: name, home: home, root: runsRoot)
       let format = arguments.string("format") ?? "json"
       if format == "json" {
         FileHandle.standardOutput.write(try OCIContract.stateJSON(state))
@@ -770,7 +819,7 @@ struct PacaMain {
       guard let signal = OCIContract.signal(signalText) else {
         throw HostError.invalid("unknown signal '\(signalText)'")
       }
-      let state = try RunState.find(name: name, home: home)
+      let state = try RunState.find(name: name, home: home, root: runsRoot)
       guard state.isAlive else {
         throw RuntimeError.vm("container '\(name)' is stopped")
       }
@@ -790,7 +839,7 @@ struct PacaMain {
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca delete [--force] <container-id>")
       }
-      let state = try RunState.find(name: name, home: home)
+      let state = try RunState.find(name: name, home: home, root: runsRoot)
       let running = state.mainStarted == true && state.mainExit == nil && state.isAlive
       if running && !arguments.flag("force") {
         throw RuntimeError.vm("container '\(name)' is running (use --force)")
@@ -813,7 +862,7 @@ struct PacaMain {
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca stop <run>")
       }
-      let state = try RunState.find(name: name, home: home)
+      let state = try RunState.find(name: name, home: home, root: runsRoot)
       if state.isAlive {
         let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
         try client.stop()
@@ -826,7 +875,7 @@ struct PacaMain {
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca rm <run>")
       }
-      let state = try RunState.find(name: name, home: home)
+      let state = try RunState.find(name: name, home: home, root: runsRoot)
       if state.isAlive {
         if let client = try? ControlClient.connect(runDirectory: state.directoryURL, timeout: 5) {
           try? client.stop()
@@ -842,7 +891,7 @@ struct PacaMain {
 
     case "gc":
       let dryRun = arguments.flag("dry-run")
-      let runs = try RunState.list(home: home)
+      let runs = try RunState.list(home: home, root: runsRoot)
       var removed = 0
       for (directory, state) in runs where !state.isAlive {
         if dryRun {
@@ -855,7 +904,8 @@ struct PacaMain {
       }
       // Ephemeral run directories have no run.json; only sweep old ones so a
       // concurrent `paca run` is never deleted out from under itself.
-      let runsDirectory = home.appendingPathComponent("runs", isDirectory: true)
+      let runsDirectory = (runsRoot ?? home)
+        .appendingPathComponent("runs", isDirectory: true)
       let entries = (try? FileManager.default.contentsOfDirectory(
         at: runsDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
       for entry in entries {
@@ -898,12 +948,14 @@ struct PacaMain {
     throw RuntimeError.vm("run '\(state.name)' did not stop within \(Int(timeout))s")
   }
 
-  static func resolveGuestPath(_ value: String, home: URL) -> (RunState, String)? {
+  static func resolveGuestPath(
+    _ value: String, home: URL, root: URL? = nil
+  ) -> (RunState, String)? {
     guard let colon = value.firstIndex(of: ":") else { return nil }
     let name = String(value[..<colon])
     let path = String(value[value.index(after: colon)...])
     guard !path.isEmpty, RunState.isValidName(name),
-          let state = try? RunState.find(name: name, home: home) else {
+          let state = try? RunState.find(name: name, home: home, root: root) else {
       return nil
     }
     return (state, path)
@@ -1117,7 +1169,10 @@ struct PacaMain {
       paca kill <id> [signal] | paca delete [--force] <id>
       paca exec [--process <process.json>] [--user <user>] <id> -- <command>
                                               (OCI runtime-spec mapping; see docs/oci-contract.md)
-      paca ps | paca stop <name> | paca rm <name> | paca gc [--dry-run]
+      paca ps | paca list [--format json] | paca stop <name> | paca rm <name>
+      paca gc [--dry-run]
+                                              (--root <dir> relocates run state for the
+                                               OCI verbs; images stay in --home)
       paca cp <host-path> <run>:<guest-path>     (and the reverse direction)
       paca ip <name>
       paca image resolve|pull|prepare|store|list ...
@@ -1147,7 +1202,7 @@ struct PacaMain {
 
 final class Arguments {
   /// Boolean switches never consume the following token.
-  private static let booleanFlags: Set<String> = ["force", "dry-run", "remote"]
+  private static let booleanFlags: Set<String> = ["force", "dry-run", "remote", "debug"]
   private var values: [String]
   private var flags: Set<String> = []
   private var options: [String: String] = [:]

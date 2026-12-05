@@ -14,7 +14,8 @@ public enum SessionCreate {
     bootTimeout: Double = 180,
     publish: [String] = [],
     shares: [ShareSpec] = [],
-    configureNetwork: Bool = true
+    configureNetwork: Bool = true,
+    runsRoot: URL? = nil
   ) async throws -> RunState {
     let imageDirectory = home
       .appendingPathComponent("vms", isDirectory: true)
@@ -34,7 +35,8 @@ public enum SessionCreate {
     guard RunState.isValidName(name) else {
       throw RuntimeError.image("invalid run name '\(name)'")
     }
-    let runsDirectory = home.appendingPathComponent("runs", isDirectory: true)
+    let runsDirectory = (runsRoot ?? home)
+      .appendingPathComponent("runs", isDirectory: true)
     try FileManager.default.createDirectory(at: runsDirectory, withIntermediateDirectories: true)
     let runDirectory = runsDirectory.appendingPathComponent(name, isDirectory: true)
     if FileManager.default.fileExists(atPath: runDirectory.path) {

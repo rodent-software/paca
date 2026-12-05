@@ -112,6 +112,21 @@ def main():
     wait_status(paca, kill_id, "stopped", timeout=30)
     run(paca, "delete", "--force", kill_id)
 
+    # --root relocates container state without touching the image home.
+    root_dir = tempfile.mkdtemp(prefix="paca-root-")
+    try:
+        root_id = "root-" + uuid.uuid4().hex[:8]
+        print(f"create/list/delete {root_id} with --root")
+        run(paca, "--root", root_dir, "create", "--bundle", sleeper, root_id)
+        listing = json.loads(
+            run(paca, "--root", root_dir, "list", "--format", "json").stdout)
+        assert any(entry["id"] == root_id for entry in listing), listing
+        run(paca, "--root", root_dir, "delete", "--force", root_id)
+        assert os.listdir(os.path.join(root_dir, "runs")) == [], "root state remains"
+    finally:
+        import shutil
+        shutil.rmtree(root_dir, ignore_errors=True)
+
     if not options.keep:
         import shutil
         shutil.rmtree(bundle, ignore_errors=True)

@@ -145,8 +145,10 @@ public struct RunState: Codable, Equatable {
     try state.save()
   }
 
-  public static func list(home: URL = PacaHome.root) throws -> [(URL, RunState)] {
-    let runs = home.appendingPathComponent("runs", isDirectory: true)
+  public static func list(
+    home: URL = PacaHome.root, root: URL? = nil
+  ) throws -> [(URL, RunState)] {
+    let runs = (root ?? home).appendingPathComponent("runs", isDirectory: true)
     let entries = (try? FileManager.default.contentsOfDirectory(
       at: runs, includingPropertiesForKeys: nil)) ?? []
     return entries.compactMap { entry in
@@ -155,8 +157,10 @@ public struct RunState: Codable, Equatable {
     }.sorted { $0.1.name < $1.1.name }
   }
 
-  public static func find(name: String, home: URL = PacaHome.root) throws -> RunState {
-    let directory = home.appendingPathComponent("runs", isDirectory: true)
+  public static func find(
+    name: String, home: URL = PacaHome.root, root: URL? = nil
+  ) throws -> RunState {
+    let directory = (root ?? home).appendingPathComponent("runs", isDirectory: true)
       .appendingPathComponent(name, isDirectory: true)
     let state = try load(from: directory)
     guard state.name == name else {

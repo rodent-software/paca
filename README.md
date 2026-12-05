@@ -50,7 +50,8 @@ networking. `paca ip` reports the guest's address and `paca create --publish
 ## OCI runtime-spec surface
 
 On top of the image contract, Paca implements a mapping of the runc verbs:
-`create --bundle`, `start`, `state`, `exec`, `kill`, `delete`. It is a macOS
+`create --bundle`, `start`, `state`, `exec`, `kill`, `delete`, plus `list`
+(runc-style `--root` relocates run state; images stay in `--home`). It is a macOS
 translation (rootfs is a virtiofs mount, no namespaces/cgroups), documented in
 [docs/oci-contract.md](docs/oci-contract.md) and exercised by
 [Examples/oci-caller/paca-smoke.py](Examples/oci-caller/paca-smoke.py).

@@ -441,3 +441,26 @@ final class SharedFileLockTests: XCTestCase {
     exclusive.close()
   }
 }
+
+final class RunStateRootTests: XCTestCase {
+  func testFindAndListUseSeparateRunsRoot() throws {
+    let base = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-root-\(UUID().uuidString)", isDirectory: true)
+    let home = base.appendingPathComponent("home", isDirectory: true)
+    let root = base.appendingPathComponent("state", isDirectory: true)
+    let directory = root.appendingPathComponent("runs/one", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let state = RunState(
+      name: "one", image: "base",
+      imageDirectory: "/tmp/i", runDirectory: directory.path,
+      createdAt: "now", pid: 0, macAddress: "02:00:00:00:00:01", agentPort: 8080)
+    try state.save()
+
+    XCTAssertEqual(
+      try RunState.find(name: "one", home: home, root: root).runDirectory,
+      directory.path)
+    XCTAssertEqual(try RunState.list(home: home, root: root).count, 1)
+    XCTAssertThrowsError(try RunState.find(name: "one", home: home))
+  }
+}
