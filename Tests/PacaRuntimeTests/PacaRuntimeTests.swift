@@ -333,6 +333,33 @@ final class ShareSpecTests: XCTestCase {
     let dir = FileManager.default.temporaryDirectory.path
     XCTAssertThrowsError(try ShareSpec.parse("\(dir):bad tag"))
   }
+
+  func testCustomGuestMountPoint() throws {
+    let dir = FileManager.default.temporaryDirectory.path
+    let share = try ShareSpec.parse("\(dir):workspace:/workspace")
+    XCTAssertEqual(share.tag, "workspace")
+    XCTAssertEqual(share.mountPoint, "/workspace")
+    XCTAssertFalse(share.readOnly)
+
+    let readonly = try ShareSpec.parse("\(dir):cache:/cache:ro")
+    XCTAssertEqual(readonly.tag, "cache")
+    XCTAssertEqual(readonly.mountPoint, "/cache")
+    XCTAssertTrue(readonly.readOnly)
+  }
+
+  func testCustomGuestMountPointWithoutTag() throws {
+    let dir = FileManager.default.temporaryDirectory.path
+    let share = try ShareSpec.parse("\(dir):/run/vole")
+    XCTAssertEqual(share.mountPoint, "/run/vole")
+    XCTAssertFalse(share.tag.isEmpty)
+  }
+
+  func testRejectsBadGuestMountPoint() {
+    let dir = FileManager.default.temporaryDirectory.path
+    XCTAssertThrowsError(try ShareSpec.parse("\(dir):workspace:relative"))
+    XCTAssertThrowsError(try ShareSpec.parse("\(dir):workspace:/workspace/../etc"))
+    XCTAssertThrowsError(try ShareSpec.parse("\(dir):workspace:/"))
+  }
 }
 
 final class OCIContractTests: XCTestCase {

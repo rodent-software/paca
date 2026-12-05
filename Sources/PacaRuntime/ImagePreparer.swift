@@ -289,6 +289,13 @@ public enum ImagePreparation {
         throw RuntimeError.vm("agent did not come back after restart")
       }
 
+      if let synthetic = try? connect() {
+        _ = try? synthetic.exec(
+          command: ["/bin/sh", "-c", syntheticScript], timeout: 30,
+          onStdout: { _ in }, onStderr: { _ in })
+        synthetic.close()
+      }
+
       await shutdown()
       guard !state.isAlive else {
         throw RuntimeError.vm("guest did not shut down; image not promoted")
@@ -319,6 +326,35 @@ public enum ImagePreparation {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(marker).write(to: directory.appendingPathComponent(markerName))
+  }
+
+  /// Top-level directories Vole-style macOS jobs mount their shares on. macOS
+  /// seals `/`, so they are created by the synthetic.conf mechanism on the next
+  /// boot; the agent then finds an existing mount point.
+  static let syntheticDirectories = ["workspace", "cache", "run"]
+
+  static let syntheticScript = """
+    set -eu
+    conf=/etc/synthetic.conf
+    for name in workspace cache; do
+      if ! /usr/bin/grep -Eq "^${name}([[:space:]]|$)" "$conf" 2>/dev/null; then
+        printf '%s\\n' "$name" | sudo -n /usr/bin/tee -a "$conf" >/dev/null
+      fi
+    done
+    if /usr/bin/grep -qx run "$conf" 2>/dev/null; then
+      sudo -n /usr/bin/sed -i '' '/^run$/d' "$conf"
+    fi
+    if ! /usr/bin/grep -Eq "^run[[:space:]]+/private/var/run$" "$conf" 2>/dev/null; then
+      printf 'run\\t/private/var/run\\n' | sudo -n /usr/bin/tee -a "$conf" >/dev/null
+    fi
+    """
+
+  static func configureSynthetic(runner: SSHRunner, host: String) throws {
+    let result = try runner.run(
+      host: host, command: ["/bin/sh", "-c", syntheticScript], timeout: 60)
+    guard result.succeeded else {
+      throw RuntimeError.ssh("could not configure synthetic directories: \(result.stderr)")
+    }
   }
 
   static func install(
@@ -363,6 +399,7 @@ public enum ImagePreparation {
       timeout: 30)
     try sudo(
       "/bin/launchctl bootstrap system /Library/LaunchDaemons/dev.paca.agent.plist")
+    try configureSynthetic(runner: runner, host: host)
   }
 
   static func launchdPlist(port: UInt32) -> String {

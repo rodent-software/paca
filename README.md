@@ -105,9 +105,11 @@ A created run gets a deterministic address derived from its name
 (`192.168.64.200-250`) assigned over the agent, so host-to-guest traffic does
 not depend on vmnet DHCP; DHCP is left running and supplies DNS when it comes
 up. `--publish` proxies loopback TCP ports to that address. `--share
-<host-dir>[:<tag>][:ro]` exports a host directory over virtiofs and mounts it
-in the guest at `/Volumes/paca/<tag>` (tag defaults to the directory name);
-`ro` makes it read-only.
+<host-dir>[:<tag>][:<guest-path>][:ro]` exports a host directory over virtiofs
+and mounts it at `/Volumes/paca/<tag>` by default (tag defaults to the
+directory name); a third form mounts at an explicit existing guest path, and
+`ro` makes it read-only. Prepared images carry `/workspace`, `/cache` and
+`/run` for job-style layouts.
 
 Known rough edges: first-time image preparation still needs SSH and a DHCP
 lease (agent refreshes and runs do not); `--user` selects a guest account but

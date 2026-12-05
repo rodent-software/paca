@@ -104,16 +104,18 @@ Paca's side of that contract is a prepared image plus shares:
 
 ```sh
 paca create tahoe-xcode --name <job-id> \
-  --share "$WORKSPACE:workspace" --share "$CACHE:cache"
-paca exec <job-id> --user admin --cwd /Volumes/paca/workspace -- /bin/sh -c "<step>"
-paca cp <job-id>:/Volumes/paca/workspace "$ARTIFACTS"
+  --share "$WORKSPACE:workspace:/workspace" --share "$CACHE:cache:/cache" \
+  --share "$RUNDIR:run:/run/vole"
+paca exec <job-id> --user admin --cwd /workspace -- /bin/sh -c "<step>"
+paca cp <job-id>:/workspace "$ARTIFACTS"
 paca stop <job-id>
 paca rm <job-id>
 ```
 
-The guest paths are deliberately fixed (`/Volumes/paca/workspace`,
-`/Volumes/paca/cache`). The runner owns host-side temp dirs and cleanup; Paca
-owns the VM and agent.
+The guest paths are fixed at `/workspace`, `/cache` and `/run/vole`. macOS
+seals `/`, so prepared images get `/workspace` and `/cache` from
+`/etc/synthetic.conf` and `/run` is a synthetic symlink to `/private/var/run`.
+The runner owns host-side temp dirs and cleanup; Paca owns the VM and agent.
 
 `Scripts/macos-job-proof.sh` exercises that shape on a prepared `tahoe-base`:
 workspace and cache shares, two steps with `--user`, `--cwd`, `--env`, a known

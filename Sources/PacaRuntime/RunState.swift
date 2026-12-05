@@ -16,7 +16,9 @@ public struct ShareSpec: Codable, Equatable {
     self.readOnly = readOnly
   }
 
-  /// `<host-path>[:<tag>][:ro]`. Colons in host paths are not supported.
+  /// `<host-dir>[:<tag>][:<guest-path>][:ro]`. Colons in host paths are not
+  /// supported. The guest path must be an existing (or mountable) absolute path;
+  /// prepared macOS images carry /workspace and /cache for Vole-style jobs.
   public static func parse(_ text: String, index: Int = 0) throws -> ShareSpec {
     var parts = text.split(separator: ":", omittingEmptySubsequences: false)
       .map(String.init)
@@ -28,9 +30,14 @@ public struct ShareSpec: Codable, Equatable {
     guard let host = parts.first, host.hasPrefix("/") else {
       throw RuntimeError.config("share path must be absolute: \(text)")
     }
+    var mountPoint: String?
+    if let last = parts.last, parts.count >= 2, last.hasPrefix("/") {
+      mountPoint = last
+      parts.removeLast()
+    }
     guard parts.count <= 2 else {
       throw RuntimeError.config(
-        "share '\(text)' has too many colons (use <host-dir>[:<tag>][:ro])")
+        "share '\(text)' has too many colons (use <host-dir>[:<tag>][:<guest-path>][:ro])")
     }
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: host, isDirectory: &isDirectory),
@@ -49,9 +56,18 @@ public struct ShareSpec: Codable, Equatable {
     guard tag.allSatisfy({ allowed.contains($0) }) else {
       throw RuntimeError.config("invalid share tag '\(tag)'")
     }
+    let target = mountPoint ?? "/Volumes/paca/\(tag)"
+    guard target.hasPrefix("/"), target != "/" else {
+      throw RuntimeError.config("share guest path must be an absolute path: \(target)")
+    }
+    guard !target.contains("\0"), !target.contains("\n") else {
+      throw RuntimeError.config("share guest path has an invalid character")
+    }
+    guard !target.split(separator: "/").contains("..") else {
+      throw RuntimeError.config("share guest path must not contain '..'")
+    }
     return ShareSpec(
-      hostPath: host, tag: tag,
-      mountPoint: "/Volumes/paca/\(tag)", readOnly: readOnly)
+      hostPath: host, tag: tag, mountPoint: target, readOnly: readOnly)
   }
 
   static func sanitizeTag(_ text: String) -> String {

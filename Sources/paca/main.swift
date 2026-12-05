@@ -1189,7 +1189,7 @@ struct PacaMain {
     usage:
       paca run <image> [--] <command> [args...] [--user <user>] [--password <password>]
           [--timeout <seconds>] [--boot-timeout <seconds>] [--memory <MiB>] [--cpu <n>]
-          [--home <path>] [--keep] [--share <host-dir>[:<tag>][:ro]]...
+          [--home <path>] [--keep] [--share <host-dir>[:<tag>][:<guest-path>][:ro]]...
       paca image prepare <image> [--agent <path>] [--password <password>] [--port <n>]
           [--timeout <seconds>] [--home <path>] [--force] [--keep]
       paca image pull <reference> [--name <name>] [--home <path>] [--store <path>] [--force]
@@ -1225,9 +1225,9 @@ struct PacaMain {
     usage:
       paca run <image> [--] <command> [args...]
       paca create <image> [--name <name>] [--publish <host>:<guest>]...
-                          [--share <host-dir>[:<tag>][:ro]]...
+                          [--share <host-dir>[:<tag>][:<guest-path>][:ro]]...
                                               (publish maps 127.0.0.1:<host> to the guest;
-                                               share mounts a directory at /Volumes/paca/<tag>)
+                                               share mounts at /Volumes/paca/<tag> or an explicit guest path)
                                               then: paca exec <name> -- <command>
       paca create --bundle <dir> [--image <image>] [--pid-file <path>] <id>
       paca start <id> | paca state [--format json|text] <id>

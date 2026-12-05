@@ -31,16 +31,16 @@ fi
 
 echo "creating macOS job VM $NAME"
 "$PACA" create "$IMAGE" --name "$NAME" \
-  --share "$WORK:workspace" --share "$CACHE:cache" \
+  --share "$WORK:workspace:/workspace" --share "$CACHE:cache:/cache" \
   --boot-timeout 120 >/dev/null
 
 echo "step 1: workspace and cache"
-"$PACA" exec "$NAME" --user admin --cwd /Volumes/paca/workspace --env STEP=one -- \
-  /bin/sh -c 'test -d /Volumes/paca/cache && echo "step $STEP" > out.txt'
+"$PACA" exec "$NAME" --user admin --cwd /workspace --env STEP=one -- \
+  /bin/sh -c 'test -d /cache && echo "step $STEP" > out.txt'
 
 echo "step 2: filesystem persists across steps"
-"$PACA" exec "$NAME" --user admin --cwd /Volumes/paca/workspace --env STEP=two -- \
-  /bin/sh -c 'cat out.txt && echo "step $STEP" >> out.txt && cp out.txt /Volumes/paca/cache/out.txt'
+"$PACA" exec "$NAME" --user admin --cwd /workspace --env STEP=two -- \
+  /bin/sh -c 'cat out.txt && echo "step $STEP" >> out.txt && cp out.txt /cache/out.txt'
 
 echo "checking exit status"
 set +e
@@ -50,7 +50,7 @@ set -e
 [ "$status" = 7 ] || { echo "expected exit 7, got $status" >&2; exit 1; }
 
 echo "collecting artifacts"
-"$PACA" cp "$NAME:/Volumes/paca/workspace" "$ARTIFACTS" >/dev/null
+"$PACA" cp "$NAME:/workspace" "$ARTIFACTS" >/dev/null
 [ "$(cat "$ARTIFACTS/out.txt")" = "step one
 step two" ] || { echo "artifact did not round trip" >&2; exit 1; }
 
