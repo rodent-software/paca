@@ -1,6 +1,6 @@
 ---
 title: "Paca: reclaim pulled images by age"
-state: open
+state: closed
 author: keenan
 base: docs/copy-in-default
 head: cf3c6606b6673c626a916428af574782359caa5a
