@@ -2,8 +2,9 @@
 
 This is the M0 design note for #25: the integration shape for using Paca as a
 Vole runner's job runtime. It records what Vole actually invokes, what Paca can
-already do, and the smallest honest path between them. It is not a promise that
-the milestones are small.
+already do, and the smallest honest path between them. It covers the Linux
+container-shaped track first; macOS jobs are a second track with a different
+Vole contract.
 
 ## What Vole needs
 
@@ -65,6 +66,21 @@ cgroups) and uses the VM as the isolation boundary. One VM per job keeps
 Vole's "one container per job" model; steps share the filesystem and background
 processes exactly as `docker exec` does.
 
+## macOS jobs are a second track
+
+Vole has no macOS job class at all: every job names a Linux image, and
+`runs-on` only selects runners. So a macOS workflow needs a companion Vole
+change before Paca can be the backend. That is tracked as M6–M8 in #25, not as
+part of the Linux `paca-runtime` shim.
+
+Paca's macOS side is closer to a CI job than the Linux side: prepared macOS
+images, the vsock agent, persistent `create`/`exec`, shares and copy already
+exist. The missing pieces are a job contract (workspace, cache, per-step
+environment, event data, artifacts), a keychain/signing policy that does not
+live in the image, and a VM budget that respects the 2-guest cap. A macOS job
+is a long-lived prepared guest with virtiofs workspace/cache and agent exec,
+not a container rootfs over a Linux base.
+
 ## What this deliberately does not do
 
 - No Docker API, daemon, socket, or `docker build`. Image files are a later
@@ -73,8 +89,8 @@ processes exactly as `docker exec` does.
   size is the limit.
 - No Linux agent on day one if the SSH fallback is sufficient for the first
   adapter; the agent is the follow-up when exec latency or vsock matters.
-- No macOS Vole jobs. Vole's workflow images are Linux; a native macOS runner
-  is a different product.
+- No macOS job contract in this Linux shim. The macOS track needs Vole support
+  for native macOS jobs first; the design here would not be reused unchanged.
 
 ## Risks and open questions
 
