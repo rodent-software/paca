@@ -68,14 +68,14 @@ def digest(data):
 def main():
     real = "--real" in sys.argv
     chunked = "--chunked" in sys.argv
+    if not os.path.exists(PACA):
+        sys.exit("build first: ./Scripts/build.sh")
     target = argument_value("--target")
     credentials = []
     if argument_value("--username"):
         credentials += ["--username", argument_value("--username")]
     if argument_value("--password"):
         credentials += ["--password", argument_value("--password")]
-    if not os.path.exists(PACA):
-        sys.exit("build first: ./Scripts/build.sh")
     ubuntu = os.path.expanduser("~/.paca/vms/ubuntu-24.04")
     store = os.path.expanduser("~/.paca/store/blobs/sha256")
     if not os.path.exists(os.path.join(ubuntu, "manifest.json")):
