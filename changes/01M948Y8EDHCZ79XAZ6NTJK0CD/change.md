@@ -3,7 +3,7 @@ title: "Go macOS publish forwarding"
 state: open
 author: keenan
 base: main
-head: 1756300727ca1b0ed67fa5e64c8ef17168b3be0d
+head: a4cb6443522385f299b41664aa236a7bc4d4657b
 head_ref: feat/go-publish
 created: 2026-12-05T23:34:29Z
 ---
