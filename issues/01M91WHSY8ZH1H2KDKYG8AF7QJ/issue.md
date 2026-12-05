@@ -22,5 +22,5 @@ edges, in rough priority order.
 - [x] `paca image rm` and store pruning for unreferenced blobs. Done in #18.
 - [ ] Guest background processes are still reaped when the exec connection
   closes, so service-style commands do not survive.
-- [ ] The guest agent still runs commands as root; user selection is not
-  implemented.
+- [x] The guest agent still runs commands as root; user selection is not
+  implemented. Done in #19: --user and OCI process.user.uid.
