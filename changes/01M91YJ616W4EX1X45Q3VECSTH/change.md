@@ -1,11 +1,15 @@
 ---
 title: "Fall back to chunked blob uploads"
-state: open
+state: merged
 author: keenan
 base: main
 head: 144a0b270413c07effce9f1e3d5384233184c4d6
 head_ref: feat/chunked-uploads
 created: 2026-12-05T01:54:39Z
+merged_base: faf8ce6821f37b4f2815febb325fabb5b3b99da4
+merged_head: 144a0b270413c07effce9f1e3d5384233184c4d6
+merged_by: keenan
+merged_at: 2026-12-05T02:06:25Z
 ---
 Blob pushes now handle registries that only implement the chunked upload flow.
 
