@@ -86,8 +86,19 @@ public enum ImagePreparation {
       throw RuntimeError.image(
         "agent binary not found at \(agentBinary.path); build it with Scripts/build.sh")
     }
-    if marker(in: imageDirectory) != nil && !force {
-      throw RuntimeError.image("\(image) is already prepared; use --force to reinstall the agent")
+    if let existing = marker(in: imageDirectory) {
+      if !force {
+        throw RuntimeError.image(
+          "\(image) is already prepared; use --force to reinstall the agent")
+      }
+      do {
+        return try await refreshViaAgent(
+          image: image, home: home, agentBinary: agentBinary, port: port,
+          timeout: timeout, keep: keep, existing: existing)
+      } catch {
+        FileHandle.standardError.write(Data((
+          "agent refresh failed (\(error)); falling back to SSH\n").utf8))
+      }
     }
 
     let runsDirectory = home.appendingPathComponent("runs", isDirectory: true)
@@ -155,10 +166,7 @@ public enum ImagePreparation {
         installedAt: ISO8601DateFormatter.pacaOCI.string(from: Date()),
         agentPath: agentDestination,
         guestOS: config.os)
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-      try encoder.encode(marker).write(
-        to: imageDirectory.appendingPathComponent(markerName))
+      try writeMarker(marker, to: imageDirectory)
       RunSession.finish(runDirectory, keep: keep)
       return marker
     } catch {
@@ -166,6 +174,151 @@ public enum ImagePreparation {
       RunSession.finish(runDirectory, keep: keep)
       throw error
     }
+  }
+
+  /// Reinstalls the agent on an already-prepared image over the existing agent:
+  /// boot a clone, upload the binary through the control socket, restart
+  /// launchd, self-test, clean shutdown, promote. No SSH, DHCP or host mounts.
+  @MainActor
+  static func refreshViaAgent(
+    image: String,
+    home: URL,
+    agentBinary: URL,
+    port: UInt32,
+    timeout: Double,
+    keep: Bool,
+    existing: PreparedAgent
+  ) async throws -> PreparedAgent {
+    let runsDirectory = home.appendingPathComponent("runs", isDirectory: true)
+    try FileManager.default.createDirectory(at: runsDirectory, withIntermediateDirectories: true)
+    let name = "prepare-\(RunSession.runID())"
+    var state = try await SessionCreate.create(
+      image: image, name: name, home: home,
+      bootTimeout: min(timeout, 240), configureNetwork: false)
+    let runDirectory = state.directoryURL
+
+    func connect() throws -> ControlClient {
+      try ControlClient.connect(runDirectory: runDirectory, timeout: 10)
+    }
+
+    func probeUID() -> String? {
+      guard let client = try? connect() else { return nil }
+      defer { client.close() }
+      var output = Data()
+      let status = try? client.exec(
+        command: ["/usr/bin/id", "-u"], timeout: 20,
+        onStdout: { output.append($0) }, onStderr: { _ in })
+      guard status == 0 else { return nil }
+      return String(data: output, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func shutdown() async {
+      if let client = try? connect() {
+        _ = try? client.exec(
+          command: ["/sbin/shutdown", "-h", "now"], timeout: 15,
+          onStdout: { _ in }, onStderr: { _ in })
+        client.close()
+      }
+      // Give launchd and the filesystem time to settle before stopping the VM.
+      try? await Task.sleep(nanoseconds: 10_000_000_000)
+      if state.isAlive, let client = try? connect() {
+        try? client.stop()
+        client.close()
+      }
+      let deadline = Date().addingTimeInterval(60)
+      while state.isAlive && Date() < deadline {
+        try? await Task.sleep(nanoseconds: 250_000_000)
+      }
+    }
+
+    do {
+      FileHandle.standardError.write(Data(
+        ("refreshing agent on \(image) over the existing agent\n").utf8))
+      let attributes = try FileManager.default.attributesOfItem(atPath: agentBinary.path)
+      let expectedSize = (attributes[.size] as? NSNumber)?.intValue ?? -1
+      guard expectedSize > 0 else {
+        throw RuntimeError.image("agent binary is empty: \(agentBinary.path)")
+      }
+
+      let upload = try connect()
+      let handle = try FileHandle(forReadingFrom: agentBinary)
+      var stdout = Data()
+      var stderr = Data()
+      let status: Int32
+      do {
+        status = try upload.exec(
+          command: ["/bin/sh", "-c",
+            "umask 022; cat > /tmp/paca-agent.new && chmod 0755 /tmp/paca-agent.new "
+              + "&& /usr/bin/stat -f %z /tmp/paca-agent.new"],
+          timeout: 180, stdin: handle,
+          onStdout: { stdout.append($0) }, onStderr: { stderr.append($0) })
+      } catch {
+        upload.close()
+        try? handle.close()
+        throw error
+      }
+      upload.close()
+      try? handle.close()
+      let uploaded = Int(String(data: stdout, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? -1
+      guard status == 0, uploaded == expectedSize else {
+        throw RuntimeError.vm(
+          "agent upload failed (status \(status), size \(uploaded) of \(expectedSize)): "
+            + (String(data: stderr, encoding: .utf8) ?? ""))
+      }
+
+      // Replacing a running binary through rename is atomic; kickstart then
+      // kills the old process, so the connection drops (expected).
+      if let install = try? connect() {
+        _ = try? install.exec(
+          command: ["/bin/sh", "-c",
+            "mv /tmp/paca-agent.new \(agentDestination) "
+              + "&& /bin/launchctl kickstart -k system/\(launchdLabel)"],
+          timeout: 30, onStdout: { _ in }, onStderr: { _ in })
+        install.close()
+      }
+
+      let deadline = Date().addingTimeInterval(90)
+      var ready = false
+      while Date() < deadline {
+        if probeUID() == "0" { ready = true; break }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+      }
+      guard ready else {
+        throw RuntimeError.vm("agent did not come back after restart")
+      }
+
+      await shutdown()
+      guard !state.isAlive else {
+        throw RuntimeError.vm("guest did not shut down; image not promoted")
+      }
+
+      try promote(from: runDirectory, to: imageDirectoryURL(home: home, image: image))
+      var marker = existing
+      marker.protocolVersion = pacaAgentProtocolVersion
+      marker.port = port
+      marker.installedAt = ISO8601DateFormatter.pacaOCI.string(from: Date())
+      try writeMarker(marker, to: imageDirectoryURL(home: home, image: image))
+      state.guestIP = nil
+      RunSession.finish(runDirectory, keep: keep)
+      return marker
+    } catch {
+      await shutdown()
+      RunSession.finish(runDirectory, keep: keep)
+      throw error
+    }
+  }
+
+  static func imageDirectoryURL(home: URL, image: String) -> URL {
+    home.appendingPathComponent("vms", isDirectory: true)
+      .appendingPathComponent(image, isDirectory: true)
+  }
+
+  static func writeMarker(_ marker: PreparedAgent, to directory: URL) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(marker).write(to: directory.appendingPathComponent(markerName))
   }
 
   static func install(

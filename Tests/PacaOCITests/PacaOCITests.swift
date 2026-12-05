@@ -270,3 +270,63 @@ final class RegistryAuthTests: XCTestCase {
       ["a.test", "b.test"])
   }
 }
+
+final class CredentialHelperTests: XCTestCase {
+  func makeHelperEnvironment(config: [String: Any], script: String) throws -> [String: String] {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-cred-\(UUID().uuidString)", isDirectory: true)
+    let bin = root.appendingPathComponent("bin", isDirectory: true)
+    let configDirectory = root.appendingPathComponent("config", isDirectory: true)
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+    let helper = bin.appendingPathComponent("docker-credential-fake")
+    try script.write(to: helper, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755], ofItemAtPath: helper.path)
+    try JSONSerialization.data(withJSONObject: config)
+      .write(to: configDirectory.appendingPathComponent("config.json"))
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    return ["DOCKER_CONFIG": configDirectory.path, "PATH": bin.path]
+  }
+
+  func testCredHelpersAreExecuted() throws {
+    let environment = try makeHelperEnvironment(
+      config: ["credHelpers": ["ghcr.io": "fake"]],
+      script: """
+        #!/bin/sh
+        read server
+        echo '{"Username":"helper","Secret":"s3cret"}'
+        """)
+    let credentials = try RegistryCredentials.load(
+      registry: "ghcr.io", environment: environment)
+    XCTAssertEqual(credentials?.username, "helper")
+    XCTAssertEqual(credentials?.password, "s3cret")
+  }
+
+  func testCredsStoreIsUsed() throws {
+    let environment = try makeHelperEnvironment(
+      config: ["credsStore": "fake"],
+      script: """
+        #!/bin/sh
+        read server
+        echo '{"Username":"store","Secret":"pw"}'
+        """)
+    let credentials = try RegistryCredentials.load(
+      registry: "example.test", environment: environment)
+    XCTAssertEqual(credentials?.username, "store")
+  }
+
+  func testMissingHelperFallsBackToAuths() throws {
+    let encoded = Data("static:pw".utf8).base64EncodedString()
+    let environment = try makeHelperEnvironment(
+      config: [
+        "credsStore": "does-not-exist",
+        "auths": ["ghcr.io": ["auth": encoded]],
+      ],
+      script: "#!/bin/sh\nexit 1\n")
+    let credentials = try RegistryCredentials.load(
+      registry: "ghcr.io", environment: environment)
+    XCTAssertEqual(credentials?.username, "static")
+    XCTAssertEqual(credentials?.password, "pw")
+  }
+}

@@ -33,10 +33,77 @@ public struct RegistryCredentials: Equatable, Sendable {
       return RegistryCredentials(username: username, password: password)
     }
     let path = dockerConfigPath(environment: environment)
-    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+          let object = dockerConfigObject(data) else {
       return nil
     }
-    return parseDockerConfig(data)[registry]
+    // Docker prefers credential helpers over static auths.
+    if let helper = helperName(registry: registry, config: object),
+       let credentials = runHelper(
+         helper, server: helperServer(registry), environment: environment) {
+      return credentials
+    }
+    return parseDockerConfigObject(object)[registry]
+  }
+
+  static func helperServer(_ registry: String) -> String {
+    registry == "docker.io" ? "https://index.docker.io/v1/" : registry
+  }
+
+  static func helperName(registry: String, config: [String: Any]) -> String? {
+    if let helpers = config["credHelpers"] as? [String: String],
+       let helper = helpers[registry], !helper.isEmpty {
+      return helper
+    }
+    if let store = config["credsStore"] as? String, !store.isEmpty {
+      return store
+    }
+    return nil
+  }
+
+  /// Runs `docker-credential-<helper> get`, the Docker credential-helper
+  /// protocol. Returns nil when the helper is missing, fails, or answers with
+  /// something unusable.
+  static func runHelper(
+    _ helper: String, server: String, environment: [String: String]
+  ) -> RegistryCredentials? {
+    let name = helper.hasPrefix("docker-credential-")
+      ? helper : "docker-credential-\(helper)"
+    guard let executable = findExecutable(
+      name, path: environment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+    else { return nil }
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = ["get"]
+    process.environment = environment
+    let input = Pipe()
+    let output = Pipe()
+    process.standardInput = input
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return nil }
+    input.fileHandleForWriting.write(Data((server + "\n").utf8))
+    try? input.fileHandleForWriting.close()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { return nil }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let username = object["Username"] as? String,
+          let secret = object["Secret"] as? String,
+          !username.isEmpty else {
+      return nil
+    }
+    return RegistryCredentials(username: username, password: secret)
+  }
+
+  static func findExecutable(_ name: String, path: String) -> String? {
+    for directory in path.split(separator: ":") {
+      let candidate = URL(fileURLWithPath: String(directory))
+        .appendingPathComponent(name).path
+      if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+    }
+    return nil
   }
 
   public static func dockerConfigPath(
@@ -52,10 +119,18 @@ public struct RegistryCredentials: Equatable, Sendable {
   /// Reads `auths` entries with an `auth` base64 field. Credential helpers are
   /// intentionally not executed.
   public static func parseDockerConfig(_ data: Data) -> [String: RegistryCredentials] {
-    guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let auths = object["auths"] as? [String: Any] else {
-      return [:]
-    }
+    guard let object = dockerConfigObject(data) else { return [:] }
+    return parseDockerConfigObject(object)
+  }
+
+  static func dockerConfigObject(_ data: Data) -> [String: Any]? {
+    try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+  }
+
+  static func parseDockerConfigObject(
+    _ object: [String: Any]
+  ) -> [String: RegistryCredentials] {
+    guard let auths = object["auths"] as? [String: Any] else { return [:] }
     var result: [String: RegistryCredentials] = [:]
     for (key, value) in auths {
       guard let entry = value as? [String: Any],

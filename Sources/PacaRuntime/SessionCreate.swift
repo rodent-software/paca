@@ -13,7 +13,8 @@ public enum SessionCreate {
     home: URL = PacaHome.root,
     bootTimeout: Double = 180,
     publish: [String] = [],
-    shares: [ShareSpec] = []
+    shares: [ShareSpec] = [],
+    configureNetwork: Bool = true
   ) async throws -> RunState {
     let imageDirectory = home
       .appendingPathComponent("vms", isDirectory: true)
@@ -87,6 +88,7 @@ public enum SessionCreate {
       if let client = try? ControlClient.connect(runDirectory: runDirectory, timeout: 1) {
         defer { client.close() }
         if (try? client.status()) != nil {
+          guard configureNetwork else { return state }
           // One request per control connection: status closed the first one.
           var address: String?
           if let net = try? ControlClient.connect(runDirectory: runDirectory, timeout: 2) {

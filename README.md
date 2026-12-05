@@ -60,7 +60,8 @@ image's manifest and blobs; `paca image pull <reference>` verifies the manifest
 and every blob digest before assembling, and `paca image inspect [--remote]`
 shows the layers, config and sizes. Credentials come from
 `--username/--password`, `PACA_REGISTRY_USERNAME/PASSWORD`, or the Docker
-config `auths` (credential helpers are not executed). Loopback registries use
+config `auths`, `credHelpers`, or `credsStore` (credential helpers are run
+through their `get` protocol). Loopback registries use
 HTTP; everything else uses HTTPS unless `PACA_INSECURE_REGISTRY` lists it.
 Pulls take a per-image lock, so a second pull of the same name fails instead of
 racing. Pushing to `ref@sha256:...` uploads the manifest by digest and the
