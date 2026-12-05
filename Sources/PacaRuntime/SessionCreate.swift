@@ -12,6 +12,7 @@ public enum SessionCreate {
     name requestedName: String? = nil,
     home: URL = PacaHome.root,
     bootTimeout: Double = 180,
+    password: String = "admin",
     publish: [String] = [],
     shares: [ShareSpec] = [],
     configureNetwork: Bool = true,
@@ -26,10 +27,8 @@ public enum SessionCreate {
         throw RuntimeError.image("\(image) is not an assembled image (missing \(file))")
       }
     }
-    guard let marker = ImagePreparation.marker(in: imageDirectory) else {
-      throw RuntimeError.image(
-        "\(image) has no agent; run `paca image prepare \(image)` first")
-    }
+    let marker = ImagePreparation.marker(in: imageDirectory)
+    let transport = marker == nil ? "ssh" : "agent"
 
     let name = requestedName ?? defaultName(image)
     guard RunState.isValidName(name) else {
@@ -45,7 +44,11 @@ public enum SessionCreate {
 
     try RunSession.clone(from: imageDirectory, to: runDirectory)
     var config = try GuestConfig.load(from: runDirectory)
-    let mac = MACAddress.stable(seed: "run:\(name)")
+    // The SSH fallback has no agent to install a static address, so use a
+    // fresh MAC like `paca run` does and let DHCP assign one.
+    let mac = transport == "ssh"
+      ? MACAddress.randomLocallyAdministered()
+      : MACAddress.stable(seed: "run:\(name)")
     config.macAddress = mac
     try config.save(to: runDirectory)
 
@@ -57,10 +60,17 @@ public enum SessionCreate {
       createdAt: ISO8601DateFormatter.pacaOCI.string(from: Date()),
       pid: 0,
       macAddress: mac,
-      agentPort: marker.port,
+      agentPort: marker?.port ?? 0,
+      transport: transport,
       publish: publish.isEmpty ? nil : publish,
       shares: shares.isEmpty ? nil : shares)
     try state.save()
+    if transport == "ssh" {
+      let passwordURL = runDirectory.appendingPathComponent("ssh-password")
+      try Data(password.utf8).write(to: passwordURL)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o600], ofItemAtPath: passwordURL.path)
+    }
 
     let logURL = runDirectory.appendingPathComponent("vmhost.log")
     FileManager.default.createFile(atPath: logURL.path, contents: nil)
