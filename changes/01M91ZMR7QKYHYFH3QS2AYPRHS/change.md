@@ -1,11 +1,15 @@
 ---
 title: "Add a one-command registry check"
-state: open
+state: merged
 author: keenan
 base: main
 head: 0d05a8a44b18f784f440daaa39dd2100bbd9c274
 head_ref: test/private-target
 created: 2026-12-05T02:13:32Z
+merged_base: af2f661ff6adc532b778849a6a16905ff43cf150
+merged_head: 0d05a8a44b18f784f440daaa39dd2100bbd9c274
+merged_by: keenan
+merged_at: 2026-12-05T02:16:46Z
 ---
 Adds the wrapper from the registry-check plan:
 
