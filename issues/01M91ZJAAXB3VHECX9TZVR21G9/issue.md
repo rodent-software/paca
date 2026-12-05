@@ -41,13 +41,13 @@ primitives, but no Linux guest support and no container-runtime interface.
 
 ## Milestones
 
-- [ ] M0: decide the integration shape.
-  - [ ] Vole-native `paca` runtime backend (recommended) versus a
-        Docker-compatible shim. Record what the Vole runner actually invokes:
-        create/start/exec/cp/logs/wait/rm, volumes, user, workdir, network,
-        labels, exit codes.
-  - [ ] Confirm one VM per job is acceptable, or whether jobs need a reusable
-        pool/restore path.
+- [x] M0: decide the integration shape. Done in #27: see
+      `docs/vole-runner.md`. Vole invokes a small Docker-CLI subset (`info`,
+      `run`, `exec`, `rm`, `image inspect`, `inspect`, `logs`, `network`); the
+      recommendation is a thin `paca-runtime` shim plus a companion Vole change
+      to accept `paca`, with one Linux base VM per job and the workflow rootfs
+      over virtiofs + chroot. One VM per job is proposed; the density cap still
+      needs a decision.
 - [ ] M1: boot a Linux guest under Paca and run a command over the agent.
 - [ ] M2: assemble a Linux OCI workflow image (for example
         `golang:1.27-bookworm`, linux/arm64) into a bootable job root and run
