@@ -22,6 +22,11 @@ struct PacaMain {
   static func run() async throws {
     let arguments = Arguments(Array(CommandLine.arguments.dropFirst()))
 
+    if arguments.flag("version") {
+      print(Arguments.version)
+      return
+    }
+
     guard let area = arguments.next() else {
       print(usage)
       return
@@ -29,6 +34,11 @@ struct PacaMain {
 
     if area == "help" || area == "--help" || area == "-h" {
       print(usage)
+      return
+    }
+
+    if area == "version" || area == "--version" || area == "-v" {
+      print(Arguments.version)
       return
     }
 
@@ -615,6 +625,51 @@ struct PacaMain {
       print("exec    paca exec \(state.name) -- <command>")
 
     case "ps", "list":
+      // runc-compatible: `ps <id>` lists guest processes; bare `ps`/`list`
+      // lists containers.
+      if subcommand == "ps", let name = arguments.next() {
+        let state = try RunState.find(name: name, home: home, root: runsRoot)
+        guard state.isAlive else {
+          throw RuntimeError.vm("run '\(name)' is not running; `paca list`")
+        }
+        let client = try ControlClient.connect(
+          runDirectory: state.directoryURL, timeout: 10)
+        defer { client.close() }
+        var output = Data()
+        let status = try client.exec(
+          command: ["/bin/ps", "-axo", "pid=,ppid=,user=,command="],
+          cwd: nil, environment: nil, timeout: 60, user: nil,
+          onStdout: { output.append($0) },
+          onStderr: { FileHandle.standardError.write($0) })
+        struct ProcessEntry: Codable {
+          var pid: Int
+          var ppid: Int
+          var user: String
+          var command: String
+        }
+        var processes: [ProcessEntry] = []
+        for line in String(decoding: output, as: UTF8.self).split(separator: "\n") {
+          let fields = line.split(
+            separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
+          guard fields.count == 4, let pid = Int(fields[0]),
+                let ppid = Int(fields[1]) else { continue }
+          processes.append(ProcessEntry(
+            pid: pid, ppid: ppid, user: String(fields[2]),
+            command: String(fields[3]).trimmingCharacters(in: .whitespaces)))
+        }
+        if arguments.string("format") == "json" {
+          let encoder = JSONEncoder()
+          encoder.outputFormatting = [.sortedKeys]
+          FileHandle.standardOutput.write(try encoder.encode(processes))
+          FileHandle.standardOutput.write(Data("\n".utf8))
+        } else {
+          print("PID\tPPID\tUSER\tCOMMAND")
+          for process in processes {
+            print("\(process.pid)\t\(process.ppid)\t\(process.user)\t\(process.command)")
+          }
+        }
+        exit(status)
+      }
       let runs = try RunState.list(home: home, root: runsRoot)
       if arguments.string("format") == "json" {
         struct Entry: Codable {
@@ -1169,7 +1224,8 @@ struct PacaMain {
       paca kill <id> [signal] | paca delete [--force] <id>
       paca exec [--process <process.json>] [--user <user>] <id> -- <command>
                                               (OCI runtime-spec mapping; see docs/oci-contract.md)
-      paca ps | paca list [--format json] | paca stop <name> | paca rm <name>
+      paca ps | paca ps <name> [--format json] | paca list [--format json]
+      paca stop <name> | paca rm <name>
       paca gc [--dry-run]
                                               (--root <dir> relocates run state for the
                                                OCI verbs; images stay in --home)
@@ -1202,7 +1258,11 @@ struct PacaMain {
 
 final class Arguments {
   /// Boolean switches never consume the following token.
-  private static let booleanFlags: Set<String> = ["force", "dry-run", "remote", "debug"]
+  private static let booleanFlags: Set<String> = [
+    "force", "dry-run", "remote", "debug", "version",
+  ]
+
+  static let version = "paca 0.1.0 (OCI protocol v1)"
   private var values: [String]
   private var flags: Set<String> = []
   private var options: [String: String] = [:]
