@@ -1,6 +1,6 @@
 ---
 title: "Paca: force-remove a wedged VM host"
-state: open
+state: closed
 author: keenan
 base: feat/prune-reclaim
 head: 0c52cd99ce1d9610d25c3a7e13569e481018b2ac
