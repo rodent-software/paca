@@ -1,11 +1,15 @@
 ---
 title: "Unpack Linux OCI images into a rootfs"
-state: open
+state: merged
 author: keenan
 base: main
 head: 8a3accbf56be66867e3206f1f437ec372735a6a7
 head_ref: feat/linux-image-unpack
 created: 2026-12-05T02:44:24Z
+merged_base: c88b4e84b1b4443d6212495c409ba89d4c3fb2b1
+merged_head: 8a3accbf56be66867e3206f1f437ec372735a6a7
+merged_by: keenan
+merged_at: 2026-12-05T02:46:02Z
 ---
 M2's image step: Paca can now turn a Linux OCI image into a rootfs without
 Docker or a hand-downloaded tarball.
