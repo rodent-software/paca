@@ -1,11 +1,15 @@
 ---
 title: "Go agent: shared server and platform adapters"
-state: open
+state: merged
 author: keenan
 base: main
 head: 210fd63ed83c1ab95d3d6d9a1563e5ba21856100
 head_ref: feat/go-agent
 created: 2026-12-05T21:34:08Z
+merged_base: 7d7f4ab9e91b5b2af2952acf75c05c64ba063314
+merged_head: 210fd63ed83c1ab95d3d6d9a1563e5ba21856100
+merged_by: keenan
+merged_at: 2026-12-05T22:33:34Z
 ---
 Add the shared Go guest agent and its platform process adapters.
 
