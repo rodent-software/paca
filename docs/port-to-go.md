@@ -303,10 +303,12 @@ virtiofs shares and the existing `~/.paca` run-state layout. Copy-in is still
 the default; `/workspace` is a per-run RAM disk so a job can write it without
 changing the sealed macOS root, and cache/run shares remain virtiofs.
 
-Still on the M2 list: SSH-based first-time `image prepare` for an image that has
-no agent, the full runc-compatible `start/state/kill/delete` surface, and
-publish port forwarding. The clean shutdown path used by `image commit` is
-implemented and verified.
+`image prepare` now installs the embedded agent over the SSH stopgap into an
+image with no agent, proves it over vsock, shuts the guest down cleanly and
+promotes disk/NVRAM. `image commit` uses the same clean shutdown path.
+
+Still on the M2 list: the full runc-compatible `start/state/kill/delete`
+surface and publish port forwarding.
 
 ### M3 — Hyper-V vertical slice
 

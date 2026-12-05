@@ -54,6 +54,7 @@ Usage:
   paca image pull <reference> [--name <name>] [--force] [--home <path>]
   paca image push <image> [--to <reference>] [--home <path>]
   paca image commit <run> <image> [--force] [--home <path>]
+  paca image prepare <image> [--agent <path>] [--password <password>] [--force]
   paca image store [--home <path>]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64> <path>
@@ -126,6 +127,8 @@ func imageCommand(args []string) {
 		imagePush(args[1:])
 	case "commit":
 		imageCommitCommand(args[1:])
+	case "prepare":
+		imagePrepareCommand(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "paca image: unknown command %q\n", args[0])
 		os.Exit(2)

@@ -587,3 +587,85 @@ func imageCommitCommand(args []string) {
 	}
 	fmt.Printf("committed %s to image %s\n", values[0], values[1])
 }
+
+func imagePrepareCommand(args []string) {
+	var homePath, agentPath, password string
+	var force, keep bool
+	var port, timeout int
+	var imageName string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--agent":
+			if i+1 >= len(args) {
+				fail(errors.New("--agent needs a value"))
+			}
+			i++
+			agentPath = args[i]
+		case strings.HasPrefix(args[i], "--agent="):
+			agentPath = strings.TrimPrefix(args[i], "--agent=")
+		case args[i] == "--password":
+			if i+1 >= len(args) {
+				fail(errors.New("--password needs a value"))
+			}
+			i++
+			password = args[i]
+		case strings.HasPrefix(args[i], "--password="):
+			password = strings.TrimPrefix(args[i], "--password=")
+		case args[i] == "--port":
+			if i+1 >= len(args) {
+				fail(errors.New("--port needs a value"))
+			}
+			i++
+			port, _ = strconv.Atoi(args[i])
+		case strings.HasPrefix(args[i], "--port="):
+			port, _ = strconv.Atoi(strings.TrimPrefix(args[i], "--port="))
+		case args[i] == "--timeout":
+			if i+1 >= len(args) {
+				fail(errors.New("--timeout needs a value"))
+			}
+			i++
+			timeout, _ = strconv.Atoi(args[i])
+		case strings.HasPrefix(args[i], "--timeout="):
+			timeout, _ = strconv.Atoi(strings.TrimPrefix(args[i], "--timeout="))
+		case args[i] == "--force":
+			force = true
+		case args[i] == "--keep":
+			keep = true
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(errors.New("--home needs a value"))
+			}
+			i++
+			homePath = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			homePath = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			if imageName != "" {
+				fail(errors.New("usage: paca image prepare <image>"))
+			}
+			imageName = args[i]
+		}
+	}
+	if imageName == "" {
+		fail(errors.New("usage: paca image prepare <image>"))
+	}
+	dir, err := homeDir(homePath)
+	if err != nil {
+		fail(err)
+	}
+	if timeout == 0 {
+		timeout = 900
+	}
+	if port == 0 {
+		port = 8080
+	}
+	if err := runtime.Prepare(dir, imageName, runtime.PrepareOptions{
+		Password: password, Agent: agentPath, Port: uint32(port),
+		Timeout: time.Duration(timeout) * time.Second, Force: force, Keep: keep,
+	}); err != nil {
+		fail(err)
+	}
+	fmt.Printf("prepared %s\n", imageName)
+}
