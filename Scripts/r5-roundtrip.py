@@ -2,6 +2,10 @@
 """R5 integration: push an assembled image to a local authenticated registry,
 then pull it into a fresh home by digest and verify the result.
 
+--chunked forces the chunked upload fallback, --real runs against ttl.sh, and
+--target <ref> validates push/pull against any registry (for example a private
+one) using credentials from flags, environment or the Docker config.
+
 The image is a small synthetic tart-format image built from real components of
 the ubuntu-24.04 image in the local store (one disk chunk), so the round trip is
 fast while still exercising the real manifest/blob path.
@@ -40,6 +44,23 @@ def run(*args, env=None, expect=0):
     return result
 
 
+def argument_value(name):
+    if name not in sys.argv:
+        return None
+    index = sys.argv.index(name)
+    if index + 1 >= len(sys.argv):
+        sys.exit(f"{name} needs a value")
+    return sys.argv[index + 1]
+
+
+def repository_of(reference):
+    """Drops a tag or digest from a reference, keeping a registry port."""
+    reference = reference.split("@", 1)[0]
+    colon = reference.rfind(":")
+    slash = reference.rfind("/")
+    return reference[:colon] if colon > slash else reference
+
+
 def digest(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
@@ -47,6 +68,12 @@ def digest(data):
 def main():
     real = "--real" in sys.argv
     chunked = "--chunked" in sys.argv
+    target = argument_value("--target")
+    credentials = []
+    if argument_value("--username"):
+        credentials += ["--username", argument_value("--username")]
+    if argument_value("--password"):
+        credentials += ["--password", argument_value("--password")]
     if not os.path.exists(PACA):
         sys.exit("build first: ./Scripts/build.sh")
     ubuntu = os.path.expanduser("~/.paca/vms/ubuntu-24.04")
@@ -202,6 +229,25 @@ def main():
                     "--home", pull_home, "--name", "locked",
                     "--username", USERNAME, "--password", PASSWORD, expect=1)
                 assert "lock" in locked.stderr.lower(), locked.stderr
+            if target:
+                print(f"push/pull against configured registry ({target})")
+                target_home = tempfile.mkdtemp(prefix="paca-r5-target-")
+                try:
+                    out = run(
+                        PACA, "image", "push", "tiny", "--to", target,
+                        "--home", push_home, *credentials).stdout
+                    assert manifest_digest in out, out
+                    pinned = f"{repository_of(target)}@{manifest_digest}"
+                    run(
+                        PACA, "image", "pull", pinned, "--home", target_home,
+                        "--name", "target", *credentials)
+                    directory = os.path.join(target_home, "vms/target")
+                    assert open(os.path.join(directory, "manifest.json"), "rb").read() == manifest_bytes
+                    assert open(os.path.join(directory, "nvram.bin"), "rb").read() == nvram_bytes
+                    assert os.path.getsize(os.path.join(directory, "disk.img")) == uncompressed_size
+                    print(f"target    {pinned[:60]}…")
+                finally:
+                    shutil.rmtree(target_home, ignore_errors=True)
             if real:
                 print("push/pull against a real public registry (ttl.sh)")
                 tag = "paca-r5-" + uuid.uuid4().hex[:10]
