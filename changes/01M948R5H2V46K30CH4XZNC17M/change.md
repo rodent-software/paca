@@ -3,7 +3,7 @@ title: "Go macOS/VZ runtime"
 state: open
 author: keenan
 base: main
-head: e0a5ccaf259e1c88a909eb94d3b07719157ad15b
+head: 3fd89442d597e29c40a511f04a54a61ce41c3ca2
 head_ref: feat/go-vz-runtime
 created: 2026-12-05T23:31:09Z
 ---
