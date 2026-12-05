@@ -1,11 +1,15 @@
 ---
 title: "Start stdin forwarding after the agent exec frame"
-state: open
+state: merged
 author: keenan
 base: main
 head: 32f354419d9d1f4f4ee8434a760e55e664d34ddc
 head_ref: fix/cp-stdin-order
 created: 2026-12-05T04:46:01Z
+merged_base: d88a68f41d170250263110eea8b6ac8831dfc884
+merged_head: da5824e075c9ab60271e1cb3c4e066c13b4af54e
+merged_by: keenan
+merged_at: 2026-12-05T06:34:11Z
 ---
 Fixes the intermittent `paca cp` copy-in failure:
 
