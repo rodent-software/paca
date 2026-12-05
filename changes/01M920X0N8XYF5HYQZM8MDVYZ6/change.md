@@ -1,11 +1,15 @@
 ---
 title: "Add SSH-backed persistent runs for unprepared images"
-state: open
+state: merged
 author: keenan
 base: main
 head: 0e305942cb4006f0f0307e1ca93d300453df539c
 head_ref: feat/ssh-run-mode
 created: 2026-12-05T02:35:31Z
+merged_base: d193599b789ad98ede376deb3b789848e21945af
+merged_head: c88b4e84b1b4443d6212495c409ba89d4c3fb2b1
+merged_by: keenan
+merged_at: 2026-12-05T02:39:39Z
 ---
 Persistent Linux exec now works without a Linux agent: `paca create` falls back
 to SSH for an unprepared image and keeps the same control-socket shape.
