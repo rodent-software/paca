@@ -1,6 +1,6 @@
 #!/bin/sh
-# Registry checks that need a macOS build host. Vole runner jobs are Linux
-# containers, so this stays a manual/pre-release command until #25 is done.
+# Registry checks that need a macOS build host. Vole integration is the
+# macOS-only track in #25, so this stays a manual/pre-release command.
 #
 #   Scripts/check-registry.sh
 #   PACA_REAL_REGISTRY=1 Scripts/check-registry.sh

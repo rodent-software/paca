@@ -73,12 +73,6 @@ flow). Pushing to `ref@sha256:...` uploads the manifest by digest and the
 registry's echoed digest is verified. Images are pushed as a single
 darwin/arm64 manifest; Paca does not build multi-platform indexes.
 
-`paca image unpack <reference> [--name <name>] [--platform <os>/<arch>]` is the
-Linux side: it resolves a linux/arm64 manifest, verifies every layer digest,
-applies the layers in order including whiteouts, and writes a root filesystem
-under `<home>/rootfs/<name>`. It is a chroot/job root, not a bootable VM image.
-Extraction runs on the host, so image uid/gid ownership is not preserved yet.
-
 `paca image rm <image>` removes a local image directory; `paca image prune
 [--dry-run]` deletes blobs that no local manifest references. Pulls and pushes
 hold a shared lock on the store; prune takes it exclusively, so pruning cannot
@@ -104,9 +98,8 @@ PACA_PRIVATE_TARGET=ghcr.io/you/paca-test:ci \
   Scripts/check-registry.sh                     # also a private registry
 ```
 
-This needs a macOS build host: Vole runner jobs are Linux containers and cannot
-run Paca yet (see #25). Credentials stay in the environment or Docker config;
-do not commit them.
+This needs a macOS build host; Vole integration is the macOS-only track in #25.
+Credentials stay in the environment or Docker config; do not commit them.
 
 A created run gets a deterministic address derived from its name
 (`192.168.64.200-250`) assigned over the agent, so host-to-guest traffic does
@@ -115,13 +108,6 @@ up. `--publish` proxies loopback TCP ports to that address. `--share
 <host-dir>[:<tag>][:ro]` exports a host directory over virtiofs and mounts it
 in the guest at `/Volumes/paca/<tag>` (tag defaults to the directory name);
 `ro` makes it read-only.
-
-An unprepared image (currently Linux) can also be used directly: `paca create`
-boots it with DHCP and uses SSH for exec instead of the agent. It supports
-`exec`, `--user`, `--cwd`, `--env`, shares, `stop`, `rm` and `ip`, but output is
-buffered per command, stdin/signals and `start`/`cp` are unsupported, and the
-guest password is stored in the run's private state directory. Prepare the
-image or use a prepared macOS image for the full feature set.
 
 Known rough edges: first-time image preparation still needs SSH and a DHCP
 lease (agent refreshes and runs do not); `--user` selects a guest account but
@@ -139,8 +125,8 @@ over live virtiofs.
 - Apple silicon. Intel Macs are not supported.
 - Host macOS 26 as the primary target, tracking the newest
   `Virtualization.framework` capabilities.
-- macOS guests for v1. Linux guests are not subject to the 2-VM cap, but are out
-  of scope until v1 works.
+- macOS guests only. Linux guest support was removed; use Podman or Apple
+  `container` for Linux workloads.
 
 ## Non-goals (for now)
 

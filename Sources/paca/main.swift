@@ -351,48 +351,6 @@ struct PacaMain {
       print("disk      \(result.uncompressedDiskBytes) bytes in \(result.chunkCount) chunks")
       print("nvram     \(result.nvramBytes) bytes")
 
-    case "unpack":
-      guard let text = arguments.next() else {
-        throw HostError.invalid("usage: paca image unpack <reference> [--name <name>]")
-      }
-      let reference = try Reference.parse(text)
-      let platformText = arguments.string("platform") ?? "linux/arm64"
-      guard let platform = Platform(parsing: platformText) else {
-        throw HostError.invalid(
-          "--platform expects os/architecture[/variant], got '\(platformText)'")
-      }
-      let name = arguments.string("name") ?? ImageNaming.defaultName(for: reference)
-      let rootfsParent = home.appendingPathComponent("rootfs", isDirectory: true)
-      try FileManager.default.createDirectory(
-        at: rootfsParent, withIntermediateDirectories: true)
-      let directory = rootfsParent.appendingPathComponent(name, isDirectory: true)
-      let lock = try FileLock(
-        path: rootfsParent.appendingPathComponent(".\(name).lock").path)
-      defer { lock.close() }
-      let store = try ContentStore(root: storeRoot)
-      let storeLock = try FileLock(
-        path: store.root.appendingPathComponent(".lock").path, shared: true)
-      defer { storeLock.close() }
-      let credentials = try registryCredentials(arguments, registry: reference.registry)
-      let remote = RegistryClient(reference: reference, credentials: credentials)
-      print("resolving \(reference) (\(platform))")
-      let resolved = try await remote.resolve(platform: platform)
-      print("manifest  \(resolved.digest)")
-      let result = try await ImageUnpacker.unpack(
-        resolved: resolved, name: name, into: directory, remote: remote,
-        store: store, force: arguments.flag("force")) { message in
-          if ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil {
-            FileHandle.standardError.write(Data((message + "\n").utf8))
-          }
-        }
-      let metaURL = rootfsParent.appendingPathComponent("\(name).json")
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-      try encoder.encode(result).write(to: metaURL)
-      print("unpacked  \(result.reference)@\(result.digest)")
-      print("rootfs    \(result.directory)")
-      print("platform  \(result.platform), \(result.layers.count) layers, \(result.bytes) bytes")
-
     case "store":
       let store = try ContentStore(root: storeRoot)
       let digests = try store.allDigests()
@@ -607,8 +565,6 @@ struct PacaMain {
         let state = try await SessionCreate.create(
           image: image, name: id, home: home,
           bootTimeout: arguments.double("boot-timeout") ?? 180,
-          password: arguments.string("password")
-            ?? ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"] ?? "admin",
           shares: [OCIContract.rootfsShare(bundle)] + extraShares,
           runsRoot: runsRoot)
         try RunState.update(at: state.directoryURL) {
@@ -658,8 +614,6 @@ struct PacaMain {
         name: arguments.string("name"),
         home: home,
         bootTimeout: arguments.double("boot-timeout") ?? 180,
-        password: arguments.string("password")
-          ?? ProcessInfo.processInfo.environment["PACA_GUEST_PASSWORD"] ?? "admin",
         publish: publish,
         shares: shares,
         runsRoot: runsRoot)
@@ -1244,8 +1198,6 @@ struct PacaMain {
           [--username <user> --password <pass>]
       paca image resolve <reference> [--store <path>] [--username --password]
       paca image inspect <image|reference> [--remote] [--home <path>] [--username --password]
-      paca image unpack <reference> [--name <name>] [--platform <os>/<arch>] [--force]
-          [--home <path>] [--store <path>] [--username --password]
       paca image list [--home <path>]
       paca image rm <image> [--home <path>]
       paca image prune [--dry-run] [--home <path>] [--store <path>]
@@ -1264,8 +1216,6 @@ struct PacaMain {
     lists them.
     prepare installs paca-agent and a launchd job into an assembled image; runs
     of a prepared image use the agent over vsock instead of SSH.
-    unpack extracts a Linux OCI image into <home>/rootfs/<name> (default
-    linux/arm64), applying layers and whiteouts for a chroot/job root.
     resolve only fetches the manifest (useful for inspecting an image).
     """
 
@@ -1275,7 +1225,7 @@ struct PacaMain {
     usage:
       paca run <image> [--] <command> [args...]
       paca create <image> [--name <name>] [--publish <host>:<guest>]...
-                          [--share <host-dir>[:<tag>][:ro]]... [--password <password>]
+                          [--share <host-dir>[:<tag>][:ro]]...
                                               (publish maps 127.0.0.1:<host> to the guest;
                                                share mounts a directory at /Volumes/paca/<tag>)
                                               then: paca exec <name> -- <command>

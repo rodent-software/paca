@@ -5,21 +5,6 @@ public struct Platform: Codable, Equatable, CustomStringConvertible {
   public var os: String
   public var variant: String?
 
-  public init(architecture: String, os: String, variant: String? = nil) {
-    self.architecture = architecture
-    self.os = os
-    self.variant = variant
-  }
-
-  /// `os/architecture` or `os/architecture/variant`.
-  public init?(parsing text: String) {
-    let parts = text.split(separator: "/").map(String.init)
-    guard parts.count == 2 || parts.count == 3 else { return nil }
-    self.init(
-      architecture: parts[1], os: parts[0],
-      variant: parts.count == 3 ? parts[2] : nil)
-  }
-
   public var description: String {
     var result = "\(os)/\(architecture)"
     if let variant { result += "/\(variant)" }
@@ -138,12 +123,6 @@ public final class RegistryClient: @unchecked Sendable {
   /// Resolves the reference to a concrete macOS manifest. If the registry
   /// returns an index, the darwin/arm64 entry is selected and fetched.
   public func resolve() async throws -> ResolvedImage {
-    try await resolve(platform: Platform(architecture: "arm64", os: "darwin"))
-  }
-
-  /// Resolves a concrete manifest for any platform. An index selects the
-  /// matching os/architecture entry; a single manifest is returned as-is.
-  public func resolve(platform requested: Platform) async throws -> ResolvedImage {
     let (bytes, contentType) = try await fetchManifest(reference.referenceOrTag)
     let digest = Digest.sha256(bytes)
 
@@ -153,8 +132,7 @@ public final class RegistryClient: @unchecked Sendable {
 
     if Self.isIndex(contentType: contentType, bytes: bytes) {
       let index = try JSONDecoder().decode(ManifestIndex.self, from: bytes)
-      let descriptor = try Self.select(
-        index, platform: requested, reference: reference.description)
+      let descriptor = try Self.selectMacOS(index, reference: reference.description)
       guard let platform = descriptor.platform else {
         throw RegistryError.invalidManifest("selected descriptor has no platform")
       }
@@ -174,7 +152,7 @@ public final class RegistryClient: @unchecked Sendable {
 
     let manifest = try JSONDecoder().decode(ImageManifest.self, from: bytes)
     return ResolvedImage(
-      reference: reference, platform: requested, mediaType: contentType, digest: digest,
+      reference: reference, platform: nil, mediaType: contentType, digest: digest,
       manifest: manifest, manifestBytes: bytes, indexDigest: nil)
   }
 
@@ -193,17 +171,8 @@ public final class RegistryClient: @unchecked Sendable {
   public static func selectMacOS(
     _ index: ManifestIndex, reference: String = "index"
   ) throws -> ManifestDescriptor {
-    try select(
-      index, platform: Platform(architecture: "arm64", os: "darwin"),
-      reference: reference)
-  }
-
-  /// Selects a descriptor matching both os and architecture.
-  public static func select(
-    _ index: ManifestIndex, platform: Platform, reference: String = "index"
-  ) throws -> ManifestDescriptor {
     if let match = index.manifests.first(where: {
-      $0.platform?.os == platform.os && $0.platform?.architecture == platform.architecture
+      $0.platform?.os == "darwin" && $0.platform?.architecture == "arm64"
     }) {
       return match
     }
