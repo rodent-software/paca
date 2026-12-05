@@ -50,10 +50,16 @@ that turns a job into a macOS VM.
       the shell/steps model, checkout, environment, secrets, event data, cache,
       artifacts, timeouts, cancellation and exit status. `runs-on` must select
       a macOS-capable runner.
+  - [x] Paca-side invocation sketch: prepared image, workspace/cache shares,
+        agent exec, artifact copy-out, and a proof script (#33).
+  - [ ] Vole job field and routing (companion change).
 - [ ] M2: Paca macOS job backend. Clone and boot a prepared macOS image per
       job, mount the checkout and cache over virtiofs, exec each step through
       the agent, collect artifacts, stop/delete the VM, and respect the two-VM
       cap.
+  - [x] Job-VM proof: create with shares, two steps with user/cwd/env, exit
+        status, artifact copy-out, stop/rm (#33).
+  - [ ] Runner integration, scheduling within the two-VM cap, cancellation.
 - [ ] M3: run a real macOS workflow (build, test, sign) under a Paca-backed
       Vole runner. Document image preparation, toolchains, keychain/signing
       policy, cache behavior, concurrency and rollback to the Linux path.
