@@ -29,5 +29,4 @@ Verified on this Mac:
 - `--network none --memory 2048 --cpu 2`: `sysctl hw.memsize` = 2147483648,
   `hw.ncpu` = 2.
 
-The remaining phase-1 half is the Vole executor change in Vole #436 (linked
-below). Refs 01M91ZJAAXB3VHECX9TZVR21G9.
+The remaining phase-1 half is the Vole executor change in Vole #438. Refs 01M91ZJAAXB3VHECX9TZVR21G9.
