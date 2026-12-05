@@ -1,11 +1,15 @@
 ---
 title: "Go core: push local images"
-state: open
+state: merged
 author: keenan
 base: main
 head: e1fa9845e4ea8034f4863b01cdbd7f6bd6f9164f
 head_ref: feat/go-push
 created: 2026-12-05T19:48:27Z
+merged_base: 8f4ea1a49f72a1b8fed68d38ec694cc1acce5462
+merged_head: e1fa9845e4ea8034f4863b01cdbd7f6bd6f9164f
+merged_by: keenan
+merged_at: 2026-12-05T21:15:27Z
 ---
 Stacked on #55. Adds the push half of the portable OCI path.
 
