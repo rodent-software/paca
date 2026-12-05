@@ -2,8 +2,11 @@
 
 A macOS-capable OCI runtime for Apple silicon.
 
-**Status: pre-alpha.** The benchmark harness exists; there is no runtime yet.
-Scope and milestones: [#6](https://rodent.software/paca/issues/01M917XCX21EVYPEQSZTVNZ6MF).
+**Status: alpha.** R0–R5 are met: images pull and push by digest, a prepared
+macOS guest boots from them, and `paca create|exec|cp|rm` already runs Vole's
+macOS jobs on this Mac. The next track is parity with Tart,
+[docs/tart-parity.md](docs/tart-parity.md), tracked in
+[#25](https://rodent.software/paca/n/25).
 
 ## Why
 
@@ -13,27 +16,32 @@ pull an image from an OCI registry, run a command in it, get the command's exit
 status, tear the VM down. Pulling and running is the product; speed is a
 regression signal, not a claim.
 
+Paca exists because Vole has to ship a macOS job backend and cannot depend on
+Tart. Tart moved to `openai/tart` under FSL-1.1-ALv2, whose Permitted Purpose
+excludes a commercial product or service offering substantially similar
+functionality — which a forge with a macOS runner is. The replacement target is
+Tart's behaviour on Vole's path, not Tart's CLI:
+[docs/tart-parity.md](docs/tart-parity.md).
+
 ## Roadmap
 
-| | Milestone | Exit criterion |
-|---|---|---|
-| R0 | Image in, command out: resolve/pull OCI images, `run <ref> -- cmd` | Real registry image pulled by digest, exit status propagated |
+| | Milestone | Exit criterion | Status |
+|---|---|---|---|
+| R0 | Image in, command out: resolve/pull OCI images, `run <ref> -- cmd` | Real registry image pulled by digest, exit status propagated | met |
+| R1 | Own guest agent over vsock (no Tart components) | Agent runs from a Paca-prepared image | met |
+| R2 | Lifecycle: ephemeral runs, `exec`, env, signals, cleanup | Start/exec/kill/delete leaves nothing behind | met |
+| R3 | I/O and networking: copy-in default, opt-in shares, ports | Working tree in, build, results out | met |
+| R4 | The OCI contract: image compatibility vs runtime-spec, decided and prototyped | Documented, tested contract used outside the repo | met |
+| R5 | Distribution: pull/push with auth and digest pinning | An image round-trips to another machine by digest | met |
 
-| R1 | Own guest agent over vsock (no tart components) | Agent runs from a Paca-prepared image |
-| R2 | Lifecycle: ephemeral runs, `exec`, env, signals, cleanup | Start/exec/kill/delete leaves nothing behind |
-| R3 | I/O and networking: copy-in default, opt-in shares, ports | Working tree in, build, results out |
-| R4 | The OCI contract: image compatibility vs runtime-spec, decided and prototyped | Documented, tested contract used outside the repo |
-| R5 | Distribution: pull/push with auth and digest pinning | An image round-trips to another machine by digest |
-
-R0/R1/R2 status: `paca image resolve|pull|list|prepare`, `paca run <image> --
-<cmd>` and `paca create|ps|exec|stop|rm|gc` work. Images are pulled, digest-verified and assembled into a VM
-directory; `paca image prepare <image>` installs Paca's guest agent and a launchd
-job into the image. Runs clone the image, boot it with Virtualization.framework
-(no tart), execute a command over the agent on vsock, stream stdout/stderr and
-propagate the exit status. Ubuntu 24.04 runs in ~7 s end to end; a prepared macOS
-26 image in ~6.8 s, including a wrong `--password`, which proves the agent path
-does not touch SSH. Images that are not prepared still fall back to SSH as the
-R0 stopgap.
+R0–R5 status: `paca image resolve|pull|list|prepare|push|rm|prune`, `paca run
+<image> -- <cmd>` and `paca create|ps|exec|stop|rm|gc` work. Images are pulled,
+digest-verified and assembled into a VM directory; `paca image prepare <image>`
+installs Paca's guest agent and a launchd job into the image. Runs clone the
+image, boot it with Virtualization.framework (no Tart), execute a command over
+the agent on vsock, stream stdout/stderr and propagate the exit status. A
+prepared macOS 26 image reaches a command's exit status in about 6.8 s, without
+SSH or DHCP. Images that are not prepared still fall back to SSH as a stopgap.
 
 Created runs are VM-host daemons with a control socket: `paca exec --user
 <name|uid>` runs a command as that guest account (default root) through sudo,
@@ -54,7 +62,9 @@ On top of the image contract, Paca implements a mapping of the runc verbs:
 `ps <id>` (runc-style `--root` relocates run state; images stay in `--home`). It is a macOS
 translation (rootfs is a virtiofs mount, no namespaces/cgroups), documented in
 [docs/oci-contract.md](docs/oci-contract.md) and exercised by
-[Examples/oci-caller/paca-smoke.py](Examples/oci-caller/paca-smoke.py).
+[Examples/oci-caller/paca-smoke.py](Examples/oci-caller/paca-smoke.py). Vole does
+not use this surface — its seam is `ci/execute.Executor` — so the runc verbs are a
+compatibility extra and are not extended for Vole.
 
 ## Distribution
 
@@ -114,7 +124,9 @@ directory name); a third form mounts at an explicit existing guest path, and
 Known rough edges: first-time image preparation still needs SSH and a DHCP
 lease (agent refreshes and runs do not); `--user` selects a guest account but
 the OCI `gid` is ignored; live shares are opt-in and use virtiofs directly
-rather than a copy, so guest I/O on a large tree is slower than copy-in.
+rather than a copy, so guest I/O on a large tree is slower than copy-in; and
+every VM gets a NAT network device, so a job that declares no network still has
+outbound access until the network-off mode lands.
 
 The efficiency-first framing and its E1–E5 targets are retired. The harness in
 [`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)
@@ -133,6 +145,6 @@ over live virtiofs.
 ## Non-goals (for now)
 
 Multi-host orchestration, GUI apps, nested virtualization, Linux guests, and
-Dockerfile/Containerfile build semantics. Whether the OCI contract is image
-compatibility or runtime-spec compliance is decided in R4 of
-[#6](https://rodent.software/paca/issues/01M917XCX21EVYPEQSZTVNZ6MF).
+Dockerfile/Containerfile build semantics. The OCI contract is images by digest;
+the runtime-spec verbs are a compatibility extra. The work that matters is
+replacing Tart: [docs/tart-parity.md](docs/tart-parity.md).
