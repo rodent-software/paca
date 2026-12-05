@@ -1,0 +1,25 @@
+version: 1
+name: macOS Xcode
+on:
+  workflow-dispatch:
+jobs:
+  build:
+    runs-on: [macos]
+    image: tahoe-xcode
+    timeout: 30m
+    steps:
+      - name: build
+        run: |
+          set -eu
+          xcodebuild -version
+          cd Examples/macos-xcode
+          xcodebuild -scheme Hello -destination 'platform=macOS' \
+            -derivedDataPath "$PWD/.xcode" build
+          "$PWD/.xcode/Build/Products/Debug/Hello"
+      - name: package
+        run: |
+          set -eu
+          mkdir -p dist
+          cp Examples/macos-xcode/.xcode/Build/Products/Debug/Hello dist/Hello
+    artifacts:
+      - path: dist/Hello
