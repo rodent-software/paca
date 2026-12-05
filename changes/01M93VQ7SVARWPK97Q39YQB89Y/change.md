@@ -2,7 +2,7 @@
 title: "Go core: OCI registry client and resolve"
 state: open
 author: keenan
-base: feat/go-core
+base: main
 head: 1942378553908c7dc0aa94e06693c3839588f73e
 head_ref: feat/go-registry
 created: 2026-12-05T19:43:28Z
