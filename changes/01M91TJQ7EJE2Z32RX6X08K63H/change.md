@@ -1,11 +1,15 @@
 ---
 title: "R3: opt-in live host directory shares over virtiofs"
-state: open
+state: merged
 author: keenan
 base: main
 head: 4db7607e4e96911dde484463e2d2a74f0a554711
 head_ref: oci/r3-shares
 created: 2026-12-05T00:45:02Z
+merged_base: 6dd04041bb2e41015e85f1124fccf69b2af25050
+merged_head: 4db7607e4e96911dde484463e2d2a74f0a554711
+merged_by: keenan
+merged_at: 2026-12-05T00:46:50Z
 ---
 R3, final piece: opt-in live host directory shares, without copy-in.
 
