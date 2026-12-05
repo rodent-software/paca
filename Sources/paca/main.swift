@@ -1158,6 +1158,15 @@ struct PacaMain {
           + "--password selects another, and `paca image prepare \(image)` installs the agent.\n"
         ).utf8))
     }
+    var shares: [ShareSpec] = []
+    var tags = Set<String>()
+    for (index, raw) in arguments.list("share").enumerated() {
+      let share = try ShareSpec.parse(raw, index: index)
+      guard tags.insert(share.tag).inserted else {
+        throw HostError.invalid("duplicate share tag '\(share.tag)'")
+      }
+      shares.append(share)
+    }
     let options = RunOptions(
       image: image,
       command: command,
@@ -1168,7 +1177,8 @@ struct PacaMain {
       bootTimeout: arguments.double("boot-timeout") ?? 180,
       keep: arguments.flag("keep"),
       cpuCount: arguments.int("cpu"),
-      memoryMiB: arguments.int("memory"))
+      memoryMiB: arguments.int("memory"),
+      shares: shares)
     let status = try await RunSession.run(options)
     exit(status)
   }
@@ -1179,7 +1189,7 @@ struct PacaMain {
     usage:
       paca run <image> [--] <command> [args...] [--user <user>] [--password <password>]
           [--timeout <seconds>] [--boot-timeout <seconds>] [--memory <MiB>] [--cpu <n>]
-          [--home <path>] [--keep]
+          [--home <path>] [--keep] [--share <host-dir>[:<tag>][:ro]]...
       paca image prepare <image> [--agent <path>] [--password <password>] [--port <n>]
           [--timeout <seconds>] [--home <path>] [--force] [--keep]
       paca image pull <reference> [--name <name>] [--home <path>] [--store <path>] [--force]

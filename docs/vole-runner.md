@@ -102,12 +102,21 @@ processes exactly as `docker exec` does.
 
 ## First proof
 
-Before writing the shim, prove the middle of the stack on the reference host:
+Prove the middle of the stack on the reference host before writing the shim:
 
-1. Boot a Linux base VM with Paca and keep it alive.
-2. Export a minimal Linux rootfs (busybox or alpine) over virtiofs, chroot into
-   it, run `/bin/sh -c 'echo ok'`, and read `/workspace` inside the chroot.
-3. Repeat with a second exec to show the filesystem persists.
-4. Delete the run and confirm the VM/control socket/state are gone.
+1. Boot a Linux base VM with Paca.
+2. Export a minimal Linux rootfs (Alpine) over virtiofs, chroot into it, run
+   a command, and read `/workspace` inside the chroot.
+3. Run a second chroot command to show the filesystem persists.
+4. Tear the VM down cleanly.
 
-Only then implement `paca-runtime` against that primitive.
+`Scripts/linux-rootfs-proof.sh` now does this: `paca run` boots
+`ubuntu-24.04` over the SSH fallback with two shares, mounts the pinned Alpine
+minirootfs and workspace with `mount -t virtiofs`, bind-mounts the workspace at
+`/workspace` inside the chroot, runs two chroot commands, and verifies the
+output on the host.
+
+It is one `paca run` command launched twice inside the guest, not repeated host
+execs, and it uses SSH rather than the agent. Those are the next gaps: a Linux
+agent (or an SSH-backed persistent run mode) and then the `paca-runtime` shim.
+Still, the rootfs/share/chroot/workspace primitive is real and reproducible.

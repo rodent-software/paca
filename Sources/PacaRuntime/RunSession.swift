@@ -14,6 +14,7 @@ public struct RunOptions {
   public var keep: Bool
   public var cpuCount: Int?
   public var memoryMiB: Int?
+  public var shares: [ShareSpec]
 
   public init(
     image: String,
@@ -25,7 +26,8 @@ public struct RunOptions {
     bootTimeout: Double = 180,
     keep: Bool = false,
     cpuCount: Int? = nil,
-    memoryMiB: Int? = nil
+    memoryMiB: Int? = nil,
+    shares: [ShareSpec] = []
   ) {
     self.image = image
     self.command = command
@@ -37,6 +39,7 @@ public struct RunOptions {
     self.keep = keep
     self.cpuCount = cpuCount
     self.memoryMiB = memoryMiB
+    self.shares = shares
   }
 }
 
@@ -73,13 +76,21 @@ public enum RunSession {
       let serialLog = runDirectory.appendingPathComponent("serial.log")
       let vm = try VirtualMachine(
         directory: runDirectory, macAddress: mac, cpuCount: options.cpuCount,
-        memoryMiB: options.memoryMiB, serialLog: serialLog)
+        memoryMiB: options.memoryMiB, serialLog: serialLog, shares: options.shares)
       machine = vm
       try await vm.start()
 
       // Prepared images carry Paca's agent; use it and skip SSH entirely.
       if let agent = ImagePreparation.marker(in: imageDirectory) {
         let client = try await vm.connectToAgent(port: agent.port, timeout: options.bootTimeout)
+        if !options.shares.isEmpty {
+          let failures = await GuestNetwork.mount(client: client, shares: options.shares)
+          if !failures.isEmpty {
+            client.close()
+            await vm.stop()
+            throw RuntimeError.vm(failures.joined(separator: "; "))
+          }
+        }
         let status = try await client.exec(
           command: options.command,
           timeout: options.timeout, user: options.user,
