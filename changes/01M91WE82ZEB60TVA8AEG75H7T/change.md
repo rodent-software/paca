@@ -1,11 +1,15 @@
 ---
 title: "R5: authenticated push/pull, digest pinning, locking and inspection"
-state: open
+state: merged
 author: keenan
 base: main
 head: ff5c7cbad444db007d5e0a3c7ca914272c738bc0
 head_ref: oci/r5-distribution
 created: 2026-12-05T01:17:33Z
+merged_base: 2e750f16177c9b904ce074291d31ad8d8a54aa79
+merged_head: ff5c7cbad444db007d5e0a3c7ca914272c738bc0
+merged_by: keenan
+merged_at: 2026-12-05T01:19:01Z
 ---
 R5: distribution. Push/pull with credentials, digest pinning, locking and
 inspection — and an image that round-trips by digest to a real registry.
