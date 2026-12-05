@@ -558,6 +558,9 @@ struct PacaMain {
           $0.processEnv = bundle.config.process?.env
           $0.processCwd = bundle.config.process?.cwd
           $0.processTerminal = bundle.config.process?.terminal
+          $0.processUser = bundle.config.process?.user?.uid.flatMap {
+            $0 == 0 ? nil : String($0)
+          }
           $0.rootfsGuestPath = OCIContract.rootfsMountPoint
           $0.rootfsHostPath = bundle.rootfs.path
           $0.annotations = bundle.config.annotations
@@ -633,6 +636,7 @@ struct PacaMain {
       var command = arguments.remaining()
       var processCwd = arguments.string("cwd")
       var processEnvironment: [String: String] = [:]
+      var processUser = arguments.string("user")
       if let processFile = arguments.string("process") {
         let data = try Data(contentsOf: URL(fileURLWithPath: processFile))
         let process = try JSONDecoder().decode(BundleConfig.Process.self, from: data)
@@ -641,6 +645,9 @@ struct PacaMain {
           process.cwd, rootfsHost: state.rootfsHostPath,
           mountPoint: state.rootfsGuestPath)
         processEnvironment = OCIContract.environment(process.env)
+        if processUser == nil, let uid = process.user?.uid {
+          processUser = String(uid)
+        }
       } else if state.rootfsHostPath != nil {
         command = OCIContract.mapCommand(
           command, rootfsHost: state.rootfsHostPath,
@@ -670,6 +677,7 @@ struct PacaMain {
         cwd: processCwd,
         environment: environment.isEmpty ? nil : environment,
         timeout: arguments.double("timeout") ?? 600,
+        user: processUser,
         onStdout: { FileHandle.standardOutput.write($0) },
         onStderr: { FileHandle.standardError.write($0) })
       exit(status)
@@ -731,7 +739,7 @@ struct PacaMain {
       let started = try client.start(StartMessage(
         command: command, cwd: cwd,
         environment: environment.isEmpty ? nil : environment,
-        stdout: stdout, stderr: stderr))
+        stdout: stdout, stderr: stderr, user: state.processUser))
       if let pid = started.pid {
         print("started \(name) (guest pid \(pid))")
       } else {
@@ -1047,7 +1055,7 @@ struct PacaMain {
       image: image,
       command: command,
       home: home,
-      user: arguments.string("user") ?? "admin",
+      user: arguments.string("user"),
       password: password,
       timeout: arguments.double("timeout") ?? 600,
       bootTimeout: arguments.double("boot-timeout") ?? 180,
@@ -1107,7 +1115,7 @@ struct PacaMain {
       paca create --bundle <dir> [--image <image>] [--pid-file <path>] <id>
       paca start <id> | paca state [--format json|text] <id>
       paca kill <id> [signal] | paca delete [--force] <id>
-      paca exec [--process <process.json>] <id> -- <command>
+      paca exec [--process <process.json>] [--user <user>] <id> -- <command>
                                               (OCI runtime-spec mapping; see docs/oci-contract.md)
       paca ps | paca stop <name> | paca rm <name> | paca gc [--dry-run]
       paca cp <host-path> <run>:<guest-path>     (and the reverse direction)

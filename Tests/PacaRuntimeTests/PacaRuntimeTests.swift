@@ -378,6 +378,8 @@ final class OCIContractTests: XCTestCase {
       mount + "/work")
     XCTAssertEqual(
       OCIContract.mapCwd("/", rootfsHost: bundle.rootfs.path, mountPoint: mount), mount)
+    XCTAssertEqual(
+      OCIContract.mapPath("sh", rootfsHost: bundle.rootfs.path, mountPoint: mount), "sh")
   }
 
   func testSignals() {

@@ -84,6 +84,7 @@ public final class ControlClient {
     environment: [String: String]? = nil,
     timeout: Double = 600,
     stdin: FileHandle? = nil,
+    user: String? = nil,
     onStdout: (Data) -> Void,
     onStderr: (Data) -> Void
   ) throws -> Int32 {
@@ -95,7 +96,7 @@ public final class ControlClient {
       .exec,
       ExecRequest(
         command: command, cwd: cwd, environment: environment,
-        stdin: stdin != nil ? true : nil))
+        stdin: stdin != nil ? true : nil, user: user))
     if let stdin {
       let descriptor = stdin.fileDescriptor
       Thread {

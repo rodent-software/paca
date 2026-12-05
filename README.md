@@ -35,8 +35,10 @@ propagate the exit status. Ubuntu 24.04 runs in ~7 s end to end; a prepared macO
 does not touch SSH. Images that are not prepared still fall back to SSH as the
 R0 stopgap.
 
-Created runs are VM-host daemons with a control socket: `paca exec` streams
-stdio and propagates the exit status, forwards SIGINT/SIGTERM/SIGHUP to the
+Created runs are VM-host daemons with a control socket: `paca exec --user
+<name|uid>` runs a command as that guest account (default root) through sudo,
+preserving cwd and environment; `paca exec` streams stdio and propagates the
+exit status, forwards SIGINT/SIGTERM/SIGHUP to the
 guest process group, and enforces `--timeout`. `paca ps` distinguishes ready,
 booting and orphaned runs, `paca gc` removes orphans, and `paca rm` stops and
 deletes. `paca cp <host-path> <run>:<guest-path>` copies trees and files in

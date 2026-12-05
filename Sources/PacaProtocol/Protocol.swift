@@ -26,15 +26,19 @@ public struct ExecRequest: Codable {
   /// When true the agent keeps the child's stdin open and feeds it from
   /// `.stdin` frames until `.stdinEnd`.
   public var stdin: Bool?
+  /// Guest user to run the process as (name, or a numeric uid the agent
+  /// resolves). Nil means the agent's own user (root).
+  public var user: String?
 
   public init(
     command: [String], cwd: String? = nil, environment: [String: String]? = nil,
-    stdin: Bool? = nil
+    stdin: Bool? = nil, user: String? = nil
   ) {
     self.command = command
     self.cwd = cwd
     self.environment = environment
     self.stdin = stdin
+    self.user = user
   }
 }
 
@@ -77,14 +81,16 @@ public struct StartMessage: Codable {
   public var environment: [String: String]?
   public var stdout: String
   public var stderr: String
+  public var user: String?
   public init(command: [String], cwd: String? = nil,
               environment: [String: String]? = nil,
-              stdout: String, stderr: String) {
+              stdout: String, stderr: String, user: String? = nil) {
     self.command = command
     self.cwd = cwd
     self.environment = environment
     self.stdout = stdout
     self.stderr = stderr
+    self.user = user
   }
 }
 

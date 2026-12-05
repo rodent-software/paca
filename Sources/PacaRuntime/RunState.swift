@@ -84,6 +84,8 @@ public struct RunState: Codable, Equatable {
   public var processEnv: [String]?
   public var processCwd: String?
   public var processTerminal: Bool?
+  /// Guest user for the OCI main process (uid string or name).
+  public var processUser: String?
   public var rootfsGuestPath: String?
   public var rootfsHostPath: String?
   public var annotations: [String: String]?

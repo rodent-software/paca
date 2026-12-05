@@ -68,6 +68,7 @@ public final class GuestAgentClient {
     timeout: Double = 600,
     stdin: FileHandle? = nil,
     stdinOpen: Bool = false,
+    user: String? = nil,
     onPID: ((Int32) -> Void)? = nil,
     onStdout: @escaping (Data) -> Void,
     onStderr: @escaping (Data) -> Void
@@ -84,7 +85,7 @@ public final class GuestAgentClient {
             .exec,
             ExecRequest(
               command: command, cwd: cwd, environment: environment,
-              stdin: (stdin != nil || stdinOpen) ? true : nil))
+              stdin: (stdin != nil || stdinOpen) ? true : nil, user: user))
           if let stdin {
             let descriptor = stdin.fileDescriptor
             Thread {

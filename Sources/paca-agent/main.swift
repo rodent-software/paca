@@ -85,8 +85,21 @@ enum AgentExec {
     if let extra = request.environment {
       for (key, value) in extra { environment[key] = value }
     }
+    var command = request.command
+    if let requested = request.user?
+      .trimmingCharacters(in: .whitespacesAndNewlines), !requested.isEmpty {
+      let name = try resolveUser(requested)
+      if name != "root" {
+        guard access("/usr/bin/sudo", X_OK) == 0 else {
+          throw AgentError("guest image has no /usr/bin/sudo for --user")
+        }
+        // -E keeps the request environment, -H derives HOME from the target
+        // user, -n never prompts (the agent is root).
+        command = ["/usr/bin/sudo", "-n", "-E", "-H", "-u", name] + command
+      }
+    }
     let child = try spawn(
-      command: request.command, cwd: request.cwd, environment: environment,
+      command: command, cwd: request.cwd, environment: environment,
       wantsStdin: request.stdin == true)
     try socket.writeJSON(.pid, PIDMessage(pid: child.pid))
     let stdinSink = StdinSink(child.stdin)
@@ -189,6 +202,25 @@ enum AgentExec {
     var stdout: FileHandle
     var stderr: FileHandle
     var stdin: FileHandle?
+  }
+
+  /// Accepts a name or a numeric uid and returns a name sudo understands.
+  static func resolveUser(_ text: String) throws -> String {
+    var entry = passwd()
+    var buffer = [CChar](repeating: 0, count: 1024)
+    var result: UnsafeMutablePointer<passwd>?
+    if let uid = UInt32(text) {
+      let status = getpwuid_r(uid_t(uid), &entry, &buffer, buffer.count, &result)
+      guard status == 0, let found = result, let name = found.pointee.pw_name else {
+        throw AgentError("no guest user with uid \(uid)")
+      }
+      return String(cString: name)
+    }
+    let status = getpwnam_r(text, &entry, &buffer, buffer.count, &result)
+    guard status == 0, result != nil else {
+      throw AgentError("no guest user '\(text)'")
+    }
+    return text
   }
 
   static func spawn(

@@ -70,7 +70,9 @@ public enum OCIContract {
   /// example /bin/sh, which the macOS image provides).
   public static func mapPath(_ path: String, rootfsHost: String?, mountPoint: String?) -> String {
     guard let rootfsHost, let mountPoint, !rootfsHost.isEmpty else { return path }
-    guard path.hasPrefix("/") else { return mountPoint + "/" + path }
+    // Relative argv[0] is a PATH lookup in the guest; only absolute paths can
+    // be mapped into the shared rootfs.
+    guard path.hasPrefix("/") else { return path }
     let inRootfs = rootfsHost + path
     if FileManager.default.fileExists(atPath: inRootfs) {
       return mountPoint + path

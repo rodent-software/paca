@@ -6,7 +6,8 @@ public struct RunOptions {
   public var image: String
   public var command: [String]
   public var home: URL
-  public var user: String
+  /// Guest user for agent runs; SSH login user when falling back to SSH.
+  public var user: String?
   public var password: String
   public var timeout: Double
   public var bootTimeout: Double
@@ -18,7 +19,7 @@ public struct RunOptions {
     image: String,
     command: [String],
     home: URL = PacaHome.root,
-    user: String = "admin",
+    user: String? = nil,
     password: String,
     timeout: Double = 600,
     bootTimeout: Double = 180,
@@ -81,7 +82,7 @@ public enum RunSession {
         let client = try await vm.connectToAgent(port: agent.port, timeout: options.bootTimeout)
         let status = try await client.exec(
           command: options.command,
-          timeout: options.timeout,
+          timeout: options.timeout, user: options.user,
           onStdout: { FileHandle.standardOutput.write($0) },
           onStderr: { FileHandle.standardError.write($0) })
         client.close()
@@ -99,7 +100,7 @@ public enum RunSession {
           "\(error); VM state: \(vm.currentState); serial tail: "
             + String(serial.suffix(400)).trimmingCharacters(in: .whitespacesAndNewlines))
       }
-      let ssh = SSHRunner(user: options.user, password: options.password)
+      let ssh = SSHRunner(user: options.user ?? "admin", password: options.password)
       let result = try ssh.run(
         host: host, command: options.command, timeout: options.timeout)
       FileHandle.standardOutput.write(Data(result.stdout.utf8))

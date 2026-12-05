@@ -182,3 +182,17 @@ final class StartFrameTests: XCTestCase {
     XCTAssertEqual(FrameType.start.rawValue, 17)
   }
 }
+
+final class UserMessageTests: XCTestCase {
+  func testExecRequestCarriesUser() throws {
+    let data = try JSONEncoder().encode(ExecRequest(command: ["id"], user: "admin"))
+    XCTAssertEqual(try JSONDecoder().decode(ExecRequest.self, from: data).user, "admin")
+  }
+
+  func testStartMessageCarriesUser() throws {
+    let message = StartMessage(
+      command: ["id"], stdout: "/tmp/o", stderr: "/tmp/e", user: "501")
+    let data = try JSONEncoder().encode(message)
+    XCTAssertEqual(try JSONDecoder().decode(StartMessage.self, from: data).user, "501")
+  }
+}

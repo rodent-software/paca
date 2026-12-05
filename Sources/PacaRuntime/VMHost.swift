@@ -185,6 +185,7 @@ public enum VMHost {
             let status = try await client.exec(
               command: request.command, cwd: request.cwd,
               environment: request.environment, timeout: 30 * 24 * 3600,
+              user: request.user,
               onPID: { pid in
                 try? RunState.update(at: directory) { $0.mainPID = pid }
               },
@@ -253,7 +254,7 @@ public enum VMHost {
         do {
           let status = try await client.exec(
             command: request.command, cwd: request.cwd, environment: request.environment,
-            timeout: 24 * 3600, stdinOpen: request.stdin == true,
+            timeout: 24 * 3600, stdinOpen: request.stdin == true, user: request.user,
             onStdout: { try? control.writeFrame(Frame(type: .stdout, payload: $0)) },
             onStderr: { try? control.writeFrame(Frame(type: .stderr, payload: $0)) })
           reader.cancel()

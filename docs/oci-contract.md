@@ -49,6 +49,7 @@ overrides it. Image-mode commands (`paca create <image>`, `exec`, `cp`,
 | `process.cwd` | Mapped under the rootfs mount (`/` -> `/Volumes/paca/rootfs`) |
 | `process.args` | `args[0]` is mapped into the rootfs if that path exists there; otherwise it is a guest path (e.g. `/bin/sh`) |
 | `process.env` | Passed to the guest process |
+| `process.user.uid` | Resolved to a guest account and run with sudo; `gid` is ignored (the agent is root) |
 | `process.terminal` | Ignored; no console socket/pty |
 | `mounts`, `hooks`, `linux.*`, `windows.*`, `solaris.*` | Ignored |
 | `hostname` | Ignored |
