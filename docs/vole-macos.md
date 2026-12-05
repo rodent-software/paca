@@ -10,11 +10,13 @@ macOS track of #25.
   `/workspace`, `/cache` and `/run/vole`.
 - Vole #429 added `ci/execute/paca` and `vole runner --executor paca`.
 - Paca #35 adds the manual `macOS Smoke` workflow.
+- Paca #37 adds `Examples/macos-xcode` and the manual `macOS Xcode` workflow,
+  which builds a Swift package with `xcodebuild`.
 - This Mac is registered as a user launchd runner with `--jobs 2`, the explicit
   repository allowlist `paca`, and the labels `macos, arm64`.
 
-M1 (job contract/routing) and M2 (Paca backend) are implemented. M3 is a smoke
-test today: a real Xcode build needs an image prepared with Xcode.
+M1 (job contract/routing) and M2 (Paca backend) are implemented. M3 now includes
+a real unsigned Xcode build; signing, keychains and notarization remain.
 
 ## How a job runs
 
@@ -54,7 +56,24 @@ directory '/Library/Developer/CommandLineTools' is a command line tools instance
 ```
 
 The smoke workflow therefore asserts `sw_vers`, `uname`, `clang` and the SDK.
-An Xcode image can replace `tahoe-base` without changing the job shape.
+
+`tahoe-xcode` is a separate prepared image with Xcode 27.2 copied from this
+host. Preparing it is a host operation, not something a workflow can do:
+
+1. clone/copy `~/.paca/vms/tahoe-base` to `~/.paca/vms/tahoe-xcode`;
+2. boot a seed run from the base image;
+3. `paca cp /Applications/Xcode.app <run>:/Applications/Xcode.app`;
+4. accept the licence, select the developer directory, run first launch, and
+   `sync` so the changes reach the disk image;
+5. stop the seed run, move its `disk.img` and `nvram.bin` into
+   `~/.paca/vms/tahoe-xcode`, and remove the run.
+
+The `sync` matters: a stop immediately after `xcode-select` can lose the
+selection during promotion. The resulting image is about 47 GiB and stays in
+`~/.paca/vms`; it is not committed.
+
+The smoke workflow still uses `tahoe-base`. The Xcode workflow names
+`tahoe-xcode` and builds `Examples/macos-xcode` with `xcodebuild`.
 
 ## Install the runner
 
@@ -94,10 +113,10 @@ Override the defaults with `VOLE_REPOS`, `VOLE_LABELS`, `VOLE_JOBS`,
 `VOLE_REMOTE`, `PACA_BIN`, `PACA_HOME` or `KNOWN_HOSTS`. The script refuses an
 older `vole` without `--executor`.
 
-## Verified smoke run
+## Verified runs
 
-The workflow is `.vole/workflows/macos-smoke.yaml`; it is dispatched manually
-because it is a smoke test, not a gate on every push.
+The smoke workflow is `.vole/workflows/macos-smoke.yaml`; it is dispatched
+manually because it is a smoke test, not a gate on every push.
 
 ```sh
 vole workflow dispatch --remote origin \
@@ -127,10 +146,24 @@ Two simultaneous dispatches ran in overlapping intervals (started 03:51:30 and
 03:51:32, finished 03:51:46 and 03:51:49), confirming the two-VM runner budget.
 The run record says `environment: tahoe-base via paca`.
 
+The Xcode workflow is `.vole/workflows/macos-xcode.yaml`:
+
+```text
+id:         01M926054XAFD17W6PVK2MZCM6
+environment: tahoe-xcode via paca, network none
+status:     success
+steps:      build ok (12s), package ok (407ms)
+duration:   29s
+artifact:   Hello (61.1 KiB)
+```
+
+Its log ends with `** BUILD SUCCEEDED **` and `hello from Xcode`, so this is a
+real Xcode compile and link, not a Command Line Tools invocation.
+
 ## Remaining work
 
-- Prepare and publish an image with Xcode, then run a real build/test/sign job.
 - Keychain and signing-identity injection and cleanup for Xcode jobs.
+- Xcode image distribution (the local `tahoe-xcode` is a host operation).
 - Pull an OCI macOS image in `Prepare`; today the image must already be local.
 - Cancellation and job-level cleanup for a VM that is booting or wedged.
 - Network, services and per-job limits are intentionally unsupported.
