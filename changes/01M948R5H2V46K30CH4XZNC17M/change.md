@@ -1,11 +1,15 @@
 ---
 title: "Go macOS/VZ runtime"
-state: open
+state: merged
 author: keenan
 base: main
 head: 3fd89442d597e29c40a511f04a54a61ce41c3ca2
 head_ref: feat/go-vz-runtime
 created: 2026-12-05T23:31:09Z
+merged_base: c65a28e47522f7aa5fbcbaa58e4a4291cc2a762a
+merged_head: 3fd89442d597e29c40a511f04a54a61ce41c3ca2
+merged_by: keenan
+merged_at: 2026-12-05T23:31:28Z
 ---
 Add the M2 macOS/VZ runtime to the Go binary.
 
