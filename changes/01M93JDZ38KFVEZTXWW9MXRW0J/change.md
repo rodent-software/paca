@@ -1,6 +1,6 @@
 ---
 title: "Paca: commit a run to an image for VM recipes"
-state: open
+state: closed
 author: keenan
 base: feat/network-none-limits
 head: f56ce5c7c81ceae6cedfb595730f3b4e69b63041
