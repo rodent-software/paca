@@ -85,3 +85,37 @@ not sufficient for keychains by itself.
 - How are keychains and signing identities scoped and cleaned up?
 - Is a two-VM cap acceptable for the intended CI, or does this need a
   save/restore or pool path?
+
+## Proposed job shape
+
+The Vole job and the Paca invocation can be kept small:
+
+```yaml
+jobs:
+  build:
+    runs-on: [macos]
+    macos-image: tahoe-xcode
+    steps:
+      - run: xcodebuild -scheme App -destination 'platform=macOS' test
+      - run: cp -R build/App.app "$VOLE_ARTIFACTS/App.app"
+```
+
+Paca's side of that contract is a prepared image plus shares:
+
+```sh
+paca create tahoe-xcode --name <job-id> \
+  --share "$WORKSPACE:workspace" --share "$CACHE:cache"
+paca exec <job-id> --user admin --cwd /Volumes/paca/workspace -- /bin/sh -c "<step>"
+paca cp <job-id>:/Volumes/paca/workspace "$ARTIFACTS"
+paca stop <job-id>
+paca rm <job-id>
+```
+
+The guest paths are deliberately fixed (`/Volumes/paca/workspace`,
+`/Volumes/paca/cache`). The runner owns host-side temp dirs and cleanup; Paca
+owns the VM and agent.
+
+`Scripts/macos-job-proof.sh` exercises that shape on a prepared `tahoe-base`:
+workspace and cache shares, two steps with `--user`, `--cwd`, `--env`, a known
+exit status, and artifact copy-out. It is a proof of the Paca half, not a Vole
+integration: Vole still needs the macOS job field and runner routing.
