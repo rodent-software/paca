@@ -86,11 +86,10 @@ up. `--publish` proxies loopback TCP ports to that address. `--share
 in the guest at `/Volumes/paca/<tag>` (tag defaults to the directory name);
 `ro` makes it read-only.
 
-Known rough edges: guest DHCP/DNS only comes up on some cold boots (image
-preparation retries and still depends on it), and the agent still runs
-commands as root (user selection is not implemented). Live shares are opt-in
-and use virtiofs directly rather than a copy, so guest I/O on a large tree is
-slower than copy-in.
+Known rough edges: first-time image preparation still needs SSH and a DHCP
+lease (agent refreshes and runs do not); `--user` selects a guest account but
+the OCI `gid` is ignored; live shares are opt-in and use virtiofs directly
+rather than a copy, so guest I/O on a large tree is slower than copy-in.
 
 The efficiency-first framing and its E1–E5 targets are retired. The harness in
 [`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)

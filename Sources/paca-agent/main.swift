@@ -105,6 +105,7 @@ enum AgentExec {
     let stdinSink = StdinSink(child.stdin)
     let broken = AtomicFlag()
     let finished = AtomicFlag()
+    let closed = AtomicFlag()
 
     let group = DispatchGroup()
     func pump(_ handle: FileHandle, type: FrameType) {
@@ -116,6 +117,10 @@ enum AgentExec {
         // available.
         let descriptor = handle.fileDescriptor
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        // After the session ends, keep draining the pipe but stop forwarding:
+        // a background service may hold it open and write later. Killing it
+        // would defeat `cmd &`.
+        var forwarding = true
         while true {
           let count = buffer.withUnsafeMutableBytes { raw in
             Darwin.read(descriptor, raw.baseAddress, raw.count)
@@ -125,12 +130,18 @@ enum AgentExec {
             return
           }
           if count == 0 { return }
-          do {
-            try socket.writeFrame(Frame(type: type, payload: Data(buffer[0..<count])))
-          } catch {
-            broken.set()
-            killGroup(child.pid, SIGTERM)
-            return
+          if forwarding && !closed.get() {
+            do {
+              try socket.writeFrame(Frame(type: type, payload: Data(buffer[0..<count])))
+            } catch {
+              if finished.get() || closed.get() {
+                forwarding = false
+              } else {
+                broken.set()
+                killGroup(child.pid, SIGTERM)
+                return
+              }
+            }
           }
         }
       }
@@ -146,8 +157,9 @@ enum AgentExec {
         do {
           frame = try socket.readFrame()
         } catch {
-          FileHandle.standardError.write(Data((
-            "paca-agent: reader ended finished=\(finished.get()) broken=\(broken.get())\n").utf8))
+          // A clean finish is followed by the host closing its end; that must
+          // not kill background children. An early EOF means the client went
+          // away, so stop the group.
           if finished.get() { return }
           broken.set()
           killGroup(child.pid, SIGTERM)
@@ -177,6 +189,7 @@ enum AgentExec {
     reader.start()
 
     let status = waitForExit(child.pid)
+    finished.set()
     // Give the pumps a moment to flush buffered output, but never wait forever:
     // a grandchild can keep the pipes open after the command itself exits.
     let deadline = Date().addingTimeInterval(2)
@@ -186,6 +199,7 @@ enum AgentExec {
     if !broken.get() {
       try socket.writeJSON(.exit, ExitMessage(status: status))
     }
+    closed.set()
     socket.close()
   }
 
