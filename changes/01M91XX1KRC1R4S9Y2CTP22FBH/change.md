@@ -1,11 +1,15 @@
 ---
 title: "Keep guest background processes alive after an exec session ends"
-state: open
+state: merged
 author: keenan
 base: main
 head: 6e96661617b6d12267f6881c06ee4709844c9132
 head_ref: fix/background-processes
 created: 2026-12-05T01:43:06Z
+merged_base: 671e7bb7356df0bfd5ff80043ba93442848456de
+merged_head: 6e96661617b6d12267f6881c06ee4709844c9132
+merged_by: keenan
+merged_at: 2026-12-05T01:44:45Z
 ---
 Last runtime gap from #16: background processes started inside a guest command
 no longer die when the exec session ends.
