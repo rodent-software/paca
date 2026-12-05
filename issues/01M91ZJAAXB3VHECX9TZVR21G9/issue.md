@@ -20,7 +20,7 @@ CLI: `docs/tart-parity.md`.
 
 ## What works now
 
-- Vole #429 added `ci/execute/paca` and `vole runner --executor paca`. A macOS
+- [Vole #429](https://rodent.software/vole/n/429) added `ci/execute/paca` and `vole runner --executor paca`. A macOS
   job names a prepared local Paca image and carries the `macos` label.
 - Paca #34 added explicit guest paths (`/workspace`, `/cache`, `/run/vole`).
 - Paca #35 and #37 added the manual smoke workflow and a real, unsigned
@@ -33,7 +33,7 @@ CLI: `docs/tart-parity.md`.
 
 ## Remaining
 
-Vole #434 is the parity contract; this is the Paca side of it.
+[Vole #434](https://rodent.software/vole/n/434) is the parity contract; this is the Paca side of it.
 
 - [ ] Network-off mode. Every VM gets a NAT device today, so `network: none` is
       not enforced. Start the VM without a network device and make the claim
@@ -49,7 +49,7 @@ Vole #434 is the parity contract; this is the Paca side of it.
 - [ ] Cancellation and cleanup for a VM that is booting or wedged.
 - [ ] Memory and CPU limits mapped from the job and advertised as `Limits`.
 - [ ] `Executor.Prune`: reclaim VM disk and images by age (a no-op today).
-- [ ] Decide services (Vole #434 workstream 3). An OCI Linux service image cannot
+- [ ] Decide services ([Vole #434](https://rodent.software/vole/n/434) workstream 3). An OCI Linux service image cannot
       run inside a macOS guest; the candidate is host containers published into
       the guest.
 - [ ] Copy the checkout in and artifacts out with `paca cp` instead of using the
@@ -71,6 +71,6 @@ Paca-backed runner.
   runtime-spec verbs stay a compatibility extra and are not extended for Vole.
 - `tart` CLI compatibility.
 
-Related: #6 (macOS OCI runtime v1), #16 (distribution polish), Vole #434
-(workflow parity across executors), Vole #423 (VM backends). Design:
+Related: #6 (macOS OCI runtime v1), #16 (distribution polish), [Vole #434](https://rodent.software/vole/n/434)
+(workflow parity across executors), [Vole #423](https://rodent.software/vole/n/423) (VM backends). Design:
 `docs/vole-macos.md`, `docs/tart-parity.md`.
