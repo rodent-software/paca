@@ -13,6 +13,10 @@ public struct RunState: Codable, Equatable {
   public var pid: Int32
   public var macAddress: String
   public var agentPort: UInt32
+  /// Manual guest address assigned by the VM host after boot, if any.
+  public var guestIP: String?
+  /// `<host-port>:<guest-port>` mappings.
+  public var publish: [String]?
 
   public static let stateName = "run.json"
   public static let controlName = "control.sock"

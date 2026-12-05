@@ -377,11 +377,21 @@ struct PacaMain {
       guard let image = arguments.next() else {
         throw HostError.invalid("usage: paca create <image> [--name <name>]")
       }
+      let publish = arguments.list("publish")
+      for mapping in publish {
+        let parts = mapping.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, let hostPort = UInt16(parts[0]),
+              let guestPort = UInt16(parts[1]), hostPort > 0, guestPort > 0 else {
+          throw HostError.invalid(
+            "invalid --publish '\(mapping)' (expected <host-port>:<guest-port>)")
+        }
+      }
       let state = try await SessionCreate.create(
         image: image,
         name: arguments.string("name"),
         home: home,
-        bootTimeout: arguments.double("boot-timeout") ?? 180)
+        bootTimeout: arguments.double("boot-timeout") ?? 180,
+        publish: publish)
       print("created \(state.name) (pid \(state.pid), image \(state.image))")
       print("exec    paca exec \(state.name) -- <command>")
 
@@ -398,7 +408,8 @@ struct PacaMain {
         } else {
           status = "orphan"
         }
-        print("\(state.name)\t\(status)\tpid \(state.pid)\t\(state.image)\t\(state.createdAt)")
+        let ip = state.guestIP ?? "-"
+        print("\(state.name)\t\(status)\tpid \(state.pid)\t\(state.image)\t\(ip)\t\(state.createdAt)")
       }
 
     case "exec":
@@ -461,16 +472,10 @@ struct PacaMain {
       }
       let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
       defer { client.close() }
-      var output = Data()
-      let status = try client.exec(
-        command: ["/bin/sh", "-c", "/usr/sbin/ipconfig getifaddr en0 || true"],
-        timeout: 15, onStdout: { output.append($0) }, onStderr: { _ in })
-      let text = String(data: output, encoding: .utf8)?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      guard status == 0, !text.isEmpty else {
+      guard let address = try client.status().guestIP else {
         throw RuntimeError.network("run '\(name)' has no guest IP yet")
       }
-      print(text)
+      print(address)
 
     case "stop":
       guard let name = arguments.next() else {
@@ -747,7 +752,8 @@ struct PacaMain {
 
     usage:
       paca run <image> [--] <command> [args...]
-      paca create <image> [--name <name>]
+      paca create <image> [--name <name>] [--publish <host>:<guest>]...
+                                              (publish maps 127.0.0.1:<host> to the guest)
                                               then: paca exec <name> -- <command>
       paca ps | paca stop <name> | paca rm <name> | paca gc [--dry-run]
       paca cp <host-path> <run>:<guest-path>     (and the reverse direction)

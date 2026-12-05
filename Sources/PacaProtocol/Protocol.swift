@@ -50,14 +50,26 @@ public struct StatusMessage: Codable {
   public var agentPort: UInt32
   public var running: Bool
   public var ready: Bool
+  public var guestIP: String?
   public init(name: String, image: String, pid: Int32, agentPort: UInt32,
-              running: Bool, ready: Bool) {
+              running: Bool, ready: Bool, guestIP: String? = nil) {
     self.name = name
     self.image = image
     self.pid = pid
     self.agentPort = agentPort
     self.running = running
     self.ready = ready
+    self.guestIP = guestIP
+  }
+}
+
+public struct NetworkMessage: Codable {
+  public var address: String?
+  /// Publish mappings that could not be started (for example a busy host port).
+  public var errors: [String]?
+  public init(address: String?, errors: [String]? = nil) {
+    self.address = address
+    self.errors = errors
   }
 }
 

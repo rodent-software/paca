@@ -8,7 +8,7 @@ import PacaSupport
 public enum VMHost {
   @MainActor
   public static func serve(runDirectory: URL, bootTimeout: Double = 180) async throws {
-    var state = try RunState.load(from: runDirectory)
+    let state = try RunState.load(from: runDirectory)
     let listener: UnixListener
 
     let vm = try VirtualMachine(
@@ -59,6 +59,32 @@ public enum VMHost {
     }
   }
 
+  @MainActor
+  static func startPortForwards(_ mappings: [String], state: RunState) -> [String] {
+    var failures: [String] = []
+    for mapping in mappings {
+      let parts = mapping.split(separator: ":")
+      guard parts.count == 2, let hostPort = UInt16(parts[0]),
+            let guestPort = UInt16(parts[1]) else {
+        debug("ignoring invalid publish mapping \(mapping)")
+        failures.append("invalid mapping '\(mapping)'")
+        continue
+      }
+      do {
+        let proxy = try TCPProxy(listenPort: hostPort, targetPort: guestPort) {
+          let current = (try? RunState.load(from: state.directoryURL)) ?? state
+          return current.guestIP.map { ($0, guestPort) }
+        }
+        proxy.start()
+        debug("publishing 127.0.0.1:\(hostPort) -> guest:\(guestPort)")
+      } catch {
+        debug("could not publish \(mapping): \(error)")
+        failures.append("could not publish \(mapping): \(error)")
+      }
+    }
+    return failures
+  }
+
   static func debug(_ message: String) {
     guard ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil else { return }
     FileHandle.standardError.write(Data("vmhost: \(message)\n".utf8))
@@ -76,10 +102,33 @@ public enum VMHost {
       switch frame.type {
       case .status:
         let running = await vm.isRunning
+        let current = (try? RunState.load(from: state.directoryURL)) ?? state
         let status = StatusMessage(
           name: state.name, image: state.image, pid: getpid(),
-          agentPort: state.agentPort, running: running, ready: true)
+          agentPort: state.agentPort, running: running, ready: true,
+          guestIP: current.guestIP)
         try control.writeJSON(.status, status)
+
+      case .network:
+        let client = try await vm.connectToAgent(port: state.agentPort, timeout: 60)
+        let address = GuestNetwork.staticAddress(seed: "run:\(state.name)")
+        let configured = await GuestNetwork.configure(client: client, address: address)
+        client.close()
+        var failures: [String] = []
+        if configured {
+          var current = state
+          current.guestIP = address
+          try? current.save()
+          debug("guest IP \(address)")
+          if let mappings = current.publish, !mappings.isEmpty {
+            failures = await startPortForwards(mappings, state: current)
+          }
+        } else {
+          debug("guest network: could not configure en0")
+        }
+        try control.writeJSON(.network, NetworkMessage(
+          address: configured ? address : nil,
+          errors: failures.isEmpty ? nil : failures))
 
       case .stop:
         await vm.stop()

@@ -42,12 +42,18 @@ booting and orphaned runs, `paca gc` removes orphans, and `paca rm` stops and
 deletes. `paca cp <host-path> <run>:<guest-path>` copies trees and files in
 either direction over the agent (tar streaming over a stdin channel), so a
 working tree can be copied in, built, and the result copied out without guest
-networking. `paca ip` reports the guest address when its network is up.
+networking. `paca ip` reports the guest's address and `paca create --publish
+<host>:<guest>` forwards a loopback TCP port to the guest.
 
-Known rough edges: guest DHCP only comes up on some cold boots (image
-preparation retries; `paca ip` and anything network-facing depends on it), live
-directory shares and host-to-guest port publishing are not implemented yet, and
-the agent still runs commands as root (user selection is not implemented).
+A created run gets a deterministic address derived from its name
+(`192.168.64.200-250`) assigned over the agent, so host-to-guest traffic does
+not depend on vmnet DHCP; DHCP is left running and supplies DNS when it comes
+up. `--publish` proxies loopback TCP ports to that address.
+
+Known rough edges: guest DHCP/DNS only comes up on some cold boots (image
+preparation retries and still depends on it), live directory shares are not
+implemented yet, and the agent still runs commands as root (user selection is
+not implemented).
 
 The efficiency-first framing and its E1–E5 targets are retired. The harness in
 [`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)

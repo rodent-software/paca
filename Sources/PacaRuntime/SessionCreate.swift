@@ -11,7 +11,8 @@ public enum SessionCreate {
     image: String,
     name requestedName: String? = nil,
     home: URL = PacaHome.root,
-    bootTimeout: Double = 180
+    bootTimeout: Double = 180,
+    publish: [String] = []
   ) async throws -> RunState {
     let imageDirectory = home
       .appendingPathComponent("vms", isDirectory: true)
@@ -52,7 +53,8 @@ public enum SessionCreate {
       createdAt: ISO8601DateFormatter.pacaOCI.string(from: Date()),
       pid: 0,
       macAddress: mac,
-      agentPort: marker.port)
+      agentPort: marker.port,
+      publish: publish.isEmpty ? nil : publish)
     try state.save()
 
     let logURL = runDirectory.appendingPathComponent("vmhost.log")
@@ -83,6 +85,23 @@ public enum SessionCreate {
       if let client = try? ControlClient.connect(runDirectory: runDirectory, timeout: 1) {
         defer { client.close() }
         if (try? client.status()) != nil {
+          // One request per control connection: status closed the first one.
+          var address: String?
+          if let net = try? ControlClient.connect(runDirectory: runDirectory, timeout: 2) {
+            let response = try? net.network()
+            address = response?.address
+            for warning in response?.errors ?? [] {
+              FileHandle.standardError.write(Data("paca: warning: \(warning)\n".utf8))
+            }
+            net.close()
+          }
+          if let address {
+            state.guestIP = address
+            try? state.save()
+          } else {
+            FileHandle.standardError.write(Data(
+              "paca: warning: could not configure guest networking for '\(name)'\n".utf8))
+          }
           return state
         }
       }

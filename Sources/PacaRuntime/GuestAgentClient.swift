@@ -26,6 +26,9 @@ public final class GuestAgentClient {
       (continuation: CheckedContinuation<GuestAgentClient, Error>) in
       DispatchQueue.global().async {
         let descriptor = fcntl(boxed.value.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+        // VZ and the frame socket must not race to close the same descriptor;
+        // the duplicated fd is ours, so release VZ's immediately.
+        boxed.value.close()
         guard descriptor >= 0 else {
           continuation.resume(throwing: RuntimeError.network(
             "could not duplicate the vsock descriptor: \(String(cString: strerror(errno)))"))

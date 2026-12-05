@@ -162,3 +162,15 @@ final class StdinMessageTests: XCTestCase {
     XCTAssertEqual(FrameType.stdinEnd.rawValue, 13)
   }
 }
+
+final class NetworkMessageTests: XCTestCase {
+  func testNetworkFrameTypeIsStable() {
+    XCTAssertEqual(FrameType.network.rawValue, 14)
+  }
+
+  func testNetworkMessageRoundTrips() throws {
+    let data = try JSONEncoder().encode(NetworkMessage(address: "192.168.64.219"))
+    let decoded = try JSONDecoder().decode(NetworkMessage.self, from: data)
+    XCTAssertEqual(decoded.address, "192.168.64.219")
+  }
+}

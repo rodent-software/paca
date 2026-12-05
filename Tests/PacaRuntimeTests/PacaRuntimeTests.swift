@@ -283,3 +283,19 @@ final class UnixSocketTests: XCTestCase {
     listener.close()
   }
 }
+
+final class GuestNetworkAddressTests: XCTestCase {
+  func testStaticAddressIsDeterministicAndInReservedRange() {
+    let first = GuestNetwork.staticAddress(seed: "run:alpha")
+    XCTAssertEqual(first, GuestNetwork.staticAddress(seed: "run:alpha"))
+    XCTAssertTrue(first.hasPrefix("192.168.64."))
+    let octet = Int(first.split(separator: ".")[3]) ?? 0
+    XCTAssertTrue((200...250).contains(octet), "got \(first)")
+  }
+
+  func testStaticAddressDiffersBySeed() {
+    XCTAssertNotEqual(
+      GuestNetwork.staticAddress(seed: "run:alpha"),
+      GuestNetwork.staticAddress(seed: "run:beta"))
+  }
+}

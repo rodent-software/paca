@@ -26,6 +26,17 @@ public final class ControlClient {
     return try JSONDecoder().decode(StatusMessage.self, from: frame.payload)
   }
 
+  /// Asks the VM host to assign the guest's manual network configuration and
+  /// returns the address it settled on, or nil if configuration failed.
+  public func network() throws -> NetworkMessage {
+    try socket.writeFrame(Frame(type: .network))
+    let frame = try socket.readFrame()
+    guard frame.type == .network else {
+      throw RuntimeError.vm("control server answered \(frame.type) to network")
+    }
+    return try JSONDecoder().decode(NetworkMessage.self, from: frame.payload)
+  }
+
   public func stop() throws {
     try socket.writeFrame(Frame(type: .stop))
     while true {

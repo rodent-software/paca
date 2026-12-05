@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import PacaSupport
 
@@ -56,4 +57,75 @@ public enum GuestNetwork {
       "guest did not accept SSH within \(Int(timeout))s"
         + (lastAddress.map { " (last address \($0))" } ?? " (no DHCP lease for \(mac))"))
   }
+}
+
+extension GuestNetwork {
+  /// The host side of the vmnet NAT subnet.
+  public static let gateway = "192.168.64.1"
+  public static let mask = "255.255.255.0"
+
+  /// A deterministic address for a run, in the high end of the vmnet pool so it
+  /// does not race the DHCP range. Probes the host's routing table for a live
+  /// owner and linear-probes upward until it finds a free one.
+  public static func staticAddress(seed: String) -> String {
+    let digest = SHA256.hash(data: Data(seed.utf8))
+    let offset = digest.withUnsafeBytes { bytes in
+      Int(bytes[0]) << 8 | Int(bytes[1])
+    } % 51
+    let base = 200
+    for step in 0..<51 {
+      let octet = base + (offset + step) % 51
+      let candidate = "192.168.64.\(octet)"
+      if isFree(candidate) { return candidate }
+    }
+    return "192.168.64.\(base + offset)"
+  }
+
+  static func isFree(_ address: String) -> Bool {
+    let ping = try? Host.run(
+      ["/sbin/ping", "-c", "1", "-W", "300", "-t", "1", address], timeout: 2)
+    return !(ping?.succeeded ?? false)
+  }
+
+  /// Assigns a manual address through a single guest exec. The agent serves one
+  /// request per connection, so the retry/verify loop runs in the guest. en0 is
+  /// still coming up for the first seconds and DHCP can reset it when a lease
+  /// lands, so re-apply until the address survives two checks.
+  public static func configure(
+    client: GuestAgentClient, address: String, timeout: Double = 90
+  ) async -> Bool {
+    let script = """
+      count=0
+      for i in $(seq 1 55); do
+        /sbin/ifconfig en0 inet \(address) netmask \(mask) >/dev/null 2>&1
+        if /sbin/ifconfig en0 | /usr/bin/awk '/inet /{print $2}' | /usr/bin/grep -qx '\(address)'; then
+          count=$((count + 1))
+          [ $count -ge 2 ] && break
+        else
+          count=0
+        fi
+        sleep 1
+      done
+      /sbin/route -n add -net default \(gateway) >/dev/null 2>&1
+      printf 'nameserver \(gateway)\n' | /usr/bin/tee /etc/resolv.conf >/dev/null
+      service=$(/usr/sbin/networksetup -listallnetworkservices 2>/dev/null | /usr/bin/tail -n +2 | /usr/bin/head -1)
+      [ -n "$service" ] && /usr/sbin/networksetup -setdnsservers "$service" \(gateway) >/dev/null 2>&1
+      true
+      /sbin/ifconfig en0 | /usr/bin/awk '/inet /{print $2}'
+      """
+    var output = Data()
+    do {
+      _ = try await client.exec(
+        command: ["/bin/sh", "-c", script], timeout: timeout,
+        onStdout: { output.append($0) }, onStderr: { _ in })
+    } catch {
+      if ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil {
+        FileHandle.standardError.write(Data("guest network: \(error)\n".utf8))
+      }
+      return false
+    }
+    let text = String(data: output, encoding: .utf8) ?? ""
+    return text.split(separator: "\n").contains(where: { $0 == Substring(address) })
+  }
+
 }
