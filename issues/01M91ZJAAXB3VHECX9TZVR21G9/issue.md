@@ -1,5 +1,5 @@
 ---
-title: "Tracking: run macOS Vole workflows with Paca"
+title: "Tracking: replace Tart with Paca as Vole's macOS backend"
 state: open
 author: keenan
 created: 2026-12-05T02:12:12Z
@@ -7,78 +7,70 @@ labels:
   - tracking
   - v2
 ---
-Paca is macOS-only. This issue tracks the work needed for a Vole runner to use a
-Paca-prepared macOS VM for workflows that need a macOS host (Xcode builds, code
-signing, notarization, macOS-only tools), while Linux jobs stay on
-Podman/Docker/Apple `container`.
+Paca is Vole's macOS job backend. This issue tracks what remains before it is a
+replacement for Tart on Vole's path. The original plan here — a Vole macOS job
+class plus a Paca backend — is implemented and is recorded below rather than
+left as open milestones.
 
-Linux support was removed from Paca in #32. The Linux container runtime is not a
-Paca deliverable; Vole's existing Linux path is the right place for those jobs.
+Why Paca exists at all: Tart moved to `openai/tart` under FSL-1.1-ALv2, whose
+Permitted Purpose excludes making it available in a commercial product or
+service offering substantially similar functionality, and Vole ships a macOS
+runner. The replacement is judged on Tart's behaviour on Vole's path, not Tart's
+CLI: `docs/tart-parity.md`.
 
-## Why
+## What works now
 
-Vole currently defines every job as a Linux OCI container: a job names an
-`image` or `image-file`, the runner starts a container, and every step is
-`/bin/sh -c` inside it. `runs-on` labels only select runners; there is no native
-macOS job class.
+- Vole #429 added `ci/execute/paca` and `vole runner --executor paca`. A macOS
+  job names a prepared local Paca image and carries the `macos` label.
+- Paca #34 added explicit guest paths (`/workspace`, `/cache`, `/run/vole`).
+- Paca #35 and #37 added the manual smoke workflow and a real, unsigned
+  `xcodebuild` build. `tahoe-xcode` is 47 GiB and was built by hand on this Mac.
+- The runner runs under launchd with `--jobs 2`. Two simultaneous smoke
+  dispatches overlapped and both succeeded, which is the measured two-VM cap.
+- Images are the Tart OCI media types (`application/vnd.cirruslabs.tart.*`), so
+  `ghcr.io/cirruslabs/macos-*` images assemble and Paca-pushed images stay in a
+  layout Tart reads. The Xcode images do not have to be rebuilt from an IPSW.
 
-macOS workflows cannot run in that model. They need a macOS host and toolchain,
-and Paca already boots prepared macOS images and executes commands through its
-agent. What is missing is a Vole job contract for macOS and a runner backend
-that turns a job into a macOS VM.
+## Remaining
 
-## Current blockers
+Vole #434 is the parity contract; this is the Paca side of it.
 
-- Vole has no macOS job class. Every job requires a Linux image; `runs-on`
-  labels only select runners.
-- Paca has prepared macOS images, the agent, persistent create/exec, shares,
-  copy and the runtime-spec subset, but no job contract: no per-job
-  workspace/cache, per-step environment, event data, artifact collection or
-  job-level cancellation.
-- Vole's cache/artifact/secrets model is written for a Linux container; the
-  macOS backend has to implement equivalent behavior over virtiofs and the
-  agent.
-- macOS signing needs a keychain/certificate policy that does not put identities
-  in the image or workflow file.
-- Density: the reference host caps macOS guests at two. A Vole runner's job
-  budget must make that explicit.
+- [ ] Network-off mode. Every VM gets a NAT device today, so `network: none` is
+      not enforced. Start the VM without a network device and make the claim
+      true; then advertise `Network` for `network: bridge`.
+- [ ] `image:` as a registry reference in `Prepare`; today the image must be
+      prepared locally.
+- [ ] `image-file:` semantics for a VM job (a recipe that starts from a prepared
+      image and snapshots a new one), or refuse it in the schema.
+- [ ] Xcode image pipeline: build, push and pull `tahoe-xcode` by digest instead
+      of copying it by hand on one host.
+- [ ] Keychain and signing identities: inject a temporary keychain, lock it for
+      the step, delete it with the VM, and document the policy.
+- [ ] Cancellation and cleanup for a VM that is booting or wedged.
+- [ ] Memory and CPU limits mapped from the job and advertised as `Limits`.
+- [ ] `Executor.Prune`: reclaim VM disk and images by age (a no-op today).
+- [ ] Decide services (Vole #434 workstream 3). An OCI Linux service image cannot
+      run inside a macOS guest; the candidate is host containers published into
+      the guest.
+- [ ] Copy the checkout in and artifacts out with `paca cp` instead of using the
+      virtiofs share as the job tree: the share is ~80x slower on small-file
+      workloads (`bench/RESULTS.md`, `m0-a-e5`). Keep `--share` opt-in.
+- [ ] Measure Paca against Tart properly: same harness, same image, time to
+      first step at one and two VMs, jobs/hour/host, pull time, copy-in
+      throughput. There is no head-to-head run yet.
 
-## Milestones
-
-- [ ] M1: define the Vole macOS job contract (companion Vole change).
-      Decide the job field for a Paca image versus an OCI darwin/arm64 image,
-      the shell/steps model, checkout, environment, secrets, event data, cache,
-      artifacts, timeouts, cancellation and exit status. `runs-on` must select
-      a macOS-capable runner.
-  - [x] Paca-side invocation sketch: prepared image, workspace/cache shares,
-        agent exec, artifact copy-out, and a proof script (#33).
-  - [ ] Vole job field and routing (companion change).
-- [ ] M2: Paca macOS job backend. Clone and boot a prepared macOS image per
-      job, mount the checkout and cache over virtiofs, exec each step through
-      the agent, collect artifacts, stop/delete the VM, and respect the two-VM
-      cap.
-  - [x] Job-VM proof: create with shares, two steps with user/cwd/env, exit
-        status, artifact copy-out, stop/rm (#33).
-  - [ ] Runner integration, scheduling within the two-VM cap, cancellation.
-- [ ] M3: run a real macOS workflow (build, test, sign) under a Paca-backed
-      Vole runner. Document image preparation, toolchains, keychain/signing
-      policy, cache behavior, concurrency and rollback to the Linux path.
+Close when the parity table is met and a signed, notarized build has run under a
+Paca-backed runner.
 
 ## Non-goals
 
-- Running Linux jobs on Paca. Use Podman/Docker or Apple `container`; Linux
-  support is intentionally out of scope.
-- Running macOS jobs inside a Linux container.
+- Running Linux jobs on Paca. Use Podman/Docker or Apple `container`.
+- Running macOS jobs inside a Linux container, or on the runner host.
 - GUI apps, nested virtualization, or a long-lived container daemon.
-- A macOS job class in Paca alone: Vole must define the job first.
+- runc/OCI runtime-spec parity. Vole's seam is `ci/execute.Executor`, so the
+  runtime-spec verbs stay a compatibility extra and are not extended for Vole.
+- `tart` CLI compatibility.
 
-## Open questions
-
-- Is the job image a Paca image name, an OCI darwin/arm64 reference, or a
-  prepared VM snapshot?
-- Does Vole want a per-job macOS label, a separate runner pool, or both?
-- How are keychains and signing identities scoped and cleaned up?
-- Is a two-VM cap acceptable, or does this need save/restore or a pool path?
-
-Related: #6 (macOS OCI runtime v1), #16 (distribution polish). Design note:
-`docs/vole-macos.md`.
+Related: #6 (macOS OCI runtime v1), #16 (distribution polish), Vole #434
+(workflow parity across executors), Vole #423 (VM backends). Design:
+`docs/vole-macos.md`, `docs/tart-parity.md`.
