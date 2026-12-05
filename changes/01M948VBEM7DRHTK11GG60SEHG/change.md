@@ -1,11 +1,15 @@
 ---
 title: "Go macOS image preparation"
-state: open
+state: merged
 author: keenan
 base: main
 head: 79c9b28e481a10df45430f3d64c906adda06b44a
 head_ref: feat/go-image-prepare
 created: 2026-12-05T23:32:54Z
+merged_base: 3fd89442d597e29c40a511f04a54a61ce41c3ca2
+merged_head: 79c9b28e481a10df45430f3d64c906adda06b44a
+merged_by: keenan
+merged_at: 2026-12-05T23:33:07Z
 ---
 Add first-time macOS image preparation to the Go binary.
 
