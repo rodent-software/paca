@@ -1,11 +1,15 @@
 ---
 title: "Document the Vole runner integration shape"
-state: open
+state: merged
 author: keenan
 base: main
 head: 065091e0693bf21e6bb66f602867f7c0a8bd0338
 head_ref: docs/vole-runner-shape
 created: 2026-12-05T02:18:04Z
+merged_base: 0d05a8a44b18f784f440daaa39dd2100bbd9c274
+merged_head: 065091e0693bf21e6bb66f602867f7c0a8bd0338
+merged_by: keenan
+merged_at: 2026-12-05T02:20:02Z
 ---
 M0 of #25: records the integration shape instead of guessing at a Docker API.
 
