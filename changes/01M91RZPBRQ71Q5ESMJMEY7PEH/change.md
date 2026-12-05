@@ -1,11 +1,15 @@
 ---
 title: "R3: copy-in/copy-out over the agent and stdin streaming"
-state: open
+state: merged
 author: keenan
 base: main
 head: 850c74eb80d5b5dadbd227e05c02da7470209ecf
 head_ref: oci/r3-copy-io
 created: 2026-12-05T00:17:10Z
+merged_base: 05113c04b8fc5c965975c3ac827c3e34dd8eae89
+merged_head: 850c74eb80d5b5dadbd227e05c02da7470209ecf
+merged_by: keenan
+merged_at: 2026-12-05T00:24:45Z
 ---
 R3, first half: a run can copy a working tree in, build it, and stream results
 out — all over the agent, with no guest networking involved.
