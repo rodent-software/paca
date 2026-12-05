@@ -1,11 +1,15 @@
 ---
 title: "Prove the macOS job shape with workspace, cache and artifacts"
-state: open
+state: merged
 author: keenan
 base: main
 head: 2c5d86801bc063d5dc3a0966955f50882369f895
 head_ref: feat/macos-job-proof
 created: 2026-12-05T03:03:33Z
+merged_base: 294a658880c5eb170d4aba171642ec321c799a0a
+merged_head: 2c5d86801bc063d5dc3a0966955f50882369f895
+merged_by: keenan
+merged_at: 2026-12-05T03:08:09Z
 ---
 Adds the Paca half of the macOS Vole job contract as a reproducible proof.
 
