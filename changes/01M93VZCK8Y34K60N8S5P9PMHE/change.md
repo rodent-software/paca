@@ -1,11 +1,15 @@
 ---
 title: "Go core: assemble Tart images and pull"
-state: open
+state: merged
 author: keenan
 base: main
 head: 8f4ea1a49f72a1b8fed68d38ec694cc1acce5462
 head_ref: feat/go-assemble
 created: 2026-12-05T19:47:55Z
+merged_base: 1942378553908c7dc0aa94e06693c3839588f73e
+merged_head: 8f4ea1a49f72a1b8fed68d38ec694cc1acce5462
+merged_by: keenan
+merged_at: 2026-12-05T21:15:13Z
 ---
 Stacked on #54. Adds the Tart image assembly path and `paca image pull`.
 
