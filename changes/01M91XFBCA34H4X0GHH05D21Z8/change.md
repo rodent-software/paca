@@ -1,11 +1,15 @@
 ---
 title: "Guest user selection for exec, run and OCI processes"
-state: open
+state: merged
 author: keenan
 base: main
 head: 671e7bb7356df0bfd5ff80043ba93442848456de
 head_ref: polish/user-selection
 created: 2026-12-05T01:35:37Z
+merged_base: 1986f256f6a7f5227d7710677cbaa78f48e3802d
+merged_head: 671e7bb7356df0bfd5ff80043ba93442848456de
+merged_by: keenan
+merged_at: 2026-12-05T01:40:04Z
 ---
 User selection from #16: commands can now run as a guest account instead of
 always root.
