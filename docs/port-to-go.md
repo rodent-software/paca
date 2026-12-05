@@ -272,6 +272,21 @@ and its runbook is [spikes/hyperv.md](spikes/hyperv.md).
 - Golden tests against Swift-produced images and protocol frames.
 - Gate: image inspection and protocol tests pass on both hosts.
 
+M1 status: the portable core, protocol golden frames, shared agent server,
+Darwin process adapter and Darwin vsock listener are implemented. The Darwin
+agent runs in a prepared macOS guest and was exercised through both the Go/VZ
+spike and the existing Swift host. The Windows adapter and embedded payload
+code build, but the Windows HvSocket transport is deliberately deferred to M3;
+`paca-agent.exe` currently refuses to listen rather than pretending TCP is the
+guest channel.
+
+Guest agents are embedded only in release builds. `Scripts/build-agents.sh`
+cross-compiles both agents into `internal/agentbin/bin`, runs the tagged tests,
+and writes a host binary with `-tags paca_embedded_agents` (default
+`.build/paca-go`). A plain `go build` carries no payload and reports that the
+agents are not embedded. `paca agent list` and `paca agent extract` expose the
+payload for image preparation.
+
 ### M2 — macOS/VZ backend
 
 - Port VZ configuration, boot, stop, vsock connection and agent handshake.

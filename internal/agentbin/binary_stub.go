@@ -1,0 +1,7 @@
+//go:build !paca_embedded_agents
+
+package agentbin
+
+func binary(Platform) ([]byte, error) { return nil, ErrNotEmbedded }
+
+func available() bool { return false }

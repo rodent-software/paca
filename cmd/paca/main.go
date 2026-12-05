@@ -7,12 +7,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"rodent.software/paca/internal/agentbin"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/oci"
@@ -28,6 +30,8 @@ func main() {
 		fmt.Println("paca dev (go)")
 	case "image":
 		imageCommand(os.Args[2:])
+	case "agent":
+		agentCommand(os.Args[2:])
 	case "help", "--help", "-h":
 		usage()
 	default:
@@ -48,9 +52,50 @@ Usage:
   paca image pull <reference> [--name <name>] [--force] [--home <path>]
   paca image push <image> [--to <reference>] [--home <path>]
   paca image store [--home <path>]
+  paca agent list
+  paca agent extract <darwin/arm64|windows/amd64> <path>
 
-This Go binary currently implements the M1 image model. VM lifecycle commands
-remain on the Swift implementation until the VZ driver lands.`)
+This Go binary currently implements the M1 image model and embedded agent
+payloads. VM lifecycle commands remain on the Swift implementation until the VZ
+driver lands.`)
+}
+
+func agentCommand(args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: paca agent <list|extract>")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "list":
+		fmt.Printf("%-16s %-20s %s\n", "PLATFORM", "FILENAME", "EMBEDDED")
+		for _, platform := range agentbin.All() {
+			fmt.Printf("%-16s %-20s %v\n", platform, platform.Filename(), agentbin.Available())
+		}
+	case "extract":
+		if len(args) != 3 {
+			fmt.Fprintln(os.Stderr, "usage: paca agent extract <darwin/arm64|windows/amd64> <path>")
+			os.Exit(2)
+		}
+		var platform agentbin.Platform
+		switch args[1] {
+		case "darwin/arm64", "darwin":
+			platform = agentbin.Darwin
+		case "windows/amd64", "windows":
+			platform = agentbin.Windows
+		default:
+			fail(fmt.Errorf("unsupported guest agent platform %q", args[1]))
+		}
+		if err := platform.Extract(args[2]); err != nil {
+			if errors.Is(err, agentbin.ErrNotEmbedded) {
+				fail(fmt.Errorf("%w; run Scripts/build-agents.sh and use the tagged binary", err))
+			}
+			fail(err)
+		}
+		fmt.Printf("extracted %s agent to %s\n", platform, args[2])
+	default:
+		fmt.Fprintf(os.Stderr, "paca agent: unknown command %q\n", args[0])
+		os.Exit(2)
+	}
 }
 
 func imageCommand(args []string) {

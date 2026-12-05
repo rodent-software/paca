@@ -147,6 +147,11 @@ that lands, the requirements below apply.
 - macOS guests only. Linux guest support was removed; use Podman or Apple
   `container` for Linux workloads.
 
+The Go port's M1 foundation is buildable now: `go build ./...` and
+`go test ./...` run without embedding a payload. Release-style builds use
+`Scripts/build-agents.sh`, which embeds the Darwin and Windows guest agents and
+produces `.build/paca-go`.
+
 ## Non-goals (for now)
 
 Multi-host orchestration, GUI apps, nested virtualization, Linux guests, and
