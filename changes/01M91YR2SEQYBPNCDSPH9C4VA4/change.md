@@ -1,11 +1,15 @@
 ---
 title: "Let the round-trip script target any registry"
-state: open
+state: merged
 author: keenan
 base: main
 head: af2f661ff6adc532b778849a6a16905ff43cf150
 head_ref: test/private-target
 created: 2026-12-05T01:57:52Z
+merged_base: 47e90408c9ec862b238358f6a3cbbd7c33a9216e
+merged_head: af2f661ff6adc532b778849a6a16905ff43cf150
+merged_by: keenan
+merged_at: 2026-12-05T02:08:45Z
 ---
 Adds the missing piece for private-registry validation: a way to point the
 existing round-trip test at an arbitrary registry.
