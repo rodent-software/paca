@@ -1,0 +1,30 @@
+version: 1
+name: macOS Smoke
+on:
+  workflow-dispatch:
+jobs:
+  macos:
+    runs-on: [macos]
+    image: tahoe-base
+    timeout: 30m
+    steps:
+      - name: system
+        run: |
+          set -eu
+          sw_vers
+          uname -m
+          clang --version
+          xcrun --show-sdk-path
+          test -d /workspace
+          test -d /cache
+          test -d /run/vole
+          mkdir -p /workspace/dist
+          sw_vers > /workspace/dist/macos-smoke.txt
+          echo paca > /cache/paca-marker
+      - name: workspace and cache
+        run: |
+          set -eu
+          grep ProductName /workspace/dist/macos-smoke.txt
+          test "$(cat /cache/paca-marker)" = paca
+    artifacts:
+      - path: dist/macos-smoke.txt
