@@ -1,11 +1,15 @@
 ---
 title: "Build a small Xcode package on the macOS runner"
-state: open
+state: merged
 author: keenan
 base: main
 head: dcf68df448ce16d2e92a3c00c6b295a566220b7c
 head_ref: feat/macos-xcode
 created: 2026-12-05T04:05:23Z
+merged_base: 501182d79313355ff3bdeaa897f20dc48aff53cf
+merged_head: 3fa8e860d109ebfc03ddc338a45ceb8833f5a498
+merged_by: keenan
+merged_at: 2026-12-05T04:41:07Z
 ---
 Adds a real native Xcode job on the Paca-backed macOS runner.
 
