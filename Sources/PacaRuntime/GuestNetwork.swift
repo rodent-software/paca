@@ -129,3 +129,48 @@ extension GuestNetwork {
   }
 
 }
+
+extension GuestNetwork {
+  /// Mounts the configured virtiofs tags at their mount points. The agent runs
+  /// as root and `mount_virtiofs` is part of macOS. Returns failure messages.
+  public static func mount(
+    client: GuestAgentClient, shares: [ShareSpec]
+  ) async -> [String] {
+    guard !shares.isEmpty else { return [] }
+    let script = shares.map { spec in
+      let options = spec.readOnly ? "-r " : ""
+      return """
+        if /sbin/mount | /usr/bin/grep -Fq \(quote(" on \(spec.mountPoint) (")); then
+          echo "ok \(spec.tag)"
+        else
+          /bin/mkdir -p \(quote(spec.mountPoint)) \
+            && /sbin/mount_virtiofs \(options)\(quote(spec.tag)) \(quote(spec.mountPoint)) \
+            && echo "ok \(spec.tag)" \
+            || echo "fail \(spec.tag)"
+        fi
+        """
+    }.joined(separator: "\n")
+
+    var output = Data()
+    var status: Int32 = 0
+    do {
+      status = try await client.exec(
+        command: ["/bin/sh", "-c", script], timeout: 60,
+        onStdout: { output.append($0) }, onStderr: { output.append($0) })
+    } catch {
+      return shares.map { "could not mount \($0.tag): \(error)" }
+    }
+    let text = String(data: output, encoding: .utf8) ?? ""
+    var failures = text.split(separator: "\n")
+      .filter { $0.hasPrefix("fail ") }
+      .map { "could not mount \($0.dropFirst(5)): \(text.trimmingCharacters(in: .whitespacesAndNewlines))" }
+    if failures.isEmpty && status != 0 {
+      failures = ["mount_virtiofs failed: \(text.trimmingCharacters(in: .whitespacesAndNewlines))"]
+    }
+    return failures
+  }
+
+  static func quote(_ value: String) -> String {
+    "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+  }
+}

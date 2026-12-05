@@ -21,7 +21,8 @@ public final class VirtualMachine {
     macAddress: String? = nil,
     cpuCount: Int? = nil,
     memoryMiB: Int? = nil,
-    serialLog: URL? = nil
+    serialLog: URL? = nil,
+    shares: [ShareSpec] = []
   ) throws {
     self.directory = directory
     self.config = try GuestConfig.load(from: directory)
@@ -29,7 +30,8 @@ public final class VirtualMachine {
     self.serialLog = serialLog
     self.configuration = try Self.makeConfiguration(
       directory: directory, config: config, macAddress: self.macAddress,
-      cpuCount: cpuCount, memoryMiB: memoryMiB, serialLog: serialLog)
+      cpuCount: cpuCount, memoryMiB: memoryMiB, serialLog: serialLog,
+      shares: shares)
     do {
       try configuration.validate()
     } catch {
@@ -110,7 +112,7 @@ public final class VirtualMachine {
 
   static func makeConfiguration(
     directory: URL, config: GuestConfig, macAddress: String,
-    cpuCount: Int?, memoryMiB: Int?, serialLog: URL?
+    cpuCount: Int?, memoryMiB: Int?, serialLog: URL?, shares: [ShareSpec] = []
   ) throws -> VZVirtualMachineConfiguration {
     let nvramURL = directory.appendingPathComponent("nvram.bin")
     let diskURL = directory.appendingPathComponent("disk.img")
@@ -171,6 +173,16 @@ public final class VirtualMachine {
     network.macAddress = mac
     network.attachment = VZNATNetworkDeviceAttachment()
     configuration.networkDevices = [network]
+
+    if !shares.isEmpty {
+      configuration.directorySharingDevices = shares.map { spec in
+        let directory = VZSharedDirectory(
+          url: URL(fileURLWithPath: spec.hostPath), readOnly: spec.readOnly)
+        let device = VZVirtioFileSystemDeviceConfiguration(tag: spec.tag)
+        device.share = VZSingleDirectoryShare(directory: directory)
+        return device
+      }
+    }
 
     // Reserved for the guest agent.
     configuration.socketDevices = [VZVirtioSocketDeviceConfiguration()]

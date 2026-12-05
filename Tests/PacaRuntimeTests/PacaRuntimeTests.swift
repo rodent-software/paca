@@ -299,3 +299,38 @@ final class GuestNetworkAddressTests: XCTestCase {
       GuestNetwork.staticAddress(seed: "run:beta"))
   }
 }
+
+final class ShareSpecTests: XCTestCase {
+  func testDefaultTagAndMountPoint() throws {
+    let dir = FileManager.default.temporaryDirectory.path
+    let share = try ShareSpec.parse(dir)
+    XCTAssertEqual(share.hostPath, dir)
+    XCTAssertEqual(share.tag, dir.split(separator: "/").last.map(String.init) ?? "")
+    XCTAssertEqual(share.mountPoint, "/Volumes/paca/\(share.tag)")
+    XCTAssertFalse(share.readOnly)
+  }
+
+  func testExplicitTagAndReadOnly() throws {
+    let dir = FileManager.default.temporaryDirectory.path
+    let share = try ShareSpec.parse("\(dir):src:ro")
+    XCTAssertEqual(share.tag, "src")
+    XCTAssertEqual(share.mountPoint, "/Volumes/paca/src")
+    XCTAssertTrue(share.readOnly)
+  }
+
+  func testEmptyTagFallsBackToDirectoryName() throws {
+    let dir = FileManager.default.temporaryDirectory.path
+    let share = try ShareSpec.parse("\(dir)::ro")
+    XCTAssertEqual(share.tag, dir.split(separator: "/").last.map(String.init) ?? "")
+    XCTAssertTrue(share.readOnly)
+  }
+
+  func testRejectsRelativePath() {
+    XCTAssertThrowsError(try ShareSpec.parse("relative/path"))
+  }
+
+  func testRejectsInvalidTag() {
+    let dir = FileManager.default.temporaryDirectory.path
+    XCTAssertThrowsError(try ShareSpec.parse("\(dir):bad tag"))
+  }
+}

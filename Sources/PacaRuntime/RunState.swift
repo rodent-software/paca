@@ -2,6 +2,65 @@ import Foundation
 import PacaOCI
 import PacaSupport
 
+/// A live host directory exported to the guest over virtiofs.
+public struct ShareSpec: Codable, Equatable {
+  public var hostPath: String
+  public var tag: String
+  public var mountPoint: String
+  public var readOnly: Bool
+
+  public init(hostPath: String, tag: String, mountPoint: String, readOnly: Bool) {
+    self.hostPath = hostPath
+    self.tag = tag
+    self.mountPoint = mountPoint
+    self.readOnly = readOnly
+  }
+
+  /// `<host-path>[:<tag>][:ro]`. Colons in host paths are not supported.
+  public static func parse(_ text: String, index: Int = 0) throws -> ShareSpec {
+    var parts = text.split(separator: ":", omittingEmptySubsequences: false)
+      .map(String.init)
+    var readOnly = false
+    if parts.last == "ro" {
+      readOnly = true
+      parts.removeLast()
+    }
+    guard let host = parts.first, host.hasPrefix("/") else {
+      throw RuntimeError.config("share path must be absolute: \(text)")
+    }
+    guard parts.count <= 2 else {
+      throw RuntimeError.config(
+        "share '\(text)' has too many colons (use <host-dir>[:<tag>][:ro])")
+    }
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: host, isDirectory: &isDirectory),
+          isDirectory.boolValue else {
+      throw RuntimeError.config("share path is not a directory: \(host)")
+    }
+    var tag = parts.count == 2 ? parts[1] : ""
+    if tag.isEmpty {
+      tag = sanitizeTag(URL(fileURLWithPath: host).lastPathComponent)
+    }
+    if tag.isEmpty { tag = "share\(index)" }
+    guard tag.count <= 32 else {
+      throw RuntimeError.config("share tag '\(tag)' is longer than 32 characters")
+    }
+    let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+    guard tag.allSatisfy({ allowed.contains($0) }) else {
+      throw RuntimeError.config("invalid share tag '\(tag)'")
+    }
+    return ShareSpec(
+      hostPath: host, tag: tag,
+      mountPoint: "/Volumes/paca/\(tag)", readOnly: readOnly)
+  }
+
+  static func sanitizeTag(_ text: String) -> String {
+    let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+    let mapped = String(text.map { allowed.contains($0) ? $0 : "-" })
+    return String(mapped.prefix(32))
+  }
+}
+
 /// On-disk state of a created (not ephemeral) run. Written by `paca create`,
 /// read by `ps`/`exec`/`stop`/`rm`/`gc`, and updated by the VM host daemon.
 public struct RunState: Codable, Equatable {
@@ -17,6 +76,8 @@ public struct RunState: Codable, Equatable {
   public var guestIP: String?
   /// `<host-port>:<guest-port>` mappings.
   public var publish: [String]?
+  /// Opt-in live host directory shares, mounted by the guest at boot.
+  public var shares: [ShareSpec]?
 
   public static let stateName = "run.json"
   public static let controlName = "control.sock"

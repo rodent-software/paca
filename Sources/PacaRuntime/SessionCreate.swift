@@ -12,7 +12,8 @@ public enum SessionCreate {
     name requestedName: String? = nil,
     home: URL = PacaHome.root,
     bootTimeout: Double = 180,
-    publish: [String] = []
+    publish: [String] = [],
+    shares: [ShareSpec] = []
   ) async throws -> RunState {
     let imageDirectory = home
       .appendingPathComponent("vms", isDirectory: true)
@@ -54,7 +55,8 @@ public enum SessionCreate {
       pid: 0,
       macAddress: mac,
       agentPort: marker.port,
-      publish: publish.isEmpty ? nil : publish)
+      publish: publish.isEmpty ? nil : publish,
+      shares: shares.isEmpty ? nil : shares)
     try state.save()
 
     let logURL = runDirectory.appendingPathComponent("vmhost.log")

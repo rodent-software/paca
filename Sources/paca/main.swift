@@ -386,13 +386,27 @@ struct PacaMain {
             "invalid --publish '\(mapping)' (expected <host-port>:<guest-port>)")
         }
       }
+      var shares: [ShareSpec] = []
+      var tags: Set<String> = []
+      for (index, raw) in arguments.list("share").enumerated() {
+        let share = try ShareSpec.parse(raw, index: index)
+        guard tags.insert(share.tag).inserted else {
+          throw HostError.invalid("duplicate share tag '\(share.tag)'")
+        }
+        shares.append(share)
+      }
       let state = try await SessionCreate.create(
         image: image,
         name: arguments.string("name"),
         home: home,
         bootTimeout: arguments.double("boot-timeout") ?? 180,
-        publish: publish)
+        publish: publish,
+        shares: shares)
       print("created \(state.name) (pid \(state.pid), image \(state.image))")
+      for share in state.shares ?? [] {
+        let mode = share.readOnly ? " (read-only)" : ""
+        print("share   \(share.tag)\(mode) \(share.hostPath) -> \(share.mountPoint)")
+      }
       print("exec    paca exec \(state.name) -- <command>")
 
     case "ps":
@@ -753,7 +767,9 @@ struct PacaMain {
     usage:
       paca run <image> [--] <command> [args...]
       paca create <image> [--name <name>] [--publish <host>:<guest>]...
-                                              (publish maps 127.0.0.1:<host> to the guest)
+                          [--share <host-dir>[:<tag>][:ro]]...
+                                              (publish maps 127.0.0.1:<host> to the guest;
+                                               share mounts a directory at /Volumes/paca/<tag>)
                                               then: paca exec <name> -- <command>
       paca ps | paca stop <name> | paca rm <name> | paca gc [--dry-run]
       paca cp <host-path> <run>:<guest-path>     (and the reverse direction)

@@ -13,7 +13,8 @@ public enum VMHost {
 
     let vm = try VirtualMachine(
       directory: runDirectory, macAddress: state.macAddress,
-      serialLog: runDirectory.appendingPathComponent("serial.log"))
+      serialLog: runDirectory.appendingPathComponent("serial.log"),
+      shares: state.shares ?? [])
     try await vm.start()
     let probe = try await vm.connectToAgent(port: state.agentPort, timeout: bootTimeout)
     probe.close()
@@ -121,10 +122,19 @@ public enum VMHost {
           try? current.save()
           debug("guest IP \(address)")
           if let mappings = current.publish, !mappings.isEmpty {
-            failures = await startPortForwards(mappings, state: current)
+            failures += await startPortForwards(mappings, state: current)
           }
         } else {
           debug("guest network: could not configure en0")
+        }
+        if let shares = state.shares, !shares.isEmpty {
+          do {
+            let mountClient = try await vm.connectToAgent(port: state.agentPort, timeout: 60)
+            failures += await GuestNetwork.mount(client: mountClient, shares: shares)
+            mountClient.close()
+          } catch {
+            failures.append("could not mount shares: \(error)")
+          }
         }
         try control.writeJSON(.network, NetworkMessage(
           address: configured ? address : nil,
