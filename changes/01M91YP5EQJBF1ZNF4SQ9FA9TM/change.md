@@ -1,11 +1,15 @@
 ---
 title: "runc-compatible ps and a version command"
-state: open
+state: merged
 author: keenan
 base: main
 head: 1a61e84be2b481ec8d1cfe72f9bef667cfaaf1d6
 head_ref: polish/ps
 created: 2026-12-05T01:56:49Z
+merged_base: 144a0b270413c07effce9f1e3d5384233184c4d6
+merged_head: 47e90408c9ec862b238358f6a3cbbd7c33a9216e
+merged_by: keenan
+merged_at: 2026-12-05T02:06:37Z
 ---
 Two small runc-compatibility gaps:
 
