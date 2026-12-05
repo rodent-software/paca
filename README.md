@@ -67,6 +67,11 @@ Pulls take a per-image lock, so a second pull of the same name fails instead of
 racing. Pushing to `ref@sha256:...` uploads the manifest by digest and the
 registry's echoed digest is verified.
 
+`paca image rm <image>` removes a local image directory; `paca image prune
+[--dry-run]` deletes blobs that no local manifest references. Pulls and pushes
+hold a shared lock on the store; prune takes it exclusively, so pruning cannot
+race an in-flight pull or push.
+
 `Scripts/r5-roundtrip.py` pushes to a local bearer-token registry, pulls the
 image back by digest into a fresh `PACA_HOME`, verifies the assembled disk hash,
 and checks auth failure and lock behaviour.

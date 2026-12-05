@@ -6,12 +6,12 @@ import Foundation
 public final class FileLock {
   private var descriptor: Int32
 
-  public init(path: String, blocking: Bool = false) throws {
+  public init(path: String, blocking: Bool = false, shared: Bool = false) throws {
     descriptor = open(path, O_CREAT | O_RDWR, 0o644)
     guard descriptor >= 0 else {
       throw FileLockError.unavailable(path, errno)
     }
-    let operation = LOCK_EX | (blocking ? 0 : LOCK_NB)
+    let operation = (shared ? LOCK_SH : LOCK_EX) | (blocking ? 0 : LOCK_NB)
     if flock(descriptor, operation) != 0 {
       let code = errno
       Darwin.close(descriptor)

@@ -423,3 +423,19 @@ final class FileLockTests: XCTestCase {
     second.close()
   }
 }
+
+final class SharedFileLockTests: XCTestCase {
+  func testSharedLocksCoexistAndExcludeWriters() throws {
+    let path = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-lock-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    let first = try FileLock(path: path, shared: true)
+    let second = try FileLock(path: path, shared: true)
+    XCTAssertThrowsError(try FileLock(path: path))
+    first.close()
+    XCTAssertThrowsError(try FileLock(path: path))
+    second.close()
+    let exclusive = try FileLock(path: path)
+    exclusive.close()
+  }
+}

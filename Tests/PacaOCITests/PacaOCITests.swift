@@ -330,3 +330,34 @@ final class CredentialHelperTests: XCTestCase {
     XCTAssertEqual(credentials?.password, "pw")
   }
 }
+
+final class LocalImagesTests: XCTestCase {
+  func testReferencedDigestsComeFromManifests() throws {
+    let home = FileManager.default.temporaryDirectory
+      .appendingPathComponent("paca-home-\(UUID().uuidString)", isDirectory: true)
+    let image = home.appendingPathComponent("vms/one", isDirectory: true)
+    try FileManager.default.createDirectory(at: image, withIntermediateDirectories: true)
+    let config = "sha256:" + String(repeating: "a", count: 64)
+    let layer = "sha256:" + String(repeating: "b", count: 64)
+    let manifest: [String: Any] = [
+      "schemaVersion": 2,
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "config": ["mediaType": "application/vnd.oci.image.config.v1+json",
+                 "digest": config, "size": 1],
+      "layers": [["mediaType": "application/vnd.oci.image.layer.v1.tar",
+                  "digest": layer, "size": 1]],
+    ]
+    let data = try JSONSerialization.data(withJSONObject: manifest)
+    try data.write(to: image.appendingPathComponent("manifest.json"))
+    try FileManager.default.createDirectory(
+      at: home.appendingPathComponent("vms/two"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+
+    XCTAssertEqual(LocalImages.names(home: home), ["one", "two"])
+    let referenced = LocalImages.referencedDigests(home: home)
+    XCTAssertTrue(referenced.contains(Digest.sha256(data)))
+    XCTAssertTrue(referenced.contains(Digest(string: config)!))
+    XCTAssertTrue(referenced.contains(Digest(string: layer)!))
+    XCTAssertEqual(referenced.count, 3)
+  }
+}

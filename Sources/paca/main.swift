@@ -323,6 +323,9 @@ struct PacaMain {
       let name = arguments.string("name") ?? ImageNaming.defaultName(for: reference)
       let vms = home.appendingPathComponent("vms", isDirectory: true)
       try FileManager.default.createDirectory(at: vms, withIntermediateDirectories: true)
+      let storeLock = try FileLock(
+        path: store.root.appendingPathComponent(".lock").path, shared: true)
+      defer { storeLock.close() }
       let lock = try FileLock(path: vms.appendingPathComponent(".\(name).lock").path)
       defer { lock.close() }
       print("resolving \(reference)")
@@ -368,6 +371,45 @@ struct PacaMain {
         print("no images in \(vms.path)")
       }
 
+    case "rm":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca image rm <image>")
+      }
+      let vms = home.appendingPathComponent("vms", isDirectory: true)
+      let directory = vms.appendingPathComponent(name, isDirectory: true)
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
+            isDirectory.boolValue else {
+        throw RuntimeError.image("no local image '\(name)'")
+      }
+      let lock = try FileLock(path: vms.appendingPathComponent(".\(name).lock").path)
+      defer { lock.close() }
+      try FileManager.default.removeItem(at: directory)
+      print("removed image \(name) (blobs kept; run `paca image prune`)")
+
+    case "prune":
+      let store = try ContentStore(root: storeRoot)
+      let lock = try FileLock(path: store.root.appendingPathComponent(".lock").path)
+      defer { lock.close() }
+      let referenced = LocalImages.referencedDigests(home: home)
+      let dryRun = arguments.flag("dry-run")
+      var removed = 0
+      var bytes: UInt64 = 0
+      for digest in try store.allDigests() where !referenced.contains(digest) {
+        let path = store.path(for: digest)
+        let size = (try? path.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if dryRun {
+          print("would remove \(digest) (\(size) bytes)")
+        } else {
+          try? FileManager.default.removeItem(at: path)
+          print("removed \(digest) (\(size) bytes)")
+        }
+        removed += 1
+        bytes += UInt64(size)
+      }
+      print("\(dryRun ? "would remove" : "removed") \(removed) unreferenced blobs, "
+        + "\(bytes) bytes; \(referenced.count) referenced digests")
+
     case "push":
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca image push <image> [--to <reference>]")
@@ -412,6 +454,9 @@ struct PacaMain {
         }
       }
       let store = try ContentStore(root: storeRoot)
+      let storeLock = try FileLock(
+        path: store.root.appendingPathComponent(".lock").path, shared: true)
+      defer { storeLock.close() }
       print("pushing   \(name) -> \(target)")
       let outcome = try await ImagePusher.push(
         manifestBytes: manifestBytes, manifest: manifest, target: target,
@@ -1029,12 +1074,16 @@ struct PacaMain {
       paca image resolve <reference> [--store <path>] [--username --password]
       paca image inspect <image|reference> [--remote] [--home <path>] [--username --password]
       paca image list [--home <path>]
+      paca image rm <image> [--home <path>]
+      paca image prune [--dry-run] [--home <path>] [--store <path>]
       paca image store [--store <path>]
 
     pull resolves the reference, verifies every blob digest, and assembles a
     tart-compatible VM directory (config.json, disk.img, nvram.bin) under
     <home>/vms/<name>. Default home is $PACA_HOME or ~/.paca. Pulls take a
     per-image lock; a second pull of the same name fails instead of racing.
+    rm deletes a local image directory; prune removes blobs no manifest
+    references (shared store locks keep it from racing a pull or push).
     push uploads the image's manifest and blobs; --to defaults to its source
     reference. --username/--password, PACA_REGISTRY_USERNAME/PASSWORD, or the
     Docker config auths (~/.docker/config.json) supply credentials. Registry
