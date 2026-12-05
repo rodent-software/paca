@@ -1,6 +1,6 @@
 ---
 title: "Paca: sign with a temporary keychain from Vole secrets"
-state: open
+state: closed
 author: keenan
 base: feat/xcode-image-pipeline
 head: 88852e2b4f1ad6db81f7f810e2bf67003fa9e081
