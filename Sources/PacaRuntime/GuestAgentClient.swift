@@ -70,6 +70,7 @@ public final class GuestAgentClient {
     stdinOpen: Bool = false,
     user: String? = nil,
     onPID: ((Int32) -> Void)? = nil,
+    onExecSent: (() -> Void)? = nil,
     onStdout: @escaping (Data) -> Void,
     onStderr: @escaping (Data) -> Void
   ) async throws -> Int32 {
@@ -86,6 +87,11 @@ public final class GuestAgentClient {
             ExecRequest(
               command: command, cwd: cwd, environment: environment,
               stdin: (stdin != nil || stdinOpen) ? true : nil, user: user))
+          // The exec frame is on the wire now. A caller that forwards stdin from
+          // another reader must start it only here, not before: the agent reads
+          // one frame (exec or ping) before entering its stdin loop, and a stdin
+          // frame that arrives first is rejected as a protocol error.
+          onExecSent?()
           if let stdin {
             let descriptor = stdin.fileDescriptor
             Thread {

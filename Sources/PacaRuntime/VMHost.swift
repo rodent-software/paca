@@ -118,6 +118,26 @@ public enum VMHost {
     FileHandle.standardError.write(Data("vmhost: \(message)\n".utf8))
   }
 
+  /// A task that is created from the exec callback and cancelled after the
+  /// command, without a shared mutable capture in the async scope.
+  final class ReaderTask: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<Void, Never>?
+
+    func start(_ body: @escaping @Sendable () -> Void) {
+      lock.lock()
+      task = Task.detached(operation: body)
+      lock.unlock()
+    }
+
+    func cancel() {
+      lock.lock()
+      let task = task
+      lock.unlock()
+      task?.cancel()
+    }
+  }
+
   static func handle(
     descriptor: Int32, vm: VirtualMachine, state: RunState, listener: UnixListener
   ) async {
@@ -224,30 +244,37 @@ public enum VMHost {
         debug("agent connect for exec")
         let client = try await vm.connectToAgent(port: state.agentPort, timeout: 60)
         debug("agent connected")
-        // A control reader carries signals and notices when the CLI dies.
-        let reader = Task.detached {
-          while true {
-            let incoming: Frame
-            do {
-              incoming = try control.readFrame()
-            } catch {
-              // Client vanished: closing the agent connection makes the agent
-              // terminate the child.
-              client.close()
-              return
-            }
-            debug("control reader frame \(incoming.type)")
-            if incoming.type == .stdin {
-              try? client.sendStdin(incoming.payload)
-            } else if incoming.type == .stdinEnd {
-              try? client.closeStdin()
-            } else if incoming.type == .signal,
-               let message = try? JSONDecoder().decode(SignalMessage.self, from: incoming.payload) {
-              if ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil {
-                FileHandle.standardError.write(Data("vmhost: forwarding signal \(message.signal)\n".utf8))
+        // A control reader carries signals and notices when the CLI dies. Start it
+        // only after the agent has the exec frame: the control socket can already
+        // hold stdin frames, and forwarding one before exec makes the agent treat
+        // it as the opening frame of the connection. A box makes the task
+        // reachable from the exec callback without racing on the local variable.
+        let reader = ReaderTask()
+        let startReader = {
+          reader.start {
+            while true {
+              let incoming: Frame
+              do {
+                incoming = try control.readFrame()
+              } catch {
+                // Client vanished: closing the agent connection makes the agent
+                // terminate the child.
+                client.close()
+                return
               }
-              do { try client.sendSignal(message.signal) } catch {
-                FileHandle.standardError.write(Data("vmhost: signal failed: \(error)\n".utf8))
+              debug("control reader frame \(incoming.type)")
+              if incoming.type == .stdin {
+                try? client.sendStdin(incoming.payload)
+              } else if incoming.type == .stdinEnd {
+                try? client.closeStdin()
+              } else if incoming.type == .signal,
+                 let message = try? JSONDecoder().decode(SignalMessage.self, from: incoming.payload) {
+                if ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil {
+                  FileHandle.standardError.write(Data("vmhost: forwarding signal \(message.signal)\n".utf8))
+                }
+                do { try client.sendSignal(message.signal) } catch {
+                  FileHandle.standardError.write(Data("vmhost: signal failed: \(error)\n".utf8))
+                }
               }
             }
           }
@@ -256,6 +283,7 @@ public enum VMHost {
           let status = try await client.exec(
             command: request.command, cwd: request.cwd, environment: request.environment,
             timeout: 24 * 3600, stdinOpen: request.stdin == true, user: request.user,
+            onExecSent: startReader,
             onStdout: { try? control.writeFrame(Frame(type: .stdout, payload: $0)) },
             onStderr: { try? control.writeFrame(Frame(type: .stderr, payload: $0)) })
           reader.cancel()
