@@ -4,12 +4,12 @@
 //
 // It boots a copy of an existing prepared macOS image, optionally with no
 // network or VZ NAT, connects to the guest agent over virtio-vsock, runs a
-// command, and optionally mounts one host directory over virtiofs. It is not
-// the Paca runtime; it proves the pieces the runtime will need.
+// command, and optionally mounts one host directory over virtiofs. It uses
+// Paca's own cgo bridge, not a third-party VZ binding.
 package main
 
 import (
-	"encoding/base64"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Code-Hex/vz/v3"
+	"rodent.software/paca/internal/hypervisor/vz"
 )
 
 const (
@@ -76,15 +76,14 @@ type errorMessage struct {
 }
 
 type result struct {
-	Image        string  `json:"image"`
-	Network      string  `json:"network"`
-	Share        bool    `json:"share"`
-	BootSeconds  float64 `json:"bootSeconds"`
-	ExecSeconds  float64 `json:"execSeconds"`
-	ExitStatus   int32   `json:"exitStatus"`
-	Stdout       string  `json:"stdout"`
-	Stderr       string  `json:"stderr"`
-	GuestVersion string  `json:"guestVersion,omitempty"`
+	Image       string  `json:"image"`
+	Network     string  `json:"network"`
+	Share       bool    `json:"share"`
+	BootSeconds float64 `json:"bootSeconds"`
+	ExecSeconds float64 `json:"execSeconds"`
+	ExitStatus  int32   `json:"exitStatus"`
+	Stdout      string  `json:"stdout"`
+	Stderr      string  `json:"stderr"`
 }
 
 func main() {
@@ -159,22 +158,28 @@ func run(image, network, share, command string, bootTimeout time.Duration, keep 
 		}
 	}
 
-	configuration, err := makeConfiguration(runDir, config, network, shareHost, shareTag)
+	machine, err := vz.New(vz.Config{
+		DiskPath:      filepath.Join(runDir, "disk.img"),
+		NVRAMPath:     filepath.Join(runDir, "nvram.bin"),
+		HardwareModel: config.HardwareModel,
+		ECID:          config.ECID,
+		CPUCount:      uint(config.CPUCount),
+		MemoryBytes:   config.MemorySize,
+		Network:       network,
+		MACAddress:    config.MACAddress,
+		ShareHost:     shareHost,
+		ShareTag:      shareTag,
+	})
 	if err != nil {
 		return nil, err
 	}
-	if ok, err := configuration.Validate(); err != nil || !ok {
-		return nil, fmt.Errorf("VZ configuration is invalid: %v", err)
-	}
-	machine, err := vz.NewVirtualMachine(configuration)
-	if err != nil {
-		return nil, fmt.Errorf("new virtual machine: %w", err)
-	}
+	defer machine.Close()
+
 	started := time.Now()
-	if err := machine.Start(vz.WithStartUpFromMacOSRecovery(false)); err != nil {
+	if err := machine.Start(context.Background()); err != nil {
 		return nil, fmt.Errorf("start virtual machine: %w", err)
 	}
-	defer stop(machine)
+	defer func() { _ = machine.Stop(context.Background()) }()
 
 	conn, err := connectAgent(machine, marker.Port, bootTimeout)
 	if err != nil {
@@ -254,183 +259,35 @@ func cloneImage(image string) (string, error) {
 	return runDir, nil
 }
 
-func makeConfiguration(dir string, config guestConfig, network, shareHost, shareTag string) (*vz.VirtualMachineConfiguration, error) {
-	hardwareData, err := base64.StdEncoding.DecodeString(config.HardwareModel)
-	if err != nil {
-		return nil, fmt.Errorf("hardware model: %w", err)
-	}
-	hardware, err := vz.NewMacHardwareModelWithData(hardwareData)
-	if err != nil {
-		return nil, err
-	}
-	if !hardware.Supported() {
-		return nil, errors.New("hardware model is not supported by this host")
-	}
-	ecidData, err := base64.StdEncoding.DecodeString(config.ECID)
-	if err != nil {
-		return nil, fmt.Errorf("ecid: %w", err)
-	}
-	identifier, err := vz.NewMacMachineIdentifierWithData(ecidData)
-	if err != nil {
-		return nil, err
-	}
-	aux, err := vz.NewMacAuxiliaryStorage(filepath.Join(dir, "nvram.bin"))
-	if err != nil {
-		return nil, err
-	}
-	platform, err := vz.NewMacPlatformConfiguration(
-		vz.WithMacHardwareModel(hardware),
-		vz.WithMacMachineIdentifier(identifier),
-		vz.WithMacAuxiliaryStorage(aux),
-	)
-	if err != nil {
-		return nil, err
-	}
-	bootLoader, err := vz.NewMacOSBootLoader()
-	if err != nil {
-		return nil, err
-	}
-	cpu := uint(config.CPUCount)
-	if cpu == 0 {
-		cpu = 4
-	}
-	memory := config.MemorySize
-	if memory == 0 {
-		memory = 8 << 30
-	}
-	configuration, err := vz.NewVirtualMachineConfiguration(bootLoader, cpu, memory)
-	if err != nil {
-		return nil, err
-	}
-	configuration.SetPlatformVirtualMachineConfiguration(platform)
-
-	disk, err := vz.NewDiskImageStorageDeviceAttachment(filepath.Join(dir, "disk.img"), false)
-	if err != nil {
-		return nil, err
-	}
-	block, err := vz.NewVirtioBlockDeviceConfiguration(disk)
-	if err != nil {
-		return nil, err
-	}
-	configuration.SetStorageDevicesVirtualMachineConfiguration([]vz.StorageDeviceConfiguration{block})
-
-	entropy, err := vz.NewVirtioEntropyDeviceConfiguration()
-	if err != nil {
-		return nil, err
-	}
-	configuration.SetEntropyDevicesVirtualMachineConfiguration([]*vz.VirtioEntropyDeviceConfiguration{entropy})
-
-	socket, err := vz.NewVirtioSocketDeviceConfiguration()
-	if err != nil {
-		return nil, err
-	}
-	configuration.SetSocketDevicesVirtualMachineConfiguration([]vz.SocketDeviceConfiguration{socket})
-
-	if network == "nat" {
-		attachment, err := vz.NewNATNetworkDeviceAttachment()
-		if err != nil {
-			return nil, err
-		}
-		device, err := vz.NewVirtioNetworkDeviceConfiguration(attachment)
-		if err != nil {
-			return nil, err
-		}
-		hw, err := net.ParseMAC(config.MACAddress)
-		if err != nil {
-			return nil, fmt.Errorf("MAC address: %w", err)
-		}
-		mac, err := vz.NewMACAddress(hw)
-		if err != nil {
-			return nil, err
-		}
-		device.SetMACAddress(mac)
-		configuration.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{device})
-	}
-
-	if shareHost != "" {
-		dirShare, err := vz.NewSharedDirectory(shareHost, false)
-		if err != nil {
-			return nil, err
-		}
-		share, err := vz.NewSingleDirectoryShare(dirShare)
-		if err != nil {
-			return nil, err
-		}
-		fs, err := vz.NewVirtioFileSystemDeviceConfiguration(shareTag)
-		if err != nil {
-			return nil, err
-		}
-		fs.SetDirectoryShare(share)
-		configuration.SetDirectorySharingDevicesVirtualMachineConfiguration(
-			[]vz.DirectorySharingDeviceConfiguration{fs})
-	}
-
-	// Headless: no graphics, audio, keyboard or pointing device.
-	configuration.SetGraphicsDevicesVirtualMachineConfiguration(nil)
-	configuration.SetAudioDevicesVirtualMachineConfiguration(nil)
-	configuration.SetKeyboardsVirtualMachineConfiguration(nil)
-	configuration.SetPointingDevicesVirtualMachineConfiguration(nil)
-	return configuration, nil
-}
-
-func stop(machine *vz.VirtualMachine) {
-	if machine == nil || machine.State() == vz.VirtualMachineStateStopped {
-		return
-	}
-	_ = machine.Stop()
-}
-
-func connectAgent(machine *vz.VirtualMachine, port uint32, timeout time.Duration) (net.Conn, error) {
+func connectAgent(machine *vz.VM, port uint32, timeout time.Duration) (net.Conn, error) {
 	deadline := time.Now().Add(timeout)
 	var last error
 	for time.Now().Before(deadline) {
-		devices := machine.SocketDevices()
-		if len(devices) == 0 {
-			return nil, errors.New("virtual machine has no socket device")
-		}
-		type connection struct {
-			conn net.Conn
-			err  error
-		}
-		ch := make(chan connection, 1)
-		go func() {
-			conn, err := devices[0].Connect(port)
-			ch <- connection{conn: conn, err: err}
-		}()
-		select {
-		case got := <-ch:
-			if got.err != nil {
-				last = got.err
-				break
-			}
-			conn := got.conn
+		conn, err := machine.Connect(context.Background(), port)
+		if err == nil {
 			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 			typ, payload, err := readFrame(conn)
 			if err != nil {
 				conn.Close()
 				last = err
-				break
-			}
-			if typ != helloFrame {
+			} else if typ != helloFrame {
 				conn.Close()
 				last = fmt.Errorf("agent sent frame %d before hello", typ)
-				break
+			} else {
+				var hello helloMessage
+				if err := json.Unmarshal(payload, &hello); err != nil {
+					conn.Close()
+					last = err
+				} else if hello.ProtocolVersion != 1 {
+					conn.Close()
+					last = fmt.Errorf("agent protocol %d, want 1", hello.ProtocolVersion)
+				} else {
+					_ = conn.SetReadDeadline(time.Time{})
+					return conn, nil
+				}
 			}
-			var hello helloMessage
-			if err := json.Unmarshal(payload, &hello); err != nil {
-				conn.Close()
-				last = err
-				break
-			}
-			if hello.ProtocolVersion != 1 {
-				conn.Close()
-				last = fmt.Errorf("agent protocol %d, want 1", hello.ProtocolVersion)
-				break
-			}
-			_ = conn.SetReadDeadline(time.Time{})
-			return conn, nil
-		case <-time.After(10 * time.Second):
-			last = errors.New("vsock connect timed out")
+		} else {
+			last = err
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

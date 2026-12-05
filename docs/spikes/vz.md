@@ -11,7 +11,7 @@ virtiofs. It is not on the runtime path.
 
 | Check | Result |
 | --- | --- |
-| Existing `tahoe-base` image boots under Code-Hex/vz | yes |
+| Existing `tahoe-base` image boots through Paca's own VZ bridge | yes |
 | Agent handshake over vsock | yes, protocol 1 |
 | Command and exit status | `sw_vers -productVersion` returned `26.6.2`, status 0 |
 | `network: none` | no `en0`; `ifconfig -l` was `lo0 gif0 stf0 anpi0 en1` |
@@ -47,11 +47,12 @@ anpi0 en1`, with no `en0`. The NAT run printed `... en0` and the image's
 
 ## What this means
 
-Code-Hex/vz v3.8.0 covers the macOS pieces the runtime manager needs:
+`internal/hypervisor/vz` covers the macOS pieces the runtime manager needs:
 macOS platform configuration, machine identifier, auxiliary storage, VZ disk
 attachment, virtio-vsock as a `net.Conn`, NAT, entropy and directory sharing.
-The Go runtime can keep the current agent protocol and prepared-image layout,
-so the Swift VZ host can be removed without a guest-image migration.
+It is Paca's own Objective-C bridge; there is no third-party VZ Go package in
+`go.mod`. The Go runtime can keep the current agent protocol and prepared-image
+layout, so the Swift VZ host can be removed without a guest-image migration.
 
 The spike does **not** cover:
 
@@ -66,7 +67,7 @@ Those belong to M2, where the spike becomes `internal/hypervisor/vz`.
 
 ## Notes for the real driver
 
-- Code-Hex/vz needs cgo and a signed binary with
+- The bridge needs cgo and a signed binary with
   `com.apple.security.virtualization`; `Scripts/spike-vz.sh` does both.
 - The host must be built on macOS; Windows cross-builds must exclude the VZ
   package.

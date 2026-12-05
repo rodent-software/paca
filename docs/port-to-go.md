@@ -28,7 +28,8 @@ Hyper-V.
 
 1. **Go replaces Swift.** The host CLI, control daemon, OCI code, state handling
    and guest agent are Go. macOS still needs cgo for Virtualization.framework;
-   Windows is pure Go.
+   Windows is pure Go. Paca owns that cgo/Objective-C bridge itself instead of
+   depending on a third-party VZ binding.
 2. **One binary per host OS, not one binary for both.** macOS and Windows cannot
    share a host executable. Each release contains a native `paca` for macOS and
    `paca.exe` for Windows, built from the same source tree. Guest agents are
@@ -247,7 +248,8 @@ Results so far: the Go/VZ spike passes on this Mac
 and its runbook is [spikes/hyperv.md](spikes/hyperv.md).
 
 **A. Go/VZ**
-- Boot the existing `tahoe-base` image with `Code-Hex/vz/v3`.
+- Boot the existing `tahoe-base` image with Paca's own cgo bridge to
+  Virtualization.framework.
 - Connect to the existing agent over vsock and execute a command.
 - Test `network: none`, NAT and a directory share.
 - Gate: the macOS Go backend can replace the Swift VZ host.
