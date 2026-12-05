@@ -49,10 +49,15 @@ agent for persistent exec and no container-runtime interface.
       to accept `paca`, with one Linux base VM per job and the workflow rootfs
       over virtiofs + chroot. One VM per job is proposed; the density cap still
       needs a decision.
-- [ ] M1: boot a Linux guest under Paca and run a command over the agent.
+- [ ] M1: boot a Linux guest and run commands.
+  - [x] SSH fallback + Alpine rootfs over virtiofs + chroot + shared workspace,
+        with two guest commands and host-side verification (#28).
+  - [ ] Persistent exec: a Linux agent or an SSH-backed run mode, so Vole can
+        issue one exec per step against a live job VM.
 - [ ] M2: assemble a Linux OCI workflow image (for example
-        `golang:1.27-bookworm`, linux/arm64) into a bootable job root and run
-        `/bin/sh` in it.
+        `golang:1.27-bookworm`, linux/arm64) into a job root and run `/bin/sh`
+        in it. A minimal Alpine rootfs works (#28); unpacking a real workflow
+        image is still open.
 - [ ] M3: expose the job lifecycle: create, start, exec a step, stream
         stdout/stderr, wait, kill, remove; environment, workdir, user, bind
         mounts, network none/bridge.
