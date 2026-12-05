@@ -1,11 +1,15 @@
 ---
 title: "runc compatibility: --root, list --format json and global flags"
-state: open
+state: merged
 author: keenan
 base: main
 head: faf8ce6821f37b4f2815febb325fabb5b3b99da4
 head_ref: polish/runtime-compat
 created: 2026-12-05T01:47:17Z
+merged_base: 6e96661617b6d12267f6881c06ee4709844c9132
+merged_head: faf8ce6821f37b4f2815febb325fabb5b3b99da4
+merged_by: keenan
+merged_at: 2026-12-05T01:52:56Z
 ---
 The OCI surface was usable but not quite runc-shaped: no `--root`, no `list`,
 and a `--debug` flag would have been misparsed. This closes that gap.
