@@ -1,11 +1,15 @@
 ---
 title: "R3: deterministic guest networking and port publishing"
-state: open
+state: merged
 author: keenan
 base: main
 head: 6dd04041bb2e41015e85f1124fccf69b2af25050
 head_ref: oci/r3-net
 created: 2026-12-05T00:36:52Z
+merged_base: 850c74eb80d5b5dadbd227e05c02da7470209ecf
+merged_head: 6dd04041bb2e41015e85f1124fccf69b2af25050
+merged_by: keenan
+merged_at: 2026-12-05T00:42:37Z
 ---
 R3 networking, second half: a run now has a deterministic address and
 `--publish` puts a guest TCP service on the host's loopback.
