@@ -242,6 +242,10 @@ host-wide lease; it is not inferred from Hyper-V's technical capacity.
 
 Do these before writing the portable core.
 
+Results so far: the Go/VZ spike passes on this Mac
+([spikes/vz.md](spikes/vz.md)); the Hyper-V spike is blocked on a Windows host
+and its runbook is [spikes/hyperv.md](spikes/hyperv.md).
+
 **A. Go/VZ**
 - Boot the existing `tahoe-base` image with `Code-Hex/vz/v3`.
 - Connect to the existing agent over vsock and execute a command.
