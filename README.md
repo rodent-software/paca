@@ -6,7 +6,8 @@ A macOS-capable OCI runtime for Apple silicon.
 macOS guest boots from them, and `paca create|exec|cp|rm` already runs Vole's
 macOS jobs on this Mac. The next track is parity with Tart,
 [docs/tart-parity.md](docs/tart-parity.md), tracked in
-[#25](https://rodent.software/paca/n/25).
+[#25](https://rodent.software/paca/n/25), followed by a Go port that adds a
+Windows/Hyper-V backend: [docs/port-to-go.md](docs/port-to-go.md).
 
 ## Why
 
@@ -135,6 +136,10 @@ runtime are the 2-concurrent-macOS-VM cap and copy-in being the honest default
 over live virtiofs.
 
 ## Requirements
+
+The current Swift implementation is macOS-only. The Go port in
+[docs/port-to-go.md](docs/port-to-go.md) adds a Windows/Hyper-V backend; until
+that lands, the requirements below apply.
 
 - Apple silicon. Intel Macs are not supported.
 - Host macOS 26 as the primary target, tracking the newest
