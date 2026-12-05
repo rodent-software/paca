@@ -1,11 +1,15 @@
 ---
 title: "Own the Virtualization.framework bridge"
-state: open
+state: merged
 author: keenan
 base: main
 head: 7d7f4ab9e91b5b2af2952acf75c05c64ba063314
 head_ref: feat/own-vz-bridge
 created: 2026-12-05T21:08:46Z
+merged_base: e1fa9845e4ea8034f4863b01cdbd7f6bd6f9164f
+merged_head: 7d7f4ab9e91b5b2af2952acf75c05c64ba063314
+merged_by: keenan
+merged_at: 2026-12-05T21:15:40Z
 ---
 Remove the third-party VZ binding. Paca now owns the Objective-C/cgo layer
 that talks to Apple's Virtualization.framework.
