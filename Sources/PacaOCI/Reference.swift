@@ -58,8 +58,9 @@ public struct Reference: Equatable, CustomStringConvertible, Sendable {
         registry = first
         remainder = String(text[text.index(after: slash)...])
       }
-    } else if text.contains(".") && !text.contains("/") {
-      // "example.com" with no path is not a repository.
+    } else if text.contains(".") && !text.contains("/") && !text.contains(":") {
+      // "example.com" with no path is not a repository. A colon means a tag
+      // ("alpine:3.22"), which is a repository even when the tag has a dot.
       throw ReferenceError.invalid("missing repository in \(input)")
     }
 

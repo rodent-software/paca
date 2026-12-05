@@ -73,6 +73,12 @@ flow). Pushing to `ref@sha256:...` uploads the manifest by digest and the
 registry's echoed digest is verified. Images are pushed as a single
 darwin/arm64 manifest; Paca does not build multi-platform indexes.
 
+`paca image unpack <reference> [--name <name>] [--platform <os>/<arch>]` is the
+Linux side: it resolves a linux/arm64 manifest, verifies every layer digest,
+applies the layers in order including whiteouts, and writes a root filesystem
+under `<home>/rootfs/<name>`. It is a chroot/job root, not a bootable VM image.
+Extraction runs on the host, so image uid/gid ownership is not preserved yet.
+
 `paca image rm <image>` removes a local image directory; `paca image prune
 [--dry-run]` deletes blobs that no local manifest references. Pulls and pushes
 hold a shared lock on the store; prune takes it exclusively, so pruning cannot

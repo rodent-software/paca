@@ -361,3 +361,16 @@ final class LocalImagesTests: XCTestCase {
     XCTAssertEqual(referenced.count, 3)
   }
 }
+
+final class DockerHubShorthandTests: XCTestCase {
+  func testBareRepositoryWithTagUsesDockerHubLibrary() throws {
+    let reference = try Reference.parse("alpine:3.22")
+    XCTAssertEqual(reference.registry, "docker.io")
+    XCTAssertEqual(reference.repository, "library/alpine")
+    XCTAssertEqual(reference.tag, "3.22")
+  }
+
+  func testHostLikeNameWithoutPathStillFails() {
+    XCTAssertThrowsError(try Reference.parse("example.com"))
+  }
+}

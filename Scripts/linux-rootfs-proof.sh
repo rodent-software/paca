@@ -27,14 +27,23 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/paca-linux-proof.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/rootfs" "$tmp/work"
 
-echo "fetching alpine-minirootfs $ALPINE_VERSION"
-curl -fsSL -o "$tmp/alpine.tar.gz" "$ALPINE_URL"
-if command -v shasum >/dev/null 2>&1; then
-  echo "$ALPINE_SHA256  $tmp/alpine.tar.gz" | shasum -a 256 -c - >/dev/null
+if [ -n "${PACA_ROOTFS:-}" ]; then
+  [ -d "$PACA_ROOTFS" ] || {
+    echo "PACA_ROOTFS is not a directory: $PACA_ROOTFS" >&2
+    exit 1
+  }
+  echo "using unpacked rootfs $PACA_ROOTFS"
+  ditto "$PACA_ROOTFS" "$tmp/rootfs"
 else
-  echo "$ALPINE_SHA256  $tmp/alpine.tar.gz" | sha256sum -c - >/dev/null
+  echo "fetching alpine-minirootfs $ALPINE_VERSION"
+  curl -fsSL -o "$tmp/alpine.tar.gz" "$ALPINE_URL"
+  if command -v shasum >/dev/null 2>&1; then
+    echo "$ALPINE_SHA256  $tmp/alpine.tar.gz" | shasum -a 256 -c - >/dev/null
+  else
+    echo "$ALPINE_SHA256  $tmp/alpine.tar.gz" | sha256sum -c - >/dev/null
+  fi
+  tar -xzf "$tmp/alpine.tar.gz" -C "$tmp/rootfs"
 fi
-tar -xzf "$tmp/alpine.tar.gz" -C "$tmp/rootfs"
 
 guest=$(cat <<'EOS'
 set -eu
