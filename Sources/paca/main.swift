@@ -50,7 +50,7 @@ struct PacaMain {
       return
     }
 
-    if ["create", "ps", "exec", "stop", "rm", "gc"].contains(area) {
+    if ["create", "ps", "exec", "stop", "rm", "gc", "cp", "ip"].contains(area) {
       try await sessionCommand(area, arguments)
       return
     }
@@ -435,6 +435,43 @@ struct PacaMain {
         onStderr: { FileHandle.standardError.write($0) })
       exit(status)
 
+    case "cp":
+      guard let source = arguments.next(), let destination = arguments.next() else {
+        throw HostError.invalid("usage: paca cp <host-path> <run>:<guest-path> | paca cp <run>:<guest-path> <host-path>")
+      }
+      let guestSource = resolveGuestPath(source, home: home)
+      let guestDestination = resolveGuestPath(destination, home: home)
+      if let guestSource, guestDestination == nil {
+        try copyOut(state: guestSource.0, guestPath: guestSource.1, hostPath: destination)
+      } else if let guestDestination, guestSource == nil {
+        try copyIn(state: guestDestination.0, hostPath: source, guestPath: guestDestination.1,
+                   timeout: arguments.double("timeout") ?? 3600)
+      } else {
+        throw HostError.invalid(
+          "exactly one side must be <run>:<path>; usage: paca cp <src> <dst>")
+      }
+
+    case "ip":
+      guard let name = arguments.next() else {
+        throw HostError.invalid("usage: paca ip <run>")
+      }
+      let state = try RunState.find(name: name, home: home)
+      guard state.isAlive else {
+        throw RuntimeError.vm("run '\(name)' is not running")
+      }
+      let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
+      defer { client.close() }
+      var output = Data()
+      let status = try client.exec(
+        command: ["/bin/sh", "-c", "/usr/sbin/ipconfig getifaddr en0 || true"],
+        timeout: 15, onStdout: { output.append($0) }, onStderr: { _ in })
+      let text = String(data: output, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      guard status == 0, !text.isEmpty else {
+        throw RuntimeError.network("run '\(name)' has no guest IP yet")
+      }
+      print(text)
+
     case "stop":
       guard let name = arguments.next() else {
         throw HostError.invalid("usage: paca stop <run>")
@@ -515,6 +552,126 @@ struct PacaMain {
     throw RuntimeError.vm("run '\(state.name)' did not stop within \(Int(timeout))s")
   }
 
+  static func resolveGuestPath(_ value: String, home: URL) -> (RunState, String)? {
+    guard let colon = value.firstIndex(of: ":") else { return nil }
+    let name = String(value[..<colon])
+    let path = String(value[value.index(after: colon)...])
+    guard !path.isEmpty, RunState.isValidName(name),
+          let state = try? RunState.find(name: name, home: home) else {
+      return nil
+    }
+    return (state, path)
+  }
+
+  static func tarParentAndBase(_ path: String) -> (parent: String, base: String) {
+    let url = URL(fileURLWithPath: path).standardizedFileURL
+    let parent = url.deletingLastPathComponent().path
+    return (parent.isEmpty ? "/" : parent, url.lastPathComponent)
+  }
+
+  static func execStatus(
+    state: RunState, command: [String], timeout: Double = 60
+  ) throws -> Int32 {
+    let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
+    defer { client.close() }
+    return try client.exec(
+      command: command, timeout: timeout,
+      onStdout: { _ in }, onStderr: { FileHandle.standardError.write($0) })
+  }
+
+  static func copyIn(
+    state: RunState, hostPath: String, guestPath: String, timeout: Double
+  ) throws {
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: hostPath, isDirectory: &isDirectory) else {
+      throw HostError.invalid("no such file or directory: \(hostPath)")
+    }
+    let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
+    let sources = SignalForwarder.install(client: client)
+    defer {
+      sources.forEach { $0.cancel() }
+      client.close()
+    }
+
+    let status: Int32
+    if isDirectory.boolValue {
+      // Directory: copy its contents into the guest path.
+      let tar = Process()
+      tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+      tar.arguments = ["-C", hostPath, "-cf", "-", "."]
+      let pipe = Pipe()
+      tar.standardOutput = pipe
+      tar.standardError = FileHandle.standardError
+      try tar.run()
+      try? pipe.fileHandleForWriting.close()
+      let command = "mkdir -p \(SSHRunner.shellQuote(guestPath)) && "
+        + "exec /usr/bin/tar -xf - -C \(SSHRunner.shellQuote(guestPath))"
+      status = try client.exec(
+        command: ["/bin/sh", "-c", command], timeout: timeout,
+        stdin: pipe.fileHandleForReading,
+        onStdout: { FileHandle.standardOutput.write($0) },
+        onStderr: { FileHandle.standardError.write($0) })
+      tar.waitUntilExit()
+      guard tar.terminationStatus == 0 else {
+        throw RuntimeError.ssh("host tar failed with \(tar.terminationStatus)")
+      }
+    } else {
+      // File: stream the bytes into the exact guest path.
+      let destination = URL(fileURLWithPath: guestPath).standardizedFileURL
+      let parent = destination.deletingLastPathComponent().path
+      let command = "mkdir -p \(SSHRunner.shellQuote(parent)) && "
+        + "exec /bin/cat > \(SSHRunner.shellQuote(destination.path))"
+      let input = try FileHandle(forReadingFrom: URL(fileURLWithPath: hostPath))
+      defer { try? input.close() }
+      status = try client.exec(
+        command: ["/bin/sh", "-c", command], timeout: timeout, stdin: input,
+        onStdout: { FileHandle.standardOutput.write($0) },
+        onStderr: { FileHandle.standardError.write($0) })
+    }
+    guard status == 0 else {
+      throw RuntimeError.ssh("copy-in failed with status \(status)")
+    }
+  }
+
+  static func copyOut(state: RunState, guestPath: String, hostPath: String) throws {
+    let isDirectory = try execStatus(
+      state: state, command: ["/bin/sh", "-c", "test -d \(SSHRunner.shellQuote(guestPath))"]) == 0
+    let (parent, base) = tarParentAndBase(guestPath)
+    let command: [String] = isDirectory
+      ? ["/usr/bin/tar", "-cf", "-", "-C", guestPath, "."]
+      : ["/usr/bin/tar", "-cf", "-", "-C", parent, base]
+
+    try FileManager.default.createDirectory(
+      atPath: hostPath, withIntermediateDirectories: true)
+    let tar = Process()
+    tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+    tar.arguments = ["-xf", "-", "-C", hostPath]
+    let pipe = Pipe()
+    tar.standardInput = pipe
+    tar.standardError = FileHandle.standardError
+    try tar.run()
+
+    let client = try ControlClient.connect(runDirectory: state.directoryURL, timeout: 10)
+    let sources = SignalForwarder.install(client: client)
+    defer {
+      sources.forEach { $0.cancel() }
+      client.close()
+    }
+    let status = try client.exec(
+      command: command, timeout: 3600,
+      onStdout: { data in
+        do { try pipe.fileHandleForWriting.write(contentsOf: data) } catch {
+          FileHandle.standardError.write(Data("copy-out pipe: \(error)\n".utf8))
+        }
+      },
+      onStderr: { FileHandle.standardError.write($0) })
+    try? pipe.fileHandleForWriting.close()
+    tar.waitUntilExit()
+    guard tar.terminationStatus == 0, status == 0 else {
+      throw RuntimeError.ssh("copy-out failed (guest tar \(status), host tar \(tar.terminationStatus))")
+    }
+  }
+
   static func defaultAgentBinary() -> URL {
     if let executable = Bundle.main.executableURL {
       return executable.deletingLastPathComponent().appendingPathComponent("paca-agent")
@@ -590,8 +747,11 @@ struct PacaMain {
 
     usage:
       paca run <image> [--] <command> [args...]
-      paca create <image> [--name <name>]     then: paca exec <name> -- <command>
+      paca create <image> [--name <name>]
+                                              then: paca exec <name> -- <command>
       paca ps | paca stop <name> | paca rm <name> | paca gc [--dry-run]
+      paca cp <host-path> <run>:<guest-path>     (and the reverse direction)
+      paca ip <name>
       paca image resolve|pull|prepare|store|list ...
       paca bench e1|e2|e3|e4|e5|all|probe-a|probe-b|probe-cap|raw-headless|raw-restore ...
       paca bench machine|version|selftest

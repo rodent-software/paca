@@ -86,8 +86,11 @@ enum AgentExec {
       for (key, value) in extra { environment[key] = value }
     }
     let child = try spawn(
-      command: request.command, cwd: request.cwd, environment: environment)
+      command: request.command, cwd: request.cwd, environment: environment,
+      wantsStdin: request.stdin == true)
+    let stdinSink = StdinSink(child.stdin)
     let broken = AtomicFlag()
+    let finished = AtomicFlag()
 
     let group = DispatchGroup()
     func pump(_ handle: FileHandle, type: FrameType) {
@@ -129,11 +132,18 @@ enum AgentExec {
         do {
           frame = try socket.readFrame()
         } catch {
+          FileHandle.standardError.write(Data((
+            "paca-agent: reader ended finished=\(finished.get()) broken=\(broken.get())\n").utf8))
+          if finished.get() { return }
           broken.set()
           killGroup(child.pid, SIGTERM)
           return
         }
         switch frame.type {
+        case .stdin:
+          stdinSink.write(frame.payload)
+        case .stdinEnd:
+          stdinSink.close()
         case .signal:
           if let message = try? JSONDecoder().decode(SignalMessage.self, from: frame.payload) {
             let result = Darwin.kill(-child.pid, message.signal)
@@ -177,31 +187,35 @@ enum AgentExec {
     var pid: pid_t
     var stdout: FileHandle
     var stderr: FileHandle
+    var stdin: FileHandle?
   }
 
   static func spawn(
-    command: [String], cwd: String?, environment: [String: String]
+    command: [String], cwd: String?, environment: [String: String], wantsStdin: Bool
   ) throws -> Child {
+    var inPipe: [Int32] = [0, 0]
     var outPipe: [Int32] = [0, 0]
     var errPipe: [Int32] = [0, 0]
+    guard pipe(&inPipe) == 0 else { throw AgentError("pipe: \(String(cString: strerror(errno)))") }
     guard pipe(&outPipe) == 0 else { throw AgentError("pipe: \(String(cString: strerror(errno)))") }
     guard pipe(&errPipe) == 0 else {
-      close(outPipe[0]); close(outPipe[1])
+      for descriptor in inPipe + outPipe { close(descriptor) }
       throw AgentError("pipe: \(String(cString: strerror(errno)))")
     }
 
     var actions: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&actions)
     defer { posix_spawn_file_actions_destroy(&actions) }
+    posix_spawn_file_actions_adddup2(&actions, inPipe[0], STDIN_FILENO)
     posix_spawn_file_actions_adddup2(&actions, outPipe[1], STDOUT_FILENO)
     posix_spawn_file_actions_adddup2(&actions, errPipe[1], STDERR_FILENO)
-    for descriptor in [outPipe[0], outPipe[1], errPipe[0], errPipe[1]] {
+    for descriptor in [inPipe[0], inPipe[1], outPipe[0], outPipe[1], errPipe[0], errPipe[1]] {
       posix_spawn_file_actions_addclose(&actions, descriptor)
     }
     if let cwd {
       let result = posix_spawn_file_actions_addchdir_np(&actions, cwd)
       guard result == 0 else {
-        close(outPipe[0]); close(outPipe[1]); close(errPipe[0]); close(errPipe[1])
+        for descriptor in inPipe + outPipe + errPipe { close(descriptor) }
         throw AgentError("chdir \(cwd): \(String(cString: strerror(result)))")
       }
     }
@@ -245,16 +259,21 @@ enum AgentExec {
           UnsafeMutablePointer(mutating: envp.baseAddress!))
       }
     }
+    close(inPipe[0])
     close(outPipe[1])
     close(errPipe[1])
     guard result == 0 else {
-      close(outPipe[0]); close(errPipe[0])
+      close(inPipe[1]); close(outPipe[0]); close(errPipe[0])
       throw AgentError("spawn: \(String(cString: strerror(result)))")
     }
+    let stdinHandle = wantsStdin
+      ? FileHandle(fileDescriptor: inPipe[1], closeOnDealloc: true) : nil
+    if stdinHandle == nil { close(inPipe[1]) }
     return Child(
       pid: pid,
       stdout: FileHandle(fileDescriptor: outPipe[0], closeOnDealloc: true),
-      stderr: FileHandle(fileDescriptor: errPipe[0], closeOnDealloc: true))
+      stderr: FileHandle(fileDescriptor: errPipe[0], closeOnDealloc: true),
+      stdin: stdinHandle)
   }
 
   static func waitForExit(_ pid: pid_t) -> Int32 {
@@ -266,6 +285,42 @@ enum AgentExec {
     let terminatingSignal = status & 0x7F
     if terminatingSignal == 0 { return (status >> 8) & 0xFF }
     return 128 + terminatingSignal
+  }
+}
+
+final class StdinSink {
+  private var handle: FileHandle?
+  private let lock = NSLock()
+
+  init(_ handle: FileHandle?) {
+    self.handle = handle
+  }
+
+  func write(_ data: Data) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let handle else { return }
+    let descriptor = handle.fileDescriptor
+    data.withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return }
+      var total = 0
+      while total < raw.count {
+        let written = Darwin.write(descriptor, base + total, raw.count - total)
+        if written < 0 {
+          if errno == EINTR { continue }
+          self.handle = nil
+          return
+        }
+        total += written
+      }
+    }
+  }
+
+  func close() {
+    lock.lock()
+    defer { lock.unlock() }
+    try? handle?.close()
+    handle = nil
   }
 }
 

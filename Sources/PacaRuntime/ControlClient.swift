@@ -57,6 +57,7 @@ public final class ControlClient {
     cwd: String? = nil,
     environment: [String: String]? = nil,
     timeout: Double = 600,
+    stdin: FileHandle? = nil,
     onStdout: (Data) -> Void,
     onStderr: (Data) -> Void
   ) throws -> Int32 {
@@ -65,7 +66,32 @@ public final class ControlClient {
     defer { watchdog.cancel() }
 
     try socket.writeJSON(
-      .exec, ExecRequest(command: command, cwd: cwd, environment: environment))
+      .exec,
+      ExecRequest(
+        command: command, cwd: cwd, environment: environment,
+        stdin: stdin != nil ? true : nil))
+    if let stdin {
+      let descriptor = stdin.fileDescriptor
+      Thread {
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+          let count = buffer.withUnsafeMutableBytes { raw in
+            Darwin.read(descriptor, raw.baseAddress, raw.count)
+          }
+          if count < 0 {
+            if errno == EINTR { continue }
+            return
+          }
+          if count == 0 { break }
+          do {
+            try self.socket.writeFrame(Frame(type: .stdin, payload: Data(buffer[0..<count])))
+          } catch {
+            return
+          }
+        }
+        try? self.socket.writeFrame(Frame(type: .stdinEnd))
+      }.start()
+    }
     while true {
       do {
         let frame = try socket.readFrame()

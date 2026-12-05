@@ -8,7 +8,7 @@ import PacaSupport
 public enum VMHost {
   @MainActor
   public static func serve(runDirectory: URL, bootTimeout: Double = 180) async throws {
-    let state = try RunState.load(from: runDirectory)
+    var state = try RunState.load(from: runDirectory)
     let listener: UnixListener
 
     let vm = try VirtualMachine(
@@ -106,7 +106,11 @@ public enum VMHost {
               return
             }
             debug("control reader frame \(incoming.type)")
-            if incoming.type == .signal,
+            if incoming.type == .stdin {
+              try? client.sendStdin(incoming.payload)
+            } else if incoming.type == .stdinEnd {
+              try? client.closeStdin()
+            } else if incoming.type == .signal,
                let message = try? JSONDecoder().decode(SignalMessage.self, from: incoming.payload) {
               if ProcessInfo.processInfo.environment["PACA_DEBUG"] != nil {
                 FileHandle.standardError.write(Data("vmhost: forwarding signal \(message.signal)\n".utf8))
@@ -120,7 +124,7 @@ public enum VMHost {
         do {
           let status = try await client.exec(
             command: request.command, cwd: request.cwd, environment: request.environment,
-            timeout: 24 * 3600,
+            timeout: 24 * 3600, stdinOpen: request.stdin == true,
             onStdout: { try? control.writeFrame(Frame(type: .stdout, payload: $0)) },
             onStderr: { try? control.writeFrame(Frame(type: .stderr, payload: $0)) })
           reader.cancel()

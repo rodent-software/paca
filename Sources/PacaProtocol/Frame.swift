@@ -13,6 +13,8 @@ public enum FrameType: UInt8 {
   case stop = 9
   case status = 10
   case signal = 11
+  case stdin = 12
+  case stdinEnd = 13
 }
 
 public struct Frame {

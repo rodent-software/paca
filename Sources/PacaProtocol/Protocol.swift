@@ -23,11 +23,18 @@ public struct ExecRequest: Codable {
   public var command: [String]
   public var cwd: String?
   public var environment: [String: String]?
+  /// When true the agent keeps the child's stdin open and feeds it from
+  /// `.stdin` frames until `.stdinEnd`.
+  public var stdin: Bool?
 
-  public init(command: [String], cwd: String? = nil, environment: [String: String]? = nil) {
+  public init(
+    command: [String], cwd: String? = nil, environment: [String: String]? = nil,
+    stdin: Bool? = nil
+  ) {
     self.command = command
     self.cwd = cwd
     self.environment = environment
+    self.stdin = stdin
   }
 }
 

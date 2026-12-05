@@ -39,9 +39,15 @@ Created runs are VM-host daemons with a control socket: `paca exec` streams
 stdio and propagates the exit status, forwards SIGINT/SIGTERM/SIGHUP to the
 guest process group, and enforces `--timeout`. `paca ps` distinguishes ready,
 booting and orphaned runs, `paca gc` removes orphans, and `paca rm` stops and
-deletes. Two known rough edges: guest DHCP occasionally fails to come up on a
-cold boot (image preparation retries once), and the agent still runs commands as
-root (user selection is not implemented yet).
+deletes. `paca cp <host-path> <run>:<guest-path>` copies trees and files in
+either direction over the agent (tar streaming over a stdin channel), so a
+working tree can be copied in, built, and the result copied out without guest
+networking. `paca ip` reports the guest address when its network is up.
+
+Known rough edges: guest DHCP only comes up on some cold boots (image
+preparation retries; `paca ip` and anything network-facing depends on it), live
+directory shares and host-to-guest port publishing are not implemented yet, and
+the agent still runs commands as root (user selection is not implemented).
 
 The efficiency-first framing and its E1–E5 targets are retired. The harness in
 [`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)

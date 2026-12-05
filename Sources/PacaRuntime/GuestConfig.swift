@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The VM configuration stored in an assembled image's `config.json`. This is
@@ -67,6 +68,18 @@ public enum MACAddress {
   public static func randomLocallyAdministered() -> String {
     var bytes = (0..<6).map { _ in UInt8.random(in: 0...255) }
     bytes[0] = (bytes[0] | 0x02) & 0xFE
+    return bytes.map { String(format: "%02x", $0) }.joined(separator: ":")
+  }
+
+  /// A stable address derived from a seed. Reusing addresses keeps the host's
+  /// DHCP lease table from growing by one entry per boot, which is what random
+  /// MACs did (and vmnet started handing out no leases).
+  public static func stable(seed: String) -> String {
+    var hasher = SHA256()
+    hasher.update(data: Data(seed.utf8))
+    let digest = Array(hasher.finalize())
+    var bytes: [UInt8] = [0x02]
+    bytes.append(contentsOf: digest.prefix(5))
     return bytes.map { String(format: "%02x", $0) }.joined(separator: ":")
   }
 

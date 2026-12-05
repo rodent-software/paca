@@ -40,7 +40,7 @@ public enum SessionCreate {
 
     try RunSession.clone(from: imageDirectory, to: runDirectory)
     var config = try GuestConfig.load(from: runDirectory)
-    let mac = MACAddress.randomLocallyAdministered()
+    let mac = MACAddress.stable(seed: "run:\(name)")
     config.macAddress = mac
     try config.save(to: runDirectory)
 

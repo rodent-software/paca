@@ -148,3 +148,17 @@ final class ControlMessageTests: XCTestCase {
     XCTAssertEqual(FrameType.signal.rawValue, 11)
   }
 }
+
+final class StdinMessageTests: XCTestCase {
+  func testExecRequestCarriesStdinFlag() throws {
+    let request = ExecRequest(command: ["cat"], stdin: true)
+    let data = try JSONEncoder().encode(request)
+    let decoded = try JSONDecoder().decode(ExecRequest.self, from: data)
+    XCTAssertEqual(decoded.stdin, true)
+  }
+
+  func testStdinFrameTypesAreStable() {
+    XCTAssertEqual(FrameType.stdin.rawValue, 12)
+    XCTAssertEqual(FrameType.stdinEnd.rawValue, 13)
+  }
+}

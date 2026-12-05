@@ -99,7 +99,7 @@ public enum ImagePreparation {
     var machine: VirtualMachine?
     do {
       var config = try GuestConfig.load(from: runDirectory)
-      let mac = MACAddress.randomLocallyAdministered()
+      let mac = MACAddress.stable(seed: "prepare:\(image)")
       config.macAddress = mac
       try config.save(to: runDirectory)
 

@@ -63,6 +63,8 @@ public final class GuestAgentClient {
     cwd: String? = nil,
     environment: [String: String]? = nil,
     timeout: Double = 600,
+    stdin: FileHandle? = nil,
+    stdinOpen: Bool = false,
     onStdout: @escaping (Data) -> Void,
     onStderr: @escaping (Data) -> Void
   ) async throws -> Int32 {
@@ -75,7 +77,32 @@ public final class GuestAgentClient {
         defer { watchdog.cancel() }
         do {
           try socket.writeJSON(
-            .exec, ExecRequest(command: command, cwd: cwd, environment: environment))
+            .exec,
+            ExecRequest(
+              command: command, cwd: cwd, environment: environment,
+              stdin: (stdin != nil || stdinOpen) ? true : nil))
+          if let stdin {
+            let descriptor = stdin.fileDescriptor
+            Thread {
+              var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+              while true {
+                let count = buffer.withUnsafeMutableBytes { raw in
+                  Darwin.read(descriptor, raw.baseAddress, raw.count)
+                }
+                if count < 0 {
+                  if errno == EINTR { continue }
+                  return
+                }
+                if count == 0 { break }
+                do {
+                  try socket.writeFrame(Frame(type: .stdin, payload: Data(buffer[0..<count])))
+                } catch {
+                  return
+                }
+              }
+              try? socket.writeFrame(Frame(type: .stdinEnd))
+            }.start()
+          }
           while true {
             let frame = try socket.readFrame()
             switch frame.type {
@@ -104,6 +131,14 @@ public final class GuestAgentClient {
         }
       }
     }
+  }
+
+  public func sendStdin(_ data: Data) throws {
+    try socket.writeFrame(Frame(type: .stdin, payload: data))
+  }
+
+  public func closeStdin() throws {
+    try socket.writeFrame(Frame(type: .stdinEnd))
   }
 
   /// Forwards a signal to the running child (the agent maps it to kill(2)).
