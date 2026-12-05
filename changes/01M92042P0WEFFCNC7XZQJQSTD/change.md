@@ -1,11 +1,15 @@
 ---
 title: "Add --share to paca run and prove a Linux rootfs chroot"
-state: open
+state: merged
 author: keenan
 base: main
 head: bb9fe9e31016446cfb195f08839f7904bd6ceebd
 head_ref: feat/linux-rootfs-share
 created: 2026-12-05T02:21:54Z
+merged_base: 065091e0693bf21e6bb66f602867f7c0a8bd0338
+merged_head: bb9fe9e31016446cfb195f08839f7904bd6ceebd
+merged_by: keenan
+merged_at: 2026-12-05T02:25:34Z
 ---
 M1's core primitive now works: a Linux guest, a workflow-style rootfs over
 virtiofs, a chroot, and a shared workspace.
