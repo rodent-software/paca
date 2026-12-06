@@ -53,6 +53,33 @@ func Connect(conn net.Conn, timeout time.Duration) (*Client, error) {
 // Hello is the agent's handshake.
 func (c *Client) Hello() protocol.Hello { return c.hello }
 
+// Dial asks the agent to connect to a loopback TCP port. On success the
+// returned connection is the raw agent stream; the caller owns and closes it.
+func (c *Client) Dial(port uint16) (net.Conn, error) {
+	if port == 0 {
+		return nil, errors.New("dial port must be between 1 and 65535")
+	}
+	if err := c.conn.WriteJSON(protocol.FrameDial, protocol.DialRequest{Port: port}); err != nil {
+		return nil, fmt.Errorf("send dial: %w", err)
+	}
+	frame, err := c.conn.ReadFrame()
+	if err != nil {
+		return nil, err
+	}
+	switch frame.Type {
+	case protocol.FrameDialOK:
+		raw := c.raw
+		c.raw = nil
+		return raw, nil
+	case protocol.FrameError:
+		var message protocol.ErrorMessage
+		_ = json.Unmarshal(frame.Payload, &message)
+		return nil, errors.New(message.Message)
+	default:
+		return nil, fmt.Errorf("unexpected agent frame %s to dial", frame.Type)
+	}
+}
+
 // ExecOptions controls one exec.
 type ExecOptions struct {
 	StdinOpen  bool

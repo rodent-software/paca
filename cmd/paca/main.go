@@ -61,7 +61,8 @@ Usage:
   paca run <image|reference> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--user <user>] [--cwd <path>] [--env K=V]...
-             [--boot-timeout <seconds>] [--timeout <seconds>] [--keep]
+             [--publish <host>:<guest>]... [--boot-timeout <seconds>]
+             [--timeout <seconds>] [--keep]
              [-- <command>]
   paca create <image> [--name <name>] [--network none|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]...

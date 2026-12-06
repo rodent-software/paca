@@ -67,8 +67,8 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if options.Network != "none" {
 		return run.State{}, fmt.Errorf("Linux networking is not implemented yet; use --network none")
 	}
-	if len(options.Publish) > 0 {
-		return run.State{}, errors.New("Linux port publishing is not implemented yet")
+	if err := validatePublish(options.Publish); err != nil {
+		return run.State{}, err
 	}
 	if options.RootfsMode != "" && options.RootfsMode != "memory" && options.RootfsMode != "disk" && options.RootfsMode != "copy" {
 		return run.State{}, fmt.Errorf("rootfs mode must be memory, disk or copy")
@@ -159,6 +159,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	state.VirtioFSDPath = virtiofsd
 	state.Shares = []run.Share{{HostPath: rootfs, Tag: "paca-root", MountPoint: "/", ReadOnly: readOnly}}
 	state.ScratchDisk = scratch
+	state.Publish = options.Publish
 	for _, share := range options.Shares {
 		if share.HostPath == "" {
 			return run.State{}, errors.New("share needs a host path")
@@ -362,6 +363,13 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		_ = machine.Stop(ctx)
 		return err
 	}
+
+	forwarders, err := startLinuxForwards(ctx, machine, state.AgentPort, state.Publish, nil)
+	if err != nil {
+		_ = machine.Stop(ctx)
+		return err
+	}
+	defer forwarders.Close()
 
 	_ = os.Remove(filepath.Join(runDir, run.ReadyName))
 	_ = os.Remove(filepath.Join(runDir, run.ControlName))

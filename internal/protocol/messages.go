@@ -19,6 +19,11 @@ type SignalMessage struct {
 	Signal int32 `json:"signal"`
 }
 
+// DialRequest asks the guest agent to connect to a loopback TCP port.
+type DialRequest struct {
+	Port uint16 `json:"port"`
+}
+
 type StatusMessage struct {
 	Name      string  `json:"name"`
 	Image     string  `json:"image"`

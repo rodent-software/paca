@@ -1,7 +1,8 @@
 # Linux networking
 
-Status: decision, 2026-12-06. The rootfs write layer is already solved with a
-guest-side overlay; this document is about the remaining network gap.
+Status: N1 implemented, 2026-12-06. The rootfs write layer is solved with a
+guest-side overlay. Port forwarding over the agent is implemented; the
+user-mode NAT stack (N2) remains.
 
 ## Constraints
 
@@ -28,10 +29,10 @@ guest-side overlay; this document is about the remaining network gap.
 
 ## Recommended design
 
-### N1: port forwarding over vsock (immediate)
+### N1: port forwarding over vsock (implemented)
 
-Add a dial/proxy operation to the existing agent protocol. For each host
-listener from `--publish <host>:<guest>`:
+The agent protocol has a dial request and the host uses one connection per
+forwarded TCP stream. For each host listener from `--publish <host>:<guest>`:
 
 1. Paca accepts a TCP connection on the host.
 2. It opens one control/agent connection and asks the agent to dial
@@ -41,6 +42,13 @@ listener from `--publish <host>:<guest>`:
 This covers the common case of a server inside the VM. It does not give the
 guest outbound network access, DHCP, DNS, UDP or a guest IP. `ip` cannot return
 a meaningful address unless a separate network backend exists.
+
+The current implementation binds the host listener on `127.0.0.1`, accepts
+TCP, opens a fresh agent connection for each stream, and asks the agent to
+connect to `127.0.0.1:<guest-port>` in the guest. The agent only dials loopback.
+The guest `/` is brought up by `paca-init` so container images can use
+127.0.0.1. Multiple concurrent host connections work; the forwarders are closed
+with the run.
 
 ### N2: user-mode network over virtio-vsock
 
@@ -77,16 +85,16 @@ netstack. Those are preferable to requiring a privileged host network setup.
 
 ## Implementation order
 
-1. Land N1 (`--publish` over the agent) behind `--network none`; keep it
-   independent of the full stack.
+1. **Done:** N1 (`--publish` over the agent) works independently of the full
+   stack, including `paca run` and `paca create`/`exec`.
 2. Add the guest network forwarder to the Linux initramfs and start it from
    `paca-init` only when the cmdline asks for networking.
 3. Add the host netstack to `internal/hypervisor/kvm` or a sibling package.
    Configure a fixed private subnet, gateway, DNS and the `--publish` mappings.
 4. Set up the guest interface from the agent (`ip link`, address/route,
    `/etc/resolv.conf`) or let the forwarder's DHCP do it.
-5. Make `--network nat`, `--publish` and `ip` real; keep `none` as the default
-   for isolated jobs.
+5. Make `--network nat` and `ip` real; keep `none` as the default for isolated
+   jobs.
 6. Test outbound TCP/UDP/DNS, a published server, two concurrent VMs, and
    teardown with no leftover sockets or forwarders.
 

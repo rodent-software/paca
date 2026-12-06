@@ -166,6 +166,13 @@ func runCommand(args []string) error {
 				return err
 			}
 			options.MemoryMiB = value
+		case args[i] == "--publish":
+			if err := nextValue(args, &i, "--publish"); err != nil {
+				return err
+			}
+			options.Publish = append(options.Publish, args[i])
+		case strings.HasPrefix(args[i], "--publish="):
+			options.Publish = append(options.Publish, strings.TrimPrefix(args[i], "--publish="))
 		case args[i] == "--timeout":
 			if err := nextValue(args, &i, "--timeout"); err != nil {
 				return err

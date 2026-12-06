@@ -30,6 +30,9 @@ func main() {
 
 	mountPseudoFilesystems()
 	loadModules()
+	if err := setLoopbackUp(); err != nil {
+		log.Printf("loopback: %v", err)
+	}
 
 	port := cmdlineInt("paca.vsock_port", defaultPort)
 	tag := cmdlineString("paca.share_tag", "")
@@ -69,6 +72,25 @@ func main() {
 	if err := unix.Exec(agentPath, args, os.Environ()); err != nil {
 		log.Fatalf("exec %s: %v", agentPath, err)
 	}
+}
+
+// setLoopbackUp brings up lo before the agent starts. Container images assume
+// a configured loopback interface; without it 127.0.0.1 is unreachable.
+func setLoopbackUp() error {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	ifreq, err := unix.NewIfreq("lo")
+	if err != nil {
+		return err
+	}
+	if err := unix.IoctlIfreq(fd, unix.SIOCGIFFLAGS, ifreq); err != nil {
+		return err
+	}
+	ifreq.SetUint16(ifreq.Uint16() | unix.IFF_UP)
+	return unix.IoctlIfreq(fd, unix.SIOCSIFFLAGS, ifreq)
 }
 
 func mountPseudoFilesystems() {

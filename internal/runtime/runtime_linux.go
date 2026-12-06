@@ -46,6 +46,7 @@ type RunOptions struct {
 	Keep            bool
 	Timing          bool
 	RootfsMode      string // "memory" (tmpfs overlay) or "disk" (per-run copy)
+	Publish         []string
 	Stdout          io.Writer
 	Stderr          io.Writer
 	Log             func(string)
@@ -70,6 +71,9 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	}
 	if options.RootfsMode != "" && options.RootfsMode != "memory" && options.RootfsMode != "disk" && options.RootfsMode != "copy" {
 		return 0, fmt.Errorf("rootfs mode must be memory, disk or copy")
+	}
+	if err := validatePublish(options.Publish); err != nil {
+		return 0, err
 	}
 	if options.BootTimeout <= 0 {
 		options.BootTimeout = 60 * time.Second
@@ -142,6 +146,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	state.MemoryMiB = &options.MemoryMiB
 	state.Shares = []run.Share{{HostPath: rootfs, Tag: "paca-root", MountPoint: "/", ReadOnly: readOnly}}
 	state.ScratchDisk = scratch
+	state.Publish = options.Publish
 	if err := state.Save(); err != nil {
 		return 0, err
 	}
@@ -191,6 +196,11 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, withSerial(err, runDir)
 	}
 	defer client.Close()
+	forwarders, err := startLinuxForwards(ctx, machine, image.LinuxAgentPort, options.Publish, options.Log)
+	if err != nil {
+		return 0, err
+	}
+	defer forwarders.Close()
 	// Ctrl-C/SIGTERM closes the exec and stops the VM before the deferred
 	// Close runs. Without this, the agent exec would keep running until the
 	// host process was killed.

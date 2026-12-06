@@ -110,9 +110,10 @@ share, `ps`/`list`, `gc`, and signal forwarding for `exec` work. The rootfs is
 read-only and each VM gets a guest-side overlay on tmpfs; no host copy or
 overlay privilege is needed. Use `--rootfs disk` (sparse ext4 scratch disk) or
 `--rootfs copy` (per-run rootfs copy) when the workload will write more than
-the tmpfs cap. Networking is still `none` only:
-`--network nat`/`--publish`/`ip` return an explicit error until the
-vsock-based user-mode backend lands ([plan](docs/linux-networking.md)).
+the tmpfs cap. `--publish <host>:<guest>` forwards a host loopback TCP port to
+the guest over the agent/vsock channel. Full NAT (`--network nat`) and `ip`
+still return an explicit error until the user-mode network backend lands
+([plan](docs/linux-networking.md)).
 
 macOS track status: `paca image resolve|pull|list|prepare|push|rm|prune`, `paca run
 <image> -- <cmd>` and `paca create|ps|exec|stop|rm|gc` work. Images are pulled,

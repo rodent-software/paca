@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strconv"
 	"time"
 
 	"rodent.software/paca/internal/protocol"
+	"rodent.software/paca/internal/proxy"
 )
 
 // Server serves the Paca frame protocol on accepted guest connections.
@@ -43,7 +45,8 @@ func (s *Server) ListenAndServe(ctx context.Context, listener net.Listener, once
 	}
 }
 
-// Serve handles one guest connection: hello, then one exec or ping request.
+// Serve handles one guest connection: hello, then one exec, ping or dial
+// request.
 func (s *Server) Serve(conn net.Conn) {
 	defer conn.Close()
 	c := protocol.NewConn(conn)
@@ -72,9 +75,36 @@ func (s *Server) Serve(conn net.Conn) {
 			s.writeError(c, err)
 			return
 		}
+	case protocol.FrameDial:
+		var request protocol.DialRequest
+		if err := json.Unmarshal(frame.Payload, &request); err != nil {
+			s.writeError(c, fmt.Errorf("decode dial request: %w", err))
+			return
+		}
+		if err := s.dial(c, conn, request); err != nil {
+			s.logf("dial: %v", err)
+			s.writeError(c, err)
+			return
+		}
 	default:
-		s.writeError(c, fmt.Errorf("expected an exec or ping frame, got %s", frame.Type))
+		s.writeError(c, fmt.Errorf("expected an exec, ping or dial frame, got %s", frame.Type))
 	}
+}
+
+func (s *Server) dial(c *protocol.Conn, conn net.Conn, request protocol.DialRequest) error {
+	if request.Port == 0 {
+		return errors.New("dial port must be between 1 and 65535")
+	}
+	target, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(request.Port))), 10*time.Second)
+	if err != nil {
+		return fmt.Errorf("dial 127.0.0.1:%d: %w", request.Port, err)
+	}
+	defer target.Close()
+	if err := c.WriteFrame(protocol.Frame{Type: protocol.FrameDialOK}); err != nil {
+		return fmt.Errorf("write dial response: %w", err)
+	}
+	proxy.Splice(conn, target)
+	return nil
 }
 
 func (s *Server) execute(c *protocol.Conn, request protocol.ExecRequest) error {

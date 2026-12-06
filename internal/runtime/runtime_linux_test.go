@@ -45,3 +45,15 @@ func TestExecRequestOverridesAndCommand(t *testing.T) {
 		t.Fatalf("env = %v", request.Environment)
 	}
 }
+
+func TestParsePublish(t *testing.T) {
+	host, guest, err := parsePublish("8080:80")
+	if err != nil || host != 8080 || guest != 80 {
+		t.Fatalf("parsePublish = %d, %d, %v", host, guest, err)
+	}
+	for _, value := range []string{"", "8080", "8080:0", "0:80", "x:80", "8080:x", "1:2:3"} {
+		if _, _, err := parsePublish(value); err == nil {
+			t.Errorf("parsePublish(%q) accepted", value)
+		}
+	}
+}

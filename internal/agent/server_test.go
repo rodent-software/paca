@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"rodent.software/paca/internal/guest"
 	"rodent.software/paca/internal/protocol"
 )
 
@@ -91,6 +92,18 @@ func serveTest(t *testing.T, adapter Adapter) (*protocol.Conn, chan struct{}) {
 	return protocol.NewConn(clientConn), done
 }
 
+func serveRawTest(t *testing.T, adapter Adapter) (net.Conn, chan struct{}) {
+	t.Helper()
+	serverConn, clientConn := net.Pipe()
+	server := &Server{Adapter: adapter, Logger: log.New(io.Discard, "", 0)}
+	done := make(chan struct{})
+	go func() {
+		server.Serve(serverConn)
+		close(done)
+	}()
+	return clientConn, done
+}
+
 func readHello(t *testing.T, conn *protocol.Conn) protocol.Hello {
 	t.Helper()
 	var hello protocol.Hello
@@ -156,6 +169,48 @@ finished:
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("server did not finish")
+	}
+}
+
+func TestServerDial(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		target, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer target.Close()
+		_, _ = io.Copy(target, target)
+	}()
+	clientConn, done := serveRawTest(t, &fakeAdapter{})
+	client, err := guest.Connect(clientConn, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := client.Dial(uint16(listener.Addr().(*net.TCPAddr).Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	if _, err := remote.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, 4)
+	if _, err := io.ReadFull(remote, reply); err != nil {
+		t.Fatal(err)
+	}
+	if string(reply) != "ping" {
+		t.Fatalf("reply = %q", reply)
+	}
+	_ = remote.Close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not finish after dial closed")
 	}
 }
 

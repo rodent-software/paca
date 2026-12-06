@@ -416,9 +416,10 @@ Scratch-disk boot measured p50 443 ms / p95 455 ms, about 50 ms above the
 memory overlay. Large-write mode is therefore a deliberate trade-off, not the
 default.
 
-What is not done yet: Linux networking is `none` only (`--network nat`,
-`--publish` and `ip` return an explicit error; see
-[the networking plan](../linux-networking.md)), and the 50-VM run is deferred
+What is not done yet: full Linux NAT is still pending (`--network nat` and `ip`
+return an explicit error), while `--publish <host>:<guest>` now forwards guest
+loopback TCP over the agent/vsock channel (see
+[the networking plan](../linux-networking.md)); the 50-VM run is deferred
 to a 32 GiB host. The sparse ext4 scratch disk is the large-write path; its
 template copy and ext4/virtio-blk setup account for the extra ~40–50 ms of boot.
 
