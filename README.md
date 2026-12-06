@@ -250,7 +250,7 @@ Multi-host orchestration, scheduling, GUI apps, nested virtualization, and
 Dockerfile/Containerfile build semantics. Paca runs macOS, Windows and Linux
 guests, but it does not run macOS guests off Apple hardware, and it does not
 emulate one guest OS inside another. The OCI contract is images by digest; the
-runtime-spec verbs are a macOS compatibility extra. The next work is Linux
-networking and the macOS warm pool; Tart replacement remains the macOS
-requirement: [docs/tart-parity.md](docs/tart-parity.md) and
-[docs/scope.md](docs/scope.md).
+runtime-spec verbs are a macOS compatibility extra. Linux networking is
+implemented; the next work is the macOS warm pool and the Windows/HCS path.
+Tart replacement remains the macOS requirement:
+[docs/tart-parity.md](docs/tart-parity.md) and [docs/scope.md](docs/scope.md).

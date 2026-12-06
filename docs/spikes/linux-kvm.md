@@ -456,8 +456,8 @@ The 50-VM density run remains a follow-up on a larger host, not an S1 gate.
 
 ## Open items
 
-- Implement the vsock-based user-mode network plan ([linux-networking.md](../linux-networking.md)).
 - Run the 50-VM density test on a 32 GiB host when one is available.
-- Add Linux `create`/`exec`/`cp`, networking and `ps`/`gc`.
 - Boot a Windows guest with the CH vTPM in S3; the Linux guest only proves the
   device path.
+- Integrate the validated CH snapshot/restore path into a Linux warm pool when
+  that optimization is scheduled.
