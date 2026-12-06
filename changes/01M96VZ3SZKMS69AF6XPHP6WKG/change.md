@@ -3,7 +3,7 @@ title: "macOS: wire the Pacafile step cache and test snapshots"
 state: open
 author: keenan
 base: main
-head: 1571eb20be09794b2ba33bf1a355b1fa258742b9
+head: 57b79f2943f847de06565102a0606ec1ce5f7a57
 head_ref: issue/64-macos-step-cache
 closes:
   - 01M96T4SCXQ0GDJTZ0FHQXB2AP
