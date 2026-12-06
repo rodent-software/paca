@@ -1,10 +1,9 @@
 # Paca scope: microVMs at container speed
 
-Status: accepted direction, 2026-12-06. This document records a scope change,
-not a claim that every cell of the platform matrix works today. It supersedes
-the macOS-only scope in the README and the two-platform scope in
-[port-to-go.md](port-to-go.md). The plan stays in the repository until Paca's
-first stable release; forge tracking issues start after that.
+Status: accepted direction, 2026-12-06. This is the current scope and roadmap;
+it does not claim that every cell of the platform matrix works today. The plan
+stays in the repository until Paca's first stable release; forge tracking
+starts after that.
 
 ## The goal
 
@@ -24,10 +23,11 @@ compute system.
 
 ## What "as fast as containers" means
 
-Speed is a budget with a measuring method, not a slogan. All numbers are
-measured by [`bench/`](../bench/) on a pinned host and fail the build as
-regressions. The Linux target is stated relative to runc on the same host and
-image, because container latency is machine-dependent.
+Speed is a budget with a measuring method, not a slogan. Current measurements
+are recorded in the linked runbook on a pinned host. A Go benchmark harness
+that runs this budget and fails regressions is still to be added. The Linux
+target is stated relative to runc on the same host and image, because container
+latency is machine-dependent.
 
 | Path | Metric | Target |
 |---|---|---|
@@ -78,8 +78,8 @@ Guest support, and the order it is being built:
 | Host \ Guest | Linux | Windows | macOS |
 |---|---|---|---|
 | Linux (KVM) | **next** — the speed proof | later: KVM with UEFI and vTPM | not supported |
-| macOS (VZ) | next (arm64) | later (Windows 11 arm64) | **implemented** (Swift now, Go in progress) |
-| Windows (HCS) | later (Linux VM) | **next** (Go port M3+) | not supported |
+| macOS (VZ) | next (arm64) | later (Windows 11 arm64) | **implemented** (Go/VZ; restore next) |
+| Windows (HCS) | later (Linux VM) | **next** (S3+) | not supported |
 
 macOS guests run only on Apple hardware. That is both a licence term and a
 Virtualization.framework requirement, so no Linux or Windows host can offer
@@ -187,14 +187,11 @@ portable; the disk payload is platform-specific.
 - **Tart parity** ([tart-parity.md](tart-parity.md)) is still a requirement.
   Vole's macOS backend is the first customer and the macOS column must keep
   working. It is no longer the definition of the product.
-- **The Go port** ([port-to-go.md](port-to-go.md)) is still the path to one
-  runtime. It remains the implementation plan for the portable core, macOS/VZ
-  and Windows/HCS, and now also carries the Linux host/guest backend.
 - **The OCI image contract** ([oci-contract.md](oci-contract.md)) is unchanged.
   The runc-compatible verbs remain a macOS compatibility extra and are not the
   microVM product surface.
-- **The benchmark harness** ([bench/](../bench/)) stops being a historical
-  diagnostic and becomes the referee for the budget above.
+- **Performance measurement** is recorded with each spike today; the Go
+  benchmark harness is a later milestone.
 
 ## Non-goals
 
@@ -220,12 +217,11 @@ microVM track is additive.
 |---|---|---|---|
 | S0 | Accept this scope; spike the Linux VMM ([runbook](spikes/linux-kvm.md)) | Firecracker, Cloud Hypervisor and QEMU scored on guest coverage, virtio-fs, firmware/vTPM and snapshot; one engine chosen; Linux guest boots to an agent command on KVM | met: CH chosen |
 | S1 | Linux host, Linux guest, rootfs microVM | A stock OCI image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; networking later |
-| S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool; no Swift runtime | in progress: Go/VZ path, restore next |
+| S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | in progress: Go/VZ path, restore next |
 | S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | planned |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | planned |
 | S5 | Vole integration and cutover | One runtime per host, Vole points at it with no feature flag | planned |
 
 S0 decided the VMM and validated the budget before the portable core hardens
-around it. The Windows work in [port-to-go.md](port-to-go.md) M3–M5 is
-unchanged in substance but is sequenced behind S1, because Linux is where the
+around it. The Windows work is sequenced behind S1, because Linux is where the
 speed claim is proven.

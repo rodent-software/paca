@@ -1,5 +1,0 @@
-run_id,metric,driver,workload,unit,n,p50,p95,min,max,machine_id,chip,cores,ram_gib,macos_version,macos_build,guest_image,tart_version,harness_rev,started_at,note
-m0-a-probe-b,PROBE_B.windowserver,tart,run --no-graphics,bool,1,1.000,1.000,1.000,1.000,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:27:23Z,1 = WindowServer running in the guest with tart --no-graphics; pids=171
-m0-a-probe-b,PROBE_B.windowserver_rss,tart,run --no-graphics,MiB,1,106.73,106.73,106.73,106.73,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:27:23Z,guest rss of WindowServer
-m0-a-probe-b,PROBE_B.loginwindow,tart,run --no-graphics,bool,1,1.000,1.000,1.000,1.000,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:27:23Z,loginwindow pids=159
-m0-a-probe-b,PROBE_B.host_rss,tart,run --no-graphics,MiB,1,43.53,43.53,43.53,43.53,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:27:23Z,host rss of tart while idle

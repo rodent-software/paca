@@ -1,2 +1,0 @@
-run_id,metric,driver,workload,unit,n,p50,p95,min,max,machine_id,chip,cores,ram_gib,macos_version,macos_build,guest_image,tart_version,harness_rev,started_at,note
-m0-a-probe-cap,PROBE_C.macos_concurrent_vms,tart,"4 GiB, 2 vCPU each",count,1,2.000,2.000,2.000,2.000,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:43:34Z,max macOS guests started from one base before VZError.virtualMachineLimitExceeded; Linux guests ran 3+ on the same host

@@ -1,4 +1,4 @@
-# M0 spike: Hyper-V over HCS
+# Hyper-V over HCS (S3 spike)
 
 Status: **not run here**. This host is not Windows; the spike needs a Windows 11
 Pro/Server host with Hyper-V enabled, an elevated account and the Go toolchain
@@ -161,7 +161,7 @@ spike should prove it before the driver depends on it.
 ## What this does not prove
 
 The spike can pass inside a nested Windows VM on another hypervisor, but that is
-not evidence for this gate: the M0-B result must come from a real Windows host
+not evidence for this gate: the S3 result must come from a real Windows host
 with Hyper-V enabled. Nested Hyper-V is unsupported by Microsoft, and boot time,
 vTPM behaviour and cleanup under it are not representative.
 

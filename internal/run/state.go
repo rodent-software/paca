@@ -25,8 +25,8 @@ type Share struct {
 	ReadOnly   bool   `json:"readOnly"`
 }
 
-// State mirrors the Swift run.json schema. Fields absent from older state
-// remain zero values.
+// State is the run.json schema. Fields absent from older state remain zero
+// values.
 type State struct {
 	Name            string            `json:"name"`
 	Image           string            `json:"image"`

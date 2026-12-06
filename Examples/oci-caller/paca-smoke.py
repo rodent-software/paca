@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """An external caller for Paca's OCI runtime-spec surface.
 
-Uses only the documented CLI contract (no Swift internals). Builds a bundle,
+Uses only the documented CLI contract, not internal APIs. Builds a bundle,
 runs the create -> start -> state -> exec -> kill -> delete lifecycle, and
 checks the observable effects.
 
@@ -37,7 +37,7 @@ def wait_status(paca, cid, wanted, timeout=90):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--paca", default=".build/release/paca")
+    parser.add_argument("--paca", default=".build/paca-go")
     parser.add_argument("--image", default="tahoe-base")
     parser.add_argument("--keep", action="store_true")
     options = parser.parse_args()

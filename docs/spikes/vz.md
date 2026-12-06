@@ -1,4 +1,4 @@
-# M0 spike: Go/VZ
+# Go/VZ spike (S2)
 
 Status: **passes on this Mac** (`MacBookPro18,1`, M1 Pro, macOS 26.6.2).
 
@@ -51,8 +51,8 @@ anpi0 en1`, with no `en0`. The NAT run printed `... en0` and the image's
 macOS platform configuration, machine identifier, auxiliary storage, VZ disk
 attachment, virtio-vsock as a `net.Conn`, NAT, entropy and directory sharing.
 It is Paca's own Objective-C bridge; there is no third-party VZ Go package in
-`go.mod`. The Go runtime can keep the current agent protocol and prepared-image
-layout, so the Swift VZ host can be removed without a guest-image migration.
+`go.mod`. The Go runtime keeps the current agent protocol and prepared-image
+layout, so no guest-image migration is needed.
 
 The spike does **not** cover:
 
@@ -63,7 +63,7 @@ The spike does **not** cover:
 - a control daemon or run-state persistence;
 - image preparation or commit.
 
-Those belong to M2, where the spike becomes `internal/hypervisor/vz`.
+Those belong to the S2 runtime, where the spike becomes `internal/hypervisor/vz`.
 
 ## Notes for the real driver
 
@@ -72,7 +72,6 @@ Those belong to M2, where the spike becomes `internal/hypervisor/vz`.
 - The host must be built on macOS; Windows cross-builds must exclude the VZ
   package.
 - The spike uses destructive `Stop` after the command. The real driver should
-  ask the agent to shut down, wait, and only then stop the VM, as the Swift
-  implementation does.
+  ask the agent to shut down, wait, and only then stop the VM.
 - `Scripts/spike-vz.sh` uses a unique temporary binary so concurrent spike runs
   do not race on codesign.

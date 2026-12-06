@@ -15,7 +15,7 @@ type Reference struct {
 	Digest     *Digest
 }
 
-// ParseReference parses the same forms the Swift implementation accepts.
+// ParseReference parses the documented image reference forms.
 func ParseReference(input string) (Reference, error) {
 	text := strings.TrimSpace(input)
 	if text == "" {

@@ -1,5 +1,0 @@
-run_id,metric,driver,workload,unit,n,p50,p95,min,max,machine_id,chip,cores,ram_gib,macos_version,macos_build,guest_image,tart_version,harness_rev,started_at,note
-m0-a-e2,E2.host_delta,tart,idle,MiB,3,9122,9123,8398,9123,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:17:29Z,host vm_stat free+speculative drop across clone+boot+10s idle; VZ guest RAM is not in the tart process RSS
-m0-a-e2,E2.guest_resident,tart,idle,MiB,3,7685,8065,7576,8107,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:17:29Z,guest vm_stat: active+inactive+speculative+wired+compressor
-m0-a-e2,E2.overhead,tart,idle,MiB,3,929.55,931.07,206.05,931.23,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:17:29Z,host delta minus configured guest RAM (8192 MiB); the #1 target is <= 300 MiB
-m0-a-e2,E2.overhead_vs_used,tart,idle,MiB,3,1016,1492,712.77,1545,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:17:29Z,host delta minus guest-reported resident pages

@@ -1,6 +1,0 @@
-run_id,metric,driver,workload,unit,n,p50,p95,min,max,machine_id,chip,cores,ram_gib,macos_version,macos_build,guest_image,tart_version,harness_rev,started_at,note
-m0-a-probe-a-4g,PROBE_A.snapshot,tart,suspend,s,1,2.306,2.306,2.306,2.306,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:56:32Z,tart suspend (pause + saveMachineState)
-m0-a-probe-a-4g,PROBE_A.state_bytes,tart,state.vzvmsave,B,1,1543507968,1543507968,1543507968,1543507968,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:56:32Z,
-m0-a-probe-a-4g,PROBE_A.restore,tart,restore+run+/usr/bin/true,s,6,3.143,7.293,3.093,8.667,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:56:32Z,restoreMachineStateFrom + resume until guest agent answers; tart CLI process included
-m0-a-probe-a-4g,PROBE_A.exec,tart,/usr/bin/true,s,6,0.1666,0.7701,0.1580,0.9707,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:56:32Z,first exec immediately after restore
-m0-a-probe-a-4g,PROBE_A.clock_skew,tart,date +%s,s,6,0.2969,0.3305,-3.925,0.3335,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:56:32Z,guest epoch minus host epoch after restore

@@ -1,8 +1,0 @@
-run_id,metric,driver,workload,index,value,unit
-m0-a-raw-nographics,PROBE_B.raw_boot,raw-vz,no-graphics,0,41.056438,s
-m0-a-raw-nographics,PROBE_B.raw_host_rss,raw-vz,no-graphics,0,20.437500,MiB
-m0-a-raw-nographics,PROBE_B.raw_ssh,raw-vz,no-graphics,0,1.000000,bool
-m0-a-raw-nographics,PROBE_B.raw_ssh_ready,raw-vz,no-graphics,0,8.671616,s
-m0-a-raw-nographics,PROBE_B.raw_windowserver,raw-vz,no-graphics,0,1.000000,bool
-m0-a-raw-nographics,PROBE_B.raw_loginwindow,raw-vz,no-graphics,0,1.000000,bool
-m0-a-raw-nographics,PROBE_B.raw_windowserver_log,raw-vz,no-graphics,0,0.000000,count

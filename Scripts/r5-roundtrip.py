@@ -22,7 +22,7 @@ import tempfile
 import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PACA = os.path.join(ROOT, ".build/release/paca")
+PACA = os.path.join(ROOT, ".build/paca-go")
 REGISTRY_SCRIPT = os.path.join(ROOT, "Scripts/test-registry.py")
 USERNAME, PASSWORD = "paca", "secret"
 
@@ -69,7 +69,7 @@ def main():
     real = "--real" in sys.argv
     chunked = "--chunked" in sys.argv
     if not os.path.exists(PACA):
-        sys.exit("build first: ./Scripts/build.sh")
+        sys.exit("build first: ./Scripts/build-agents.sh")
     target = argument_value("--target")
     credentials = []
     if argument_value("--username"):

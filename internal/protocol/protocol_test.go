@@ -60,7 +60,7 @@ func TestFrameJSON(t *testing.T) {
 	}
 }
 
-func TestFrameMessagesMatchSwiftKeys(t *testing.T) {
+func TestFrameMessagesMatchWireKeys(t *testing.T) {
 	guestIP := "192.0.2.1"
 	tests := []struct {
 		value any

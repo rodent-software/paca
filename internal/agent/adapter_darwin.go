@@ -51,7 +51,7 @@ func (darwinAdapter) Start(request protocol.ExecRequest) (Process, error) {
 	}
 
 	// Use /usr/bin/env so a relative command is resolved using the request
-	// environment, as the Swift agent did.
+	// environment.
 	cmd := exec.Command("/usr/bin/env", command...)
 	cmd.Dir = request.Cwd
 	cmd.Env = mergedEnvironment(request.Environment)

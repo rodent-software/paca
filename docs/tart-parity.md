@@ -69,9 +69,8 @@ runc verbs are a compatibility extra and are not extended for Vole.
 | Reclaim image and VM disk by age | partial: `image prune`; no VM prune | implement `Executor.Prune` |
 | Save and restore a guest | no | only if a warm-slot design needs it |
 
-The rows are Vole's parity issue
-[#434](https://rodent.software/vole/n/434) and Paca
-[#25](https://rodent.software/paca/n/25).
+The rows are the macOS parity requirements; the gaps are the remaining S2
+work.
 
 ## The image format is not the locked part
 
@@ -84,9 +83,11 @@ IPSW; it means keeping them in a format both tools read.
 
 ## How it is measured
 
-The harness in [`bench/`](../bench/) is the referee, but the metric that decides
-this project is jobs per hour per host at the two-VM cap, not time-to-ready in
-isolation. The numbers to record for a parity claim:
+The performance contract is the microVM budget in [scope.md](scope.md). Current
+boot numbers are in the [Go/VZ spike](spikes/vz.md); a head-to-head Tart/Paca
+workflow measurement and a Go benchmark harness are still to be added. The
+metric that decides this project is jobs per hour per host at the two-VM cap,
+not time-to-ready in isolation. The numbers to record for a parity claim:
 
 - time from lease to first step, at one and two concurrent VMs;
 - jobs per hour per host for a real workflow (checkout, `xcodebuild test`,
@@ -97,8 +98,7 @@ isolation. The numbers to record for a parity claim:
   virtiofs share that it replaces;
 - host overhead per VM at idle.
 
-There is no head-to-head Tart/Paca run yet. The only published comparison is
-Paca's boot-to-exit number against the bench's cold `clone + boot + exec` number,
-which is not apples to apples until both are measured by the same harness on the
-same image. That comparison is a task in [#25](https://rodent.software/paca/n/25),
-not a claim in the README.
+There is no head-to-head Tart/Paca run yet. Paca's boot-to-exit number is not
+comparable to a cold `clone + boot + exec` baseline until both are measured by
+the same harness on the same image; that comparison remains a milestone, not a
+claim in the README.

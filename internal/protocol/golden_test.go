@@ -6,18 +6,18 @@ import (
 	"testing"
 )
 
-// These bytes are the shape emitted by the Swift FrameSocket and
-// JSONEncoder(outputFormatting: .sortedKeys). They are intentionally kept as
-// literals so a change to either encoder is visible as a protocol change.
-const swiftHelloPayload = `{"pid":42,"protocolVersion":1,"service":"paca-agent","uid":0}`
+// These are the stable wire bytes for the hello and frame encodings. They are
+// intentionally kept as literals so an encoder change is visible as a protocol
+// change.
+const helloPayload = `{"pid":42,"protocolVersion":1,"service":"paca-agent","uid":0}`
 
-func swiftFrame(frameType byte, payload string) []byte {
+func frameBytes(frameType byte, payload string) []byte {
 	length := len(payload) + 1
 	return append([]byte{byte(length >> 24), byte(length >> 16), byte(length >> 8), byte(length), frameType}, payload...)
 }
 
-func TestSwiftHelloGolden(t *testing.T) {
-	raw := swiftFrame(1, swiftHelloPayload)
+func TestHelloGolden(t *testing.T) {
+	raw := frameBytes(1, helloPayload)
 	conn := NewConn(&bufferRWC{Buffer: bytes.NewBuffer(raw)})
 	frame, err := conn.ReadFrame()
 	if err != nil {
@@ -35,13 +35,13 @@ func TestSwiftHelloGolden(t *testing.T) {
 	}
 }
 
-func TestSwiftFrameEncodingGolden(t *testing.T) {
+func TestFrameEncodingGolden(t *testing.T) {
 	var buffer bytes.Buffer
 	conn := NewConn(&bufferRWC{Buffer: &buffer})
 	if err := conn.WriteFrame(Frame{Type: FrameStdout, Payload: []byte("hi")}); err != nil {
 		t.Fatal(err)
 	}
-	want := swiftFrame(3, "hi")
+	want := frameBytes(3, "hi")
 	if !bytes.Equal(buffer.Bytes(), want) {
 		t.Fatalf("frame = %x, want %x", buffer.Bytes(), want)
 	}

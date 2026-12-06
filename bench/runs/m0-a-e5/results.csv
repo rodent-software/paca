@@ -1,6 +1,0 @@
-run_id,metric,driver,workload,unit,n,p50,p95,min,max,machine_id,chip,cores,ram_gib,macos_version,macos_build,guest_image,tart_version,harness_rev,started_at,note
-m0-a-e5,E5.git_status.host,bare-metal,git status --porcelain,s,8,0.1928,0.3271,0.1855,0.3944,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:20:04Z,fixture repo
-m0-a-e5,E5.git_status.guest_virtiofs,tart,git status --porcelain,s,8,15.08,19.81,13.84,21.75,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:20:04Z,ro virtiofs share at /Volumes/My Shared Files/repo
-m0-a-e5,E5.git_status.guest_local,tart,git status --porcelain,s,8,0.3565,2.013,0.3291,2.617,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:20:04Z,same fixture copied into the guest with tar
-m0-a-e5,E5.ratio.virtiofs,tart,git status --porcelain,ratio,1,0.0128,0.0128,0.0128,0.0128,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:20:04Z,host p50 / guest-over-share p50; 1.0 is parity
-m0-a-e5,E5.ratio.local,tart,git status --porcelain,ratio,1,0.5408,0.5408,0.5408,0.5408,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T18:20:04Z,host p50 / guest-local p50; 1.0 is parity

@@ -36,10 +36,10 @@ type PrepareOptions struct {
 
 // Prepare installs the guest agent into an image that has no agent yet.
 //
-// This is the SSH stopgap the Swift runtime used: boot a throwaway clone with
-// NAT, wait for the DHCP lease, install the agent and launchd job as root,
-// prove the agent answers over vsock, shut down cleanly, and promote the clone's
-// disk and NVRAM back into the image.
+// This is the SSH bootstrap for an image that has no agent yet: boot a
+// throwaway clone with NAT, wait for the DHCP lease, install the agent and
+// launchd job as root, prove the agent answers over vsock, shut down cleanly,
+// and promote the clone's disk and NVRAM back into the image.
 func Prepare(homeDir, imageName string, options PrepareOptions) error {
 	if options.Timeout <= 0 {
 		options.Timeout = 900 * time.Second

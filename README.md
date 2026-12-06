@@ -7,9 +7,9 @@ R0–R5 are met, images pull and push by digest, a prepared macOS guest boots
 from them, and `paca create|exec|cp|rm` runs Vole's macOS jobs on this Mac. The
 product scope is now microVMs at container speed for macOS, Windows and Linux
 guests ([docs/scope.md](docs/scope.md)). The Linux rootfs microVM is running
-through `paca run` on KVM; the Go port carries the Linux and Windows backends
-([docs/port-to-go.md](docs/port-to-go.md)). Tart parity remains the macOS
-requirement ([docs/tart-parity.md](docs/tart-parity.md)).
+through `paca run` on KVM. The Go runtime is the implementation path for macOS,
+Linux and Windows: the macOS/VZ path is in progress and the Windows/HCS path is
+planned. Tart parity remains the macOS requirement ([docs/tart-parity.md](docs/tart-parity.md)).
 
 ## Why
 
@@ -60,7 +60,7 @@ The scope, host/guest matrix and performance budget are in
 |---|---|---|---|
 | S0 | Linux VMM spike and the budget | Firecracker, Cloud Hypervisor and QEMU scored on guest support and features; one engine chosen; Linux guest boots to an agent command | met: Cloud Hypervisor chosen |
 | S1 | Linux host, Linux guest, rootfs microVM | Stock OCI image through `paca run`; boot budget met; 8-VM smoke on the current host (50 VMs later) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; networking later |
-| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm; no Swift runtime | in progress (VZ path; restore next) |
+| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm | in progress (VZ path; restore next) |
 | S3 | Windows host/guest on HCS, then Windows on KVM/VZ | Windows job end to end; no stray VM | planned |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell exercised on its host | planned |
 | S5 | Vole integration and cutover | One runtime per host, no feature flag | planned |
@@ -188,7 +188,7 @@ PACA_PRIVATE_TARGET=ghcr.io/you/paca-test:ci \
   Scripts/check-registry.sh                     # also a private registry
 ```
 
-This needs a macOS build host; Vole integration is the macOS track in #25.
+These checks need a macOS build host because they exercise the macOS image path.
 Credentials stay in the environment or Docker config; do not commit them.
 
 A created run gets a deterministic address derived from its name
@@ -203,23 +203,21 @@ directory name); a third form mounts at an explicit existing guest path, and
 
 Known rough edges: first-time image preparation still needs SSH and a DHCP
 lease (agent refreshes and runs do not); `--user` selects a guest account but
-the OCI `gid` is ignored; live shares are opt-in and use virtiofs directly
-rather than a copy, so guest I/O on a large tree is slower than copy-in; and
-every VM gets a NAT network device, so a job that declares no network still has
-outbound access until the network-off mode lands.
+the OCI `gid` is ignored; and live shares are opt-in and use virtiofs directly
+rather than a copy, so guest I/O on a large tree is slower than copy-in. The
+default network mode is NAT; `--network none` omits the network device.
 
-The efficiency-first framing and its E1–E5 targets are retired, but performance
-is central again as the microVM budget in [docs/scope.md](docs/scope.md). The
-harness in [`bench/`](bench/) is its referee: [`bench/RESULTS.md`](bench/RESULTS.md)
-records what the macOS baseline actually does. Two findings still shape the
-runtime: the 2-concurrent-macOS-VM cap is a VZ/macOS host property, not a Linux
-one, and copy-in is the honest default over live virtiofs on macOS.
+Performance is the microVM budget in [docs/scope.md](docs/scope.md). Current
+measurements are recorded in the Linux runbook
+([docs/spikes/linux-kvm.md](docs/spikes/linux-kvm.md)) and the macOS VZ spike
+([docs/spikes/vz.md](docs/spikes/vz.md)); a Go benchmark harness is still to be
+added. Two host facts shape the macOS path: the 2-concurrent-macOS-VM cap is a
+VZ/macOS limit, and copy-in remains the default over live virtiofs.
 
 ## Requirements
 
-The Swift implementation is macOS-only. The Go runtime in
-[docs/port-to-go.md](docs/port-to-go.md) replaces it and adds the Linux and
-Windows backends. Per-platform requirements:
+The Go runtime is the implementation path for all three host backends.
+Per-platform requirements:
 
 - **macOS host:** Apple silicon, macOS 26 as the primary target, tracking the
   newest `Virtualization.framework`. Intel Macs are not supported. Runs macOS
@@ -232,15 +230,11 @@ Windows backends. Per-platform requirements:
 - **macOS guests** run only on Apple hardware. No Linux or Windows host can
   offer one.
 
-The Go port's M1 foundation is buildable now: `go build ./...` and
-`go test ./...` run without embedding a payload. Release-style builds use
-`Scripts/build-agents.sh`, which embeds the Darwin and Windows guest agents and
-produces `.build/paca-go`.
-
-The M2 macOS/VZ path now boots prepared images and runs Vole's local
-`macos-smoke` and `macos-xcode` workflows with the Go binary. Use
-`.build/paca-go` as `PACA_BIN`; the existing Swift binary remains the fallback
-until cutover.
+The portable core builds with `go build ./...` and `go test ./...` without an
+embedded payload. Release-style builds use `Scripts/build-agents.sh`, which
+embeds the guest agents and produces `.build/paca-go`. Use that binary as
+`PACA_BIN` for the macOS/VZ path; it runs the local `macos-smoke` and
+`macos-xcode` workflows.
 
 ## Non-goals
 
@@ -248,6 +242,7 @@ Multi-host orchestration, scheduling, GUI apps, nested virtualization, and
 Dockerfile/Containerfile build semantics. Paca runs macOS, Windows and Linux
 guests, but it does not run macOS guests off Apple hardware, and it does not
 emulate one guest OS inside another. The OCI contract is images by digest; the
-runtime-spec verbs are a macOS compatibility extra. The next work is the Linux
-fast path; Tart replacement remains the macOS requirement:
-[docs/tart-parity.md](docs/tart-parity.md) and [docs/scope.md](docs/scope.md).
+runtime-spec verbs are a macOS compatibility extra. The next work is Linux
+networking and the macOS warm pool; Tart replacement remains the macOS
+requirement: [docs/tart-parity.md](docs/tart-parity.md) and
+[docs/scope.md](docs/scope.md).

@@ -1,5 +1,0 @@
-run_id,metric,driver,workload,unit,n,p50,p95,min,max,machine_id,chip,cores,ram_gib,macos_version,macos_build,guest_image,tart_version,harness_rev,started_at,note
-m0-a-e1,E1.cold,tart,clone+run+/usr/bin/true,s,20,25.99,33.65,20.70,72.40,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T17:56:45Z,t_ready = clonefile clone + boot + guest agent + command exit; tart --no-graphics
-m0-a-e1,E1.boot,tart,run+/usr/bin/true,s,20,25.46,33.28,20.34,72.04,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T17:56:45Z,from tart run spawn to first successful exec
-m0-a-e1,E1.clone,tart,clone,s,20,0.2042,0.2083,0.1968,0.2089,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T17:56:45Z,
-m0-a-e1,E1.exec,tart,/usr/bin/true,s,20,0.1886,0.4252,0.1534,0.7451,"MacBookPro18,1",Apple M1 Pro,10,32,26.6.2,25G83,tahoe-base,2.42.0,e94d126-dirty,2026-12-04T17:56:45Z,"warm guest agent exec, median of 3 per sample"

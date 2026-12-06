@@ -1,6 +1,6 @@
 #!/bin/sh
-# Registry checks that need a macOS build host. Vole integration is the
-# macOS-only track in #25, so this stays a manual/pre-release command.
+# Registry checks that need a macOS build host. These exercise the image
+# pull/push path and stay a manual, pre-release command.
 #
 #   Scripts/check-registry.sh
 #   PACA_REAL_REGISTRY=1 Scripts/check-registry.sh
@@ -10,8 +10,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-if [ ! -x .build/release/paca ]; then
-  echo "build first: ./Scripts/build.sh" >&2
+if [ ! -x .build/paca-go ]; then
+  echo "build first: ./Scripts/build-agents.sh" >&2
   exit 1
 fi
 
