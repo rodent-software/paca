@@ -8,6 +8,6 @@ import (
 	"rodent.software/paca/internal/pacafile"
 )
 
-func executeBuild(_ pacafile.Plan, _ string, _ map[string]string, _ string) error {
+func executeBuild(_ pacafile.Plan, _ string, _ map[string]string, _ string, _ bool) error {
 	return errors.New("Pacafile build is not implemented on this host yet")
 }

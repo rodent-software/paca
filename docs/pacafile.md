@@ -41,6 +41,7 @@ spec:
       - run: /tmp/scripts/install.sh
       - reboot: {}
       - run: /usr/bin/true
+        cache: true
 
   output:
     type: paca
@@ -59,6 +60,8 @@ multi-target matrix is a later extension.
   guest OS's shell into another.
 - `copy` copies from the build context into the guest.
 - `reboot` is valid only for disk-backed guests.
+- `cache: true` marks a step as a content-addressed snapshot boundary. Steps
+  with secrets or cache mounts are not cached by the Linux builder.
 - Secrets are declared under `build.secrets` and referenced by step ID. They
   are mounted only for that step.
 - Caches are declared under `build.caches` and referenced by step ID.
@@ -81,8 +84,9 @@ the HCS backend.
 
 Build secrets use `--secret id=env:VAR` or `--secret id=file:/path`. They are
 copied to the step target and removed before the next step. Declared caches are
-persistent host directories mounted at their target. A successful build writes
-`<Pacafile>.lock` with the base and output digests.
+persistent host directories mounted at their target. `cache: true` steps use
+the local content-addressed cache; `--no-cache` bypasses it. A successful build
+writes `<Pacafile>.lock` with the base and output digests.
 
 ## Base images
 

@@ -61,7 +61,7 @@ Usage:
   paca image save <image> [--to <reference>] [--home <path>]
   paca image pull <reference> [--name <name>] [--force] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>]
-  paca build -f Pacafile [--check] [--print-plan] [-t <reference>] [--home <path>] [--secret id=env:VAR]
+  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [-t <reference>] [--home <path>] [--secret id=env:VAR]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
@@ -91,6 +91,7 @@ func buildCommand(args []string) {
 		tag       string
 		flagHome  string
 		secrets   = map[string]string{}
+		noCache   bool
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -104,6 +105,8 @@ func buildCommand(args []string) {
 			file = strings.TrimPrefix(args[i], "--file=")
 		case args[i] == "--check":
 			checkOnly = true
+		case args[i] == "--no-cache":
+			noCache = true
 		case args[i] == "--secret":
 			if i+1 >= len(args) {
 				fail(fmt.Errorf("--secret needs id=source"))
@@ -141,7 +144,7 @@ func buildCommand(args []string) {
 		case strings.HasPrefix(args[i], "-"):
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
-			fail(fmt.Errorf("usage: paca build -f Pacafile [--check] [--print-plan] [-t <reference>] [--home <path>] [--secret id=env:VAR]"))
+			fail(fmt.Errorf("usage: paca build -f Pacafile [--check] [--print-plan] [--no-cache] [-t <reference>] [--home <path>] [--secret id=env:VAR]"))
 		}
 	}
 	definition, err := pacafile.Load(file)
@@ -179,7 +182,7 @@ func buildCommand(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	if err := executeBuild(plan, dir, secrets, file+".lock"); err != nil {
+	if err := executeBuild(plan, dir, secrets, file+".lock", !noCache); err != nil {
 		fail(err)
 	}
 }

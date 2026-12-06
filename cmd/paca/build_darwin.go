@@ -20,7 +20,7 @@ import (
 // executeBuild builds a macOS Paca image by booting a clone of the base image,
 // provisioning it through the agent, committing the disk/NVRAM, and saving the
 // result as a Paca artifact.
-func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string) error {
+func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled bool) error {
 	if plan.File.Spec.Platform.OS != "macos" {
 		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.File.Spec.Platform.OS)
 	}

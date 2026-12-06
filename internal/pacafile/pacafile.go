@@ -72,6 +72,7 @@ type Build struct {
 	Shell   string            `yaml:"shell,omitempty"`
 	Network string            `yaml:"network,omitempty"`
 	Timeout string            `yaml:"timeout,omitempty"`
+	Cache   bool              `yaml:"cache,omitempty"`
 	Env     map[string]string `yaml:"env,omitempty"`
 	Secrets []Secret          `yaml:"secrets,omitempty"`
 	Caches  []Cache           `yaml:"caches,omitempty"`
@@ -97,6 +98,7 @@ type Step struct {
 	User    string            `yaml:"user,omitempty"`
 	Shell   string            `yaml:"shell,omitempty"`
 	Timeout string            `yaml:"timeout,omitempty"`
+	Cache   bool              `yaml:"cache,omitempty"`
 	Env     map[string]string `yaml:"env,omitempty"`
 	Secrets []string          `yaml:"secrets,omitempty"`
 	Caches  []string          `yaml:"caches,omitempty"`

@@ -127,3 +127,34 @@ func TestTreeDigest(t *testing.T) {
 		t.Fatal("content change did not change tree digest")
 	}
 }
+
+func TestArtifactSnapshotter(t *testing.T) {
+	ctx := context.Background()
+	store, err := artifact.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.MkdirAll(filepath.Join(source, "rootfs", "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "config.json"), []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "rootfs", "etc", "marker"), []byte("cached"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapshotter := ArtifactSnapshotter{Store: store}
+	digest, err := snapshotter.Snapshot(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "restored")
+	if err := snapshotter.Restore(ctx, digest, target); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(target, "rootfs", "etc", "marker"))
+	if err != nil || string(data) != "cached" {
+		t.Fatalf("restored marker = %q, %v", data, err)
+	}
+}
