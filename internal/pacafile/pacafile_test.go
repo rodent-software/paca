@@ -135,3 +135,41 @@ func TestWriteLock(t *testing.T) {
 		t.Fatalf("lock = %s", data)
 	}
 }
+
+func TestParseCacheFlag(t *testing.T) {
+	text := strings.Replace(validLinux, "      - run: |\n          echo hello\n",
+		"      - run: |\n          echo hello\n        cache: true\n", 1)
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !file.Spec.Build.Steps[0].Cache {
+		t.Fatal("cache flag was not parsed")
+	}
+}
+
+func TestRejectCachedReboot(t *testing.T) {
+	text := `apiVersion: paca.dev/v1alpha1
+kind: Image
+metadata:
+  name: mac
+spec:
+  platform:
+    os: macos
+    arch: arm64
+    boot: disk
+  from:
+    image: paca://forge.example.com/base/macos@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  build:
+    steps:
+      - reboot: {}
+        cache: true
+  output:
+    type: paca
+    ref: paca://forge.example.com/images/mac:latest
+`
+	_, err := Parse([]byte(text))
+	if err == nil || !strings.Contains(err.Error(), "reboot cannot be cached") {
+		t.Fatalf("error = %v", err)
+	}
+}

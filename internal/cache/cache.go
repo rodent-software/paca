@@ -49,6 +49,17 @@ func (k Key) Digest() (artifact.Digest, error) {
 	return artifact.FromBytes(data), nil
 }
 
+// DigestJSON returns the content digest of a normalized, JSON-serializable
+// value. Builders use it to turn a step description into the Step field of a
+// Key.
+func DigestJSON(value any) (artifact.Digest, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	return artifact.FromBytes(data), nil
+}
+
 // Entry maps a key digest to a snapshot manifest digest.
 type Entry struct {
 	Key      artifact.Digest   `json:"key"`

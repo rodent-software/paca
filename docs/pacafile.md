@@ -39,6 +39,7 @@ spec:
           from: scripts
           to: /tmp/scripts
       - run: /tmp/scripts/install.sh
+        cache: true        # optional step cache
       - reboot: {}
       - run: /usr/bin/true
         cache: true
@@ -67,6 +68,7 @@ multi-target matrix is a later extension.
 - Secrets are declared under `build.secrets` and referenced by step ID. They
   are mounted only for that step.
 - Caches are declared under `build.caches` and referenced by step ID.
+- `cache: true` is not valid on `reboot`.
 - `output.type` must be `paca`.
 
 ## Commands
@@ -75,6 +77,7 @@ multi-target matrix is a later extension.
 paca build -f Pacafile --check
 paca build -f Pacafile --print-plan
 paca build -f Pacafile -t paca://forge.example.com/images/macos:latest
+paca build -f Pacafile --no-cache
 ```
 
 `--check` validates without starting a VM. `--print-plan` shows the host
@@ -91,6 +94,32 @@ the local content-addressed cache; `--no-cache` bypasses it. On Linux the cache
 uses GNU tar incremental layers and a stored tar state file, so only changed
 rootfs files are written after the first layer. A successful build writes
 `<Pacafile>.lock` with the base and output digests.
+
+## Step cache
+
+`cache: true` is opt-in. A cache entry maps a step key to a Paca artifact
+containing the guest's `disk.img` and `nvram.bin`. Entries live in
+`<home>/cache/steps`; snapshot blobs live in the normal artifact store. The
+entry records the snapshot manifest digest.
+
+The key covers:
+
+- the parent state (base image digest, a previous step snapshot, or a
+  deterministic `copy` layer digest);
+- the normalized step, platform and macOS builder version;
+- the copied context tree digest;
+- fingerprints of every secret source the step uses;
+- the declared cache IDs and targets.
+
+Secret values are hashed, never stored. A snapshot is only taken after the
+step's secret files have been removed.
+
+On a hit Paca restores the snapshot and skips the step. On a miss it runs the
+step, shuts the guest down cleanly, snapshots the disk and NVRAM, and boots the
+run again. The clean shutdown means a cached step cannot preserve in-memory
+guest processes; only disk and NVRAM state is restored. A non-cacheable `run`
+breaks the cache chain for the rest of that build because its result cannot be
+identified. `--no-cache` executes every step and writes no entries.
 
 ## Base images
 

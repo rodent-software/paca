@@ -307,6 +307,9 @@ func validateStep(file File, index int, step Step, secretIDs, cacheIDs map[strin
 	if count != 1 {
 		return fmt.Errorf("step %d: exactly one of run, copy or reboot is required", index)
 	}
+	if step.Cache && step.Reboot != nil {
+		return fmt.Errorf("step %d: reboot cannot be cached", index)
+	}
 	for _, id := range step.Secrets {
 		if _, ok := secretIDs[id]; !ok {
 			return fmt.Errorf("step %d: unknown secret %q", index, id)

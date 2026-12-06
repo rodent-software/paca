@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/internal/cache"
+	"rodent.software/paca/internal/cache/macossnapshot"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/pacafile"
@@ -20,7 +22,7 @@ import (
 // executeBuild builds a macOS Paca image by booting a clone of the base image,
 // provisioning it through the agent, committing the disk/NVRAM, and saving the
 // result as a Paca artifact.
-func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled bool) error {
+func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, useCache bool) error {
 	if plan.File.Spec.Platform.OS != "macos" {
 		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.File.Spec.Platform.OS)
 	}
@@ -54,6 +56,18 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		}
 		secretTargets[secret.ID] = secret.Target
 	}
+	var stepCache *macStepCache
+	if useCache {
+		cacheStore, err := cache.NewLocalStore(filepath.Join(homeDir, "cache", "steps"))
+		if err != nil {
+			return err
+		}
+		snapshotter := macossnapshot.New(store, homeDir, func(message string) {
+			fmt.Fprintln(os.Stderr, message)
+		})
+		stepCache = newMacStepCache(cacheStore, snapshotter, manifest.Digest,
+			plan.File.Spec.Platform.OS+"/"+plan.File.Spec.Platform.Arch)
+	}
 	cacheShares := make([]run.Share, 0, len(plan.File.Spec.Build.Caches))
 	for _, cache := range plan.File.Spec.Build.Caches {
 		cacheDir := filepath.Join(homeDir, "cache", "build", cache.ID)
@@ -79,20 +93,22 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		return err
 	}
 	defer runtime.Remove(homeDir, runName, true)
+	// The run cloned the base. Keeping the materialized base alive until the end
+	// of the build would pin another copy of the APFS extents during a cache
+	// restore, which matters for multi-tens-of-GiB macOS disks.
+	_ = os.RemoveAll(baseDir)
 
+	build := &macBuild{
+		homeDir:       homeDir,
+		runName:       runName,
+		plan:          plan,
+		secretTargets: secretTargets,
+		secretSources: secretSources,
+		cache:         stepCache,
+	}
 	for index, step := range plan.File.Spec.Build.Steps {
-		cleanup, err := stageSecrets(homeDir, runName, step.Secrets, secretTargets, secretSources)
-		if err != nil {
-			return fmt.Errorf("step %d secrets: %w", index, err)
-		}
-		stepErr := runBuildStep(homeDir, runName, plan, step, index)
-		if cleanup != nil {
-			if cleanupErr := cleanup(); stepErr == nil && cleanupErr != nil {
-				stepErr = fmt.Errorf("step %d secret cleanup: %w", index, cleanupErr)
-			}
-		}
-		if stepErr != nil {
-			return stepErr
+		if err := build.runStep(ctx, index, step); err != nil {
+			return err
 		}
 	}
 	committedName := "build-committed-" + suffix

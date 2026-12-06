@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -21,6 +22,9 @@ const diskChunkSize = 64 << 20
 type SaveOptions struct {
 	Log         func(string)
 	Annotations map[string]string
+	// Config overrides config.json when set. Snapshots use it to remove
+	// run-specific fields such as the MAC address.
+	Config *Config
 }
 
 // Save writes a local image as a Paca artifact into store.
@@ -34,7 +38,15 @@ func SaveWithOptions(ctx context.Context, img Image, ref artifact.Reference, sto
 	if log == nil {
 		log = func(string) {}
 	}
-	configData, err := os.ReadFile(filepath.Join(img.Dir, "config.json"))
+	config := img.Config
+	var configData []byte
+	var err error
+	if options.Config != nil {
+		config = *options.Config
+		configData, err = json.MarshalIndent(config, "", "  ")
+	} else {
+		configData, err = os.ReadFile(filepath.Join(img.Dir, "config.json"))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -48,13 +60,13 @@ func SaveWithOptions(ctx context.Context, img Image, ref artifact.Reference, sto
 		Config:        configDescriptor,
 		Annotations: map[string]string{
 			"org.paca.reference":   ref.String(),
-			"org.paca.guest.os":    img.Config.OS,
-			"org.paca.guest.arch":  img.Config.Arch,
-			"org.paca.disk-format": img.Config.DiskFormat,
+			"org.paca.guest.os":    config.OS,
+			"org.paca.guest.arch":  config.Arch,
+			"org.paca.disk-format": config.DiskFormat,
 		},
 	}
-	if img.Config.Boot != "" {
-		manifest.Annotations["org.paca.boot"] = img.Config.Boot
+	if config.Boot != "" {
+		manifest.Annotations["org.paca.boot"] = config.Boot
 	}
 	for key, value := range options.Annotations {
 		manifest.Annotations[key] = value

@@ -729,6 +729,34 @@ func Stop(homeDir, name string, force bool) error {
 	return fmt.Errorf("run %q did not stop", name)
 }
 
+// Start boots an existing run directory again. It is used after a step-cache
+// restore or snapshot has stopped the guest without removing the run.
+func Start(homeDir, name string) error {
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return err
+	}
+	if state.IsAlive() {
+		return fmt.Errorf("run %q is already running", name)
+	}
+	_ = os.Remove(state.ReadyPath())
+	_ = os.Remove(state.ControlPath())
+	pid, err := startDaemon(state.RunDirectory, 180*time.Second)
+	if err != nil {
+		return err
+	}
+	state.PID = pid
+	if err := state.Save(); err != nil {
+		_ = killDaemon(pid)
+		return err
+	}
+	if err := waitReady(state.RunDirectory, 180*time.Second); err != nil {
+		_ = killDaemon(pid)
+		return err
+	}
+	return nil
+}
+
 func killDaemon(pid int32) error {
 	if pid <= 0 {
 		return nil
@@ -1004,6 +1032,24 @@ func shutdownGuest(state run.State) {
 	}
 }
 
+// Shutdown powers the guest off cleanly before its disk is snapshotted or
+// committed. A live disk is never used as a snapshot.
+func Shutdown(homeDir, name string) error {
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return err
+	}
+	if !state.IsAlive() {
+		return nil
+	}
+	shutdownGuest(state)
+	latest, err := Find(homeDir, name)
+	if err == nil && !latest.IsAlive() {
+		return nil
+	}
+	return Stop(homeDir, name, false)
+}
+
 // Commit copies a run's disk, NVRAM and agent marker into a new image.
 func Commit(homeDir, runName, imageName string, force bool) error {
 	state, err := Find(homeDir, runName)
@@ -1011,8 +1057,7 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 		return err
 	}
 	if state.IsAlive() {
-		shutdownGuest(state)
-		if err := Stop(homeDir, runName, false); err != nil {
+		if err := Shutdown(homeDir, runName); err != nil {
 			return err
 		}
 		state, err = Find(homeDir, runName)
