@@ -1,7 +1,9 @@
 # bench — diagnostics harness
 
-> The efficiency-first scope (#1) was superseded by #6. This harness is kept as
-> a regression/diagnostic tool; its targets are historical, not product claims.
+> The efficiency-first scope (#1) was superseded by #6, and the harness is now
+> the referee for the microVM performance budget in
+> [docs/scope.md](../docs/scope.md). The E1–E5 targets below are historical;
+> the budget table in `scope.md` is the current contract.
 
 Baselines for the metrics in [#1](https://rodent.software/paca/issues/01M910XQTMDEKHDVZ8SBY6J811).
 No product code lives here: the harness measures `tart` (and, for probes, raw

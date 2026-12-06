@@ -1,30 +1,49 @@
 # Paca
 
-A macOS-capable OCI runtime for Apple silicon.
+MicroVMs at container speed for macOS, Windows, and Linux guests.
 
-**Status: alpha.** R0–R5 are met: images pull and push by digest, a prepared
-macOS guest boots from them, and `paca create|exec|cp|rm` already runs Vole's
-macOS jobs on this Mac. The next track is parity with Tart,
-[docs/tart-parity.md](docs/tart-parity.md), tracked in
-[#25](https://rodent.software/paca/n/25), followed by a Go port that adds a
-Windows/Hyper-V backend: [docs/port-to-go.md](docs/port-to-go.md).
+**Status: alpha, scope expanding.** The macOS image runtime is usable today:
+R0–R5 are met, images pull and push by digest, a prepared macOS guest boots
+from them, and `paca create|exec|cp|rm` runs Vole's macOS jobs on this Mac. The
+product scope is now microVMs at container speed for macOS, Windows and Linux
+guests ([docs/scope.md](docs/scope.md)). The Linux rootfs microVM is running
+through `paca run` on KVM; the Go port carries the Linux and Windows backends
+([docs/port-to-go.md](docs/port-to-go.md)). Tart parity remains the macOS
+requirement ([docs/tart-parity.md](docs/tart-parity.md)).
 
 ## Why
 
-macOS has no namespaces or cgroups, so the unit of isolation is a virtual
-machine, not a process. Paca makes those VMs consumable the way containers are:
-pull an image from an OCI registry, run a command in it, get the command's exit
-status, tear the VM down. Pulling and running is the product; speed is a
-regression signal, not a claim.
+Containers are the right interface for running a workload and the wrong
+isolation boundary when the host kernel matters. Paca makes VMs consumable the
+way containers are: pull an image from an OCI registry, run a command, get its
+exit status, destroy the VM. The caller does not manage a hypervisor, an SSH
+connection or a DHCP lease.
 
-Paca exists because Vole has to ship a macOS job backend and cannot depend on
-Tart. Tart moved to `openai/tart` under FSL-1.1-ALv2, whose Permitted Purpose
+Kata Containers is the reference for this trade-off and the performance bar:
+the isolation of a VM with startup and I/O close to a container. Paca applies
+that bar to three guest OS families:
+
+- **Linux** keeps the container image and workflow, boots a tiny kernel and
+  shares the image rootfs, so it can be as fast as the container runtimes it
+  complements.
+- **macOS** has no namespaces or cgroups, so a VM is the only unit of isolation;
+  a shared kernel is not an option.
+- **Windows** containers require a matching host kernel, so a VM is what makes a
+  disposable Windows instance possible on a shared host.
+
+The first customer is Vole, which needs a macOS job backend and cannot depend
+on Tart. Tart moved to `openai/tart` under FSL-1.1-ALv2, whose Permitted Purpose
 excludes a commercial product or service offering substantially similar
-functionality — which a forge with a macOS runner is. The replacement target is
-Tart's behaviour on Vole's path, not Tart's CLI:
-[docs/tart-parity.md](docs/tart-parity.md).
+functionality — which a forge with a macOS runner is. That requirement is still
+binding ([docs/tart-parity.md](docs/tart-parity.md)); it is now the macOS column
+of a larger scope, not the product definition.
+
+The scope, host/guest matrix and performance budget are in
+[docs/scope.md](docs/scope.md).
 
 ## Roadmap
+
+### Delivered: macOS image runtime
 
 | | Milestone | Exit criterion | Status |
 |---|---|---|---|
@@ -35,7 +54,67 @@ Tart's behaviour on Vole's path, not Tart's CLI:
 | R4 | The OCI contract: image compatibility vs runtime-spec, decided and prototyped | Documented, tested contract used outside the repo | met |
 | R5 | Distribution: pull/push with auth and digest pinning | An image round-trips to another machine by digest | met |
 
-R0–R5 status: `paca image resolve|pull|list|prepare|push|rm|prune`, `paca run
+### MicroVM track
+
+| | Phase | Exit criterion | Status |
+|---|---|---|---|
+| S0 | Linux VMM spike and the budget | Firecracker, Cloud Hypervisor and QEMU scored on guest support and features; one engine chosen; Linux guest boots to an agent command | met: Cloud Hypervisor chosen |
+| S1 | Linux host, Linux guest, rootfs microVM | Stock OCI image through `paca run`; boot budget met; 8-VM smoke on the current host (50 VMs later) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; networking later |
+| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm; no Swift runtime | in progress (VZ path; restore next) |
+| S3 | Windows host/guest on HCS, then Windows on KVM/VZ | Windows job end to end; no stray VM | planned |
+| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell exercised on its host | planned |
+| S5 | Vole integration and cutover | One runtime per host, no feature flag | planned |
+
+The full matrix and per-path budget live in [docs/scope.md](docs/scope.md).
+
+### Linux host (S1)
+
+On a Linux host with `/dev/kvm`, Cloud Hypervisor and `virtiofsd` installed:
+
+```sh
+Scripts/build-agents.sh              # host binary with the guest agents
+Scripts/build-linux-guest.sh         # kernel, modules, product initramfs
+Scripts/install-linux-assets.sh      # assets under $PACA_HOME
+
+.build/paca-go run alpine:3.22 --timing -- \
+  /bin/sh -c 'cat /etc/alpine-release; id -u'
+```
+
+`paca run` pulls the OCI image if needed, unpacks it into a read-only rootfs,
+boots Cloud Hypervisor with the rootfs over virtio-fs, and execs the command
+through the guest agent. The guest mounts the image as a read-only lower layer
+and puts a tmpfs overlay above it, so writes stay inside the VM and the image
+is never modified. The tmpfs upper is capped at 50% of guest memory. For large
+build artifacts, database files or package caches use `--rootfs disk`: Paca
+attaches a sparse ext4 virtio-blk disk and puts the overlay upper layer there,
+so writes use host disk instead of guest RAM. `--rootfs copy` is a simpler
+fallback that copies the rootfs to the run directory.
+
+The initramfs is built by `Scripts/build-linux-initramfs.sh` and contains
+`paca-init` plus the virtio modules, not a shell.
+
+The Linux lifecycle is also available:
+
+```sh
+paca create alpine:3.22 --name job
+paca ps
+paca exec job -- /bin/sh -c 'id; cat /etc/alpine-release'
+paca cp ./src job:/workspace/src
+paca cp job:/etc/alpine-release ./out
+paca stop job
+paca rm job
+```
+
+`create --share <dir>[:<tag>[:<guest-path>][:ro]]` mounts an extra virtio-fs
+share, `ps`/`list`, `gc`, and signal forwarding for `exec` work. The rootfs is
+read-only and each VM gets a guest-side overlay on tmpfs; no host copy or
+overlay privilege is needed. Use `--rootfs disk` (sparse ext4 scratch disk) or
+`--rootfs copy` (per-run rootfs copy) when the workload will write more than
+the tmpfs cap. Networking is still `none` only:
+`--network nat`/`--publish`/`ip` return an explicit error until the
+vsock-based user-mode backend lands ([plan](docs/linux-networking.md)).
+
+macOS track status: `paca image resolve|pull|list|prepare|push|rm|prune`, `paca run
 <image> -- <cmd>` and `paca create|ps|exec|stop|rm|gc` work. Images are pulled,
 digest-verified and assembled into a VM directory; `paca image prepare <image>`
 installs Paca's guest agent and a launchd job into the image. Runs clone the
@@ -109,7 +188,7 @@ PACA_PRIVATE_TARGET=ghcr.io/you/paca-test:ci \
   Scripts/check-registry.sh                     # also a private registry
 ```
 
-This needs a macOS build host; Vole integration is the macOS-only track in #25.
+This needs a macOS build host; Vole integration is the macOS track in #25.
 Credentials stay in the environment or Docker config; do not commit them.
 
 A created run gets a deterministic address derived from its name
@@ -129,23 +208,29 @@ rather than a copy, so guest I/O on a large tree is slower than copy-in; and
 every VM gets a NAT network device, so a job that declares no network still has
 outbound access until the network-off mode lands.
 
-The efficiency-first framing and its E1–E5 targets are retired. The harness in
-[`bench/`](bench/) stays as a diagnostic: [`bench/RESULTS.md`](bench/RESULTS.md)
-records what the baseline actually does, and the two findings that shape the
-runtime are the 2-concurrent-macOS-VM cap and copy-in being the honest default
-over live virtiofs.
+The efficiency-first framing and its E1–E5 targets are retired, but performance
+is central again as the microVM budget in [docs/scope.md](docs/scope.md). The
+harness in [`bench/`](bench/) is its referee: [`bench/RESULTS.md`](bench/RESULTS.md)
+records what the macOS baseline actually does. Two findings still shape the
+runtime: the 2-concurrent-macOS-VM cap is a VZ/macOS host property, not a Linux
+one, and copy-in is the honest default over live virtiofs on macOS.
 
 ## Requirements
 
-The current Swift implementation is macOS-only. The Go port in
-[docs/port-to-go.md](docs/port-to-go.md) adds a Windows/Hyper-V backend; until
-that lands, the requirements below apply.
+The Swift implementation is macOS-only. The Go runtime in
+[docs/port-to-go.md](docs/port-to-go.md) replaces it and adds the Linux and
+Windows backends. Per-platform requirements:
 
-- Apple silicon. Intel Macs are not supported.
-- Host macOS 26 as the primary target, tracking the newest
-  `Virtualization.framework` capabilities.
-- macOS guests only. Linux guest support was removed; use Podman or Apple
-  `container` for Linux workloads.
+- **macOS host:** Apple silicon, macOS 26 as the primary target, tracking the
+  newest `Virtualization.framework`. Intel Macs are not supported. Runs macOS
+  guests today and Linux guests next.
+- **Linux host:** x86_64 or arm64 with KVM. This is the microVM fast path and
+  the first target under the new scope. Runs Linux guests; Windows guests are a
+  later cell.
+- **Windows host:** Windows 11 Pro/Enterprise or Windows Server with Hyper-V
+  enabled. Runs Windows guests; Linux guests are a later cell.
+- **macOS guests** run only on Apple hardware. No Linux or Windows host can
+  offer one.
 
 The Go port's M1 foundation is buildable now: `go build ./...` and
 `go test ./...` run without embedding a payload. Release-style builds use
@@ -157,9 +242,12 @@ The M2 macOS/VZ path now boots prepared images and runs Vole's local
 `.build/paca-go` as `PACA_BIN`; the existing Swift binary remains the fallback
 until cutover.
 
-## Non-goals (for now)
+## Non-goals
 
-Multi-host orchestration, GUI apps, nested virtualization, Linux guests, and
-Dockerfile/Containerfile build semantics. The OCI contract is images by digest;
-the runtime-spec verbs are a compatibility extra. The work that matters is
-replacing Tart: [docs/tart-parity.md](docs/tart-parity.md).
+Multi-host orchestration, scheduling, GUI apps, nested virtualization, and
+Dockerfile/Containerfile build semantics. Paca runs macOS, Windows and Linux
+guests, but it does not run macOS guests off Apple hardware, and it does not
+emulate one guest OS inside another. The OCI contract is images by digest; the
+runtime-spec verbs are a macOS compatibility extra. The next work is the Linux
+fast path; Tart replacement remains the macOS requirement:
+[docs/tart-parity.md](docs/tart-parity.md) and [docs/scope.md](docs/scope.md).

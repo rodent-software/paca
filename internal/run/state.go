@@ -50,6 +50,11 @@ type State struct {
 	ProcessUser     string            `json:"processUser,omitempty"`
 	RootfsGuestPath string            `json:"rootfsGuestPath,omitempty"`
 	RootfsHostPath  string            `json:"rootfsHostPath,omitempty"`
+	KernelPath      string            `json:"kernelPath,omitempty"`
+	InitramfsPath   string            `json:"initramfsPath,omitempty"`
+	VMMPath         string            `json:"vmmPath,omitempty"`
+	VirtioFSDPath   string            `json:"virtiofsdPath,omitempty"`
+	ScratchDisk     string            `json:"scratchDisk,omitempty"`
 	Annotations     map[string]string `json:"annotations,omitempty"`
 	MainStarted     *bool             `json:"mainStarted,omitempty"`
 	MainPID         int32             `json:"mainPID,omitempty"`

@@ -19,6 +19,8 @@ import (
 func sessionCommand(command string, args []string) {
 	var err error
 	switch command {
+	case "run":
+		err = errors.New("`paca run` is not implemented in the Go port on macOS yet; use create/exec")
 	case "create":
 		err = createCommand(args)
 	case "exec":

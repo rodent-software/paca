@@ -7,11 +7,14 @@ import (
 )
 
 func TestPlatforms(t *testing.T) {
-	if len(All()) != 2 || Darwin.Filename() != "paca-agent" || Windows.Filename() != "paca-agent.exe" {
+	if len(All()) != 4 || Darwin.Filename() != "paca-agent" || Windows.Filename() != "paca-agent.exe" {
 		t.Fatalf("platforms = %+v", All())
 	}
-	if err := (Platform{OS: "linux", Arch: "amd64"}).Validate(); err == nil {
-		t.Fatal("linux agent was accepted")
+	if err := LinuxAMD64.Validate(); err != nil {
+		t.Fatalf("linux/amd64 was rejected: %v", err)
+	}
+	if err := (Platform{OS: "linux", Arch: "riscv64"}).Validate(); err == nil {
+		t.Fatal("linux/riscv64 agent was accepted")
 	}
 }
 

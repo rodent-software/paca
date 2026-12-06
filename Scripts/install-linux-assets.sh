@@ -1,0 +1,34 @@
+#!/bin/sh
+# Install the Linux kernel, product initramfs and a local Cloud Hypervisor into
+# PACA_HOME so `paca run` finds them without flags. This is a development
+# convenience; a release bundle also needs the Cloud Hypervisor license and
+# third-party notices (see docs/licensing.md).
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+home=${PACA_HOME:-"$HOME/.paca"}
+src=${PACA_LINUX_GUEST_DIR:-"$root/.build/linux-guest"}
+
+if [ ! -f "$src/paca-initramfs.cpio.gz" ]; then
+	"$root/Scripts/build-linux-initramfs.sh"
+fi
+if [ ! -s "$src/scratch.ext4" ]; then
+	"$root/Scripts/build-linux-scratch.sh"
+fi
+if [ ! -f "$src/vmlinuz" ]; then
+	echo "missing $src/vmlinuz; run Scripts/build-linux-guest.sh first" >&2
+	exit 2
+fi
+
+mkdir -p "$home/assets/linux" "$home/bin"
+cp "$src/vmlinuz" "$home/assets/linux/vmlinuz"
+cp "$src/paca-initramfs.cpio.gz" "$home/assets/linux/initramfs.cpio.gz"
+cp --sparse=always "$src/scratch.ext4" "$home/assets/linux/scratch.ext4"
+if [ -x "$root/.build/bin/cloud-hypervisor" ]; then
+	cp "$root/.build/bin/cloud-hypervisor" "$home/bin/cloud-hypervisor"
+fi
+echo "installed Linux assets in $home/assets/linux"
+if [ -x "$home/bin/cloud-hypervisor" ]; then
+	echo "installed cloud-hypervisor in $home/bin"
+fi
+echo "virtiofsd is expected from the host package (for example /usr/libexec/virtiofsd)"

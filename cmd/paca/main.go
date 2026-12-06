@@ -32,7 +32,7 @@ func main() {
 		imageCommand(os.Args[2:])
 	case "agent":
 		agentCommand(os.Args[2:])
-	case "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "__vmhost":
+	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "__vmhost":
 		sessionCommand(os.Args[1], os.Args[2:])
 	case "help", "--help", "-h":
 		usage()
@@ -51,23 +51,28 @@ Usage:
   paca image list [--home <path>]
   paca image inspect <image> [--json] [--home <path>]
   paca image resolve <reference> [--username <user> --password <pass>]
-  paca image pull <reference> [--name <name>] [--force] [--home <path>]
+  paca image pull <reference> [--name <name>] [--force] [--agent <path>] [--home <path>]
   paca image push <image> [--to <reference>] [--home <path>]
   paca image commit <run> <image> [--force] [--home <path>]
   paca image prepare <image> [--agent <path>] [--password <password>] [--force]
   paca image store [--home <path>]
   paca agent list
-  paca agent extract <darwin/arm64|windows/amd64> <path>
-  paca create <image> [--name <name>] [--network none|bridge] [--memory <MiB>]
+  paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
+  paca run <image|reference> [--name <name>] [--kernel <path>] [--initramfs <path>]
+             [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
+             [--memory <MiB>] [--user <user>] [--cwd <path>] [--env K=V]...
+             [--boot-timeout <seconds>] [--timeout <seconds>] [--keep]
+             [-- <command>]
+  paca create <image> [--name <name>] [--network none|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]...
               [--share <host>[:<tag>][:<guest-path>][:ro]]...
-  paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... -- <command>
+  paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... [--stdin] -- <command>
   paca cp <host-path> <run>:<guest-path>   (or the reverse)
   paca stop <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc
 
-This Go binary currently implements the M1 image model and embedded agent
-payloads. VM lifecycle commands remain on the Swift implementation until the VZ
-driver lands.`)
+This Go binary implements the image model, the Linux rootfs microVM (paca run
+on a KVM host), and the embedded guest agents. The macOS VZ lifecycle and
+Windows/HCS commands are still being ported.`)
 }
 
 func agentCommand(args []string) {
@@ -83,7 +88,7 @@ func agentCommand(args []string) {
 		}
 	case "extract":
 		if len(args) != 3 {
-			fmt.Fprintln(os.Stderr, "usage: paca agent extract <darwin/arm64|windows/amd64> <path>")
+			fmt.Fprintln(os.Stderr, "usage: paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>")
 			os.Exit(2)
 		}
 		var platform agentbin.Platform
@@ -92,6 +97,10 @@ func agentCommand(args []string) {
 			platform = agentbin.Darwin
 		case "windows/amd64", "windows":
 			platform = agentbin.Windows
+		case "linux/amd64", "linux":
+			platform = agentbin.LinuxAMD64
+		case "linux/arm64":
+			platform = agentbin.LinuxARM64
 		default:
 			fail(fmt.Errorf("unsupported guest agent platform %q", args[1]))
 		}
@@ -322,9 +331,8 @@ func imageResolve(args []string) {
 
 func imagePull(args []string) {
 	var (
-		name, flagHome, username, password string
-		reference                          string
-		force                              bool
+		name, flagHome, username, password, reference, agentPath string
+		force                                                    bool
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -360,6 +368,14 @@ func imagePull(args []string) {
 			password = args[i]
 		case strings.HasPrefix(args[i], "--password="):
 			password = strings.TrimPrefix(args[i], "--password=")
+		case args[i] == "--agent":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--agent needs a path"))
+			}
+			i++
+			agentPath = args[i]
+		case strings.HasPrefix(args[i], "--agent="):
+			agentPath = strings.TrimPrefix(args[i], "--agent=")
 		case args[i] == "--force":
 			force = true
 		case strings.HasPrefix(args[i], "-"):
@@ -372,7 +388,7 @@ func imagePull(args []string) {
 		}
 	}
 	if reference == "" {
-		fmt.Fprintln(os.Stderr, "usage: paca image pull <reference> [--name <name>] [--force]")
+		fmt.Fprintln(os.Stderr, "usage: paca image pull <reference> [--name <name>] [--force] [--agent <path>]")
 		os.Exit(2)
 	}
 	ref, err := oci.ParseReference(reference)
@@ -383,37 +399,31 @@ func imagePull(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	localName := name
-	if localName == "" {
-		localName = oci.DefaultImageName(ref)
-	}
-	if !imageNameValid(localName) {
-		fail(fmt.Errorf("invalid local image name %q", localName))
-	}
 	credentials, err := oci.LoadCredentials(ref.Registry, username, password, nil)
 	if err != nil {
 		fail(err)
 	}
-	client := oci.NewRegistryClient(ref, credentials)
+	var agent []byte
+	if agentPath != "" {
+		agent, err = os.ReadFile(agentPath)
+		if err != nil {
+			fail(err)
+		}
+	} else {
+		agent, _ = agentbin.Linux().Binary()
+	}
 	fmt.Fprintf(os.Stderr, "resolving %s\n", ref)
-	resolved, err := client.Resolve(context.Background())
-	if err != nil {
-		fail(err)
-	}
-	store, err := oci.NewContentStore(home.Store(dir))
-	if err != nil {
-		fail(err)
-	}
-	blobs := &oci.CachingBlobSource{Store: store, Remote: client}
-	target := home.ImageDir(dir, localName)
-	fmt.Fprintf(os.Stderr, "pulling %s as %s\n", resolved.Digest, localName)
-	source, err := image.Assemble(context.Background(), resolved, localName, target, force, blobs, func(message string) {
-		fmt.Fprintln(os.Stderr, message)
+	img, err := image.Pull(context.Background(), dir, reference, image.PullOptions{
+		Name: name, Force: force, Credentials: credentials, Agent: agent,
+		Log: func(message string) { fmt.Fprintln(os.Stderr, message) },
 	})
 	if err != nil {
 		fail(err)
 	}
-	fmt.Printf("pulled %s as %s\n", source.Digest, localName)
+	if img.IsRootfs() && !img.Prepared() {
+		fmt.Fprintln(os.Stderr, "warning: no Linux agent was embedded or passed with --agent; `paca run` will need one")
+	}
+	fmt.Printf("pulled %s as %s\n", img.Source.Digest, img.Name)
 }
 
 func imagePush(args []string) {
@@ -504,19 +514,6 @@ func imagePush(args []string) {
 	}
 	fmt.Printf("pushed %s@%s (%d uploaded, %d already present, %d bytes)\n",
 		ref, outcome.Digest, outcome.Uploaded, outcome.Skipped, outcome.Bytes)
-}
-
-func imageNameValid(name string) bool {
-	if name == "" || len(name) > 128 {
-		return false
-	}
-	for _, r := range name {
-		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') &&
-			!(r >= '0' && r <= '9') && r != '.' && r != '_' && r != '-' {
-			return false
-		}
-	}
-	return true
 }
 
 func imageStore(args []string) {

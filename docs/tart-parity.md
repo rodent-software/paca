@@ -1,8 +1,17 @@
 # Replacing Tart
 
-Paca exists so Vole can ship a macOS job backend. Tart is the substrate Vole
-used for its first macOS work, and it is the behaviour this project is measured
-against, but Vole cannot depend on it.
+Paca exists so Vole can ship a macOS job backend. Since
+[scope.md](scope.md) the product is broader — microVMs at container speed for
+macOS, Windows and Linux guests — but the macOS column and this requirement are
+unchanged: Vole cannot depend on Tart, so Paca must behave like a Tart-backed
+Vole on Vole's path.
+
+macOS stays a disk-VM path even under the microVM scope. It has no shared-kernel
+fast path, so its container-speed story is snapshot restore and a pre-booted
+pool, not a smaller guest.
+
+Tart is the substrate Vole used for its first macOS work, and it is the
+behaviour this project is measured against, but Vole cannot depend on it.
 
 ## Why not Tart
 

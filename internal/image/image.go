@@ -66,6 +66,7 @@ type Image struct {
 	Config        Config
 	Agent         *AgentMarker
 	Source        *Source
+	OCIConfig     *OCIConfig
 	Manifest      *oci.Manifest
 	ManifestBytes []byte
 }
@@ -78,8 +79,19 @@ func (i Image) GuestPlatform() oci.Platform {
 	return oci.Platform{OS: i.Config.OS, Architecture: i.Config.Arch}
 }
 
+// IsRootfs reports whether the image is a Linux rootfs tree rather than a disk.
+func (i Image) IsRootfs() bool {
+	return i.Config.OS == "linux" && (i.Config.DiskFormat == "rootfs" || i.Config.DiskFormat == "")
+}
+
+// RootfsPath returns the shared rootfs directory for a Linux image.
+func (i Image) RootfsPath() string { return filepath.Join(i.Dir, "rootfs") }
+
 // DiskPath returns the image disk path for its recorded format.
 func (i Image) DiskPath() string {
+	if i.IsRootfs() {
+		return i.RootfsPath()
+	}
 	name := "disk.img"
 	if i.Config.DiskFormat == "vhdx" || i.Config.OS == "windows" {
 		name = "disk.vhdx"
@@ -118,6 +130,15 @@ func Load(dir string) (Image, error) {
 			return Image{}, fmt.Errorf("%s: source.json: %w", absolute, err)
 		}
 		image.Source = &source
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Image{}, err
+	}
+	if data, err := os.ReadFile(filepath.Join(absolute, "oci-config.json")); err == nil {
+		var config OCIConfig
+		if err := json.Unmarshal(data, &config); err != nil {
+			return Image{}, fmt.Errorf("%s: oci-config.json: %w", absolute, err)
+		}
+		image.OCIConfig = &config
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Image{}, err
 	}
@@ -182,10 +203,14 @@ type Summary struct {
 
 // Driver returns the hypervisor driver name for this guest OS.
 func Driver(osName string) string {
-	if osName == "windows" {
+	switch osName {
+	case "windows":
 		return "hyperv"
+	case "linux":
+		return "kvm"
+	default:
+		return "vz"
 	}
-	return "vz"
 }
 
 func (i Image) Summary() Summary {
@@ -199,13 +224,18 @@ func (i Image) Summary() Summary {
 		Manifest:   i.Manifest,
 	}
 	if summary.DiskFormat == "" {
-		if i.Config.OS == "windows" {
+		switch i.Config.OS {
+		case "windows":
 			summary.DiskFormat = "vhdx"
-		} else {
+		case "linux":
+			summary.DiskFormat = "rootfs"
+		default:
 			summary.DiskFormat = "raw"
 		}
 	}
-	if info, err := os.Stat(i.DiskPath()); err == nil {
+	if i.IsRootfs() {
+		summary.DiskBytes = treeSize(i.RootfsPath())
+	} else if info, err := os.Stat(i.DiskPath()); err == nil {
 		summary.DiskBytes = info.Size()
 	}
 	if info, err := os.Stat(filepath.Join(i.Dir, "nvram.bin")); err == nil {
@@ -223,6 +253,22 @@ func (i Image) Summary() Summary {
 		summary.Chunks = i.Source.ChunkCount
 	}
 	return summary
+}
+
+func treeSize(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if entry.Type().IsRegular() {
+			if info, err := entry.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
 }
 
 // Age returns the disk modification time, used by image pruning.

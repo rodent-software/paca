@@ -30,6 +30,15 @@ type Spec struct {
 	Network       string // "none" or "nat"
 	Shares        []Share
 	SerialLog     string
+
+	// KVM/Cloud Hypervisor fields. VZ ignores them.
+	KernelPath      string
+	InitramfsPath   string
+	KernelCmdline   string
+	ScratchDiskPath string
+	VMMPath         string
+	VirtioFSDPath   string
+	GuestCID        uint32
 }
 
 // Machine is one booted (or bootable) guest.

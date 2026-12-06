@@ -1,0 +1,244 @@
+//go:build linux
+
+// Command paca-init is the product guest init. It runs as PID 1 from Paca's
+// initramfs, loads the virtio-vsock and virtio-fs modules, mounts the shared
+// OCI rootfs, chroots into it, and execs the rootfs's paca-agent.
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	defaultPort = 1024
+	shareMount  = "/mnt"
+)
+
+func main() {
+	log.SetFlags(0)
+	log.SetPrefix("paca-init: ")
+
+	mountPseudoFilesystems()
+	loadModules()
+
+	port := cmdlineInt("paca.vsock_port", defaultPort)
+	tag := cmdlineString("paca.share_tag", "")
+	overlay := cmdlineString("paca.overlay", "1") != "0"
+	scratch := cmdlineString("paca.scratch", "0") == "1"
+	if cmdlineString("paca.agent", "") != "1" {
+		log.Fatalf("paca.agent=1 is required")
+	}
+
+	agentPath := "/paca-agent"
+	if tag != "" {
+		root, err := mountShare(tag, overlay)
+		if err != nil {
+			log.Fatalf("mount share %q: %v", tag, err)
+		}
+		if overlay {
+			root, err = mountOverlay(root, scratch)
+			if err != nil {
+				log.Fatalf("overlay rootfs: %v", err)
+			}
+		} else {
+			if err := bindPseudoFilesystems(root); err != nil {
+				log.Fatalf("bind pseudo filesystems: %v", err)
+			}
+		}
+		if err := unix.Chroot(root); err != nil {
+			log.Fatalf("chroot %s: %v", root, err)
+		}
+		if err := unix.Chdir("/"); err != nil {
+			log.Fatalf("chdir /: %v", err)
+		}
+		agentPath = "/usr/local/bin/paca-agent"
+	}
+
+	args := []string{"paca-agent", "-port", strconv.Itoa(port)}
+	log.Printf("exec %s", agentPath)
+	if err := unix.Exec(agentPath, args, os.Environ()); err != nil {
+		log.Fatalf("exec %s: %v", agentPath, err)
+	}
+}
+
+func mountPseudoFilesystems() {
+	for _, mount := range []struct {
+		source, target, fstype string
+	}{
+		{"proc", "/proc", "proc"},
+		{"sysfs", "/sys", "sysfs"},
+		{"devtmpfs", "/dev", "devtmpfs"},
+	} {
+		_ = os.MkdirAll(mount.target, 0o755)
+		if err := unix.Mount(mount.source, mount.target, mount.fstype, 0, ""); err != nil && !errors.Is(err, unix.EBUSY) {
+			log.Printf("mount %s: %v", mount.target, err)
+		}
+	}
+}
+
+// loadModules uses the manifest the initramfs build writes. Uncompressed
+// modules are loaded in dependency order; a built-in module reports EEXIST and
+// is harmless.
+func loadModules() {
+	file, err := os.Open("/etc/paca-modules")
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("modules: %v", err)
+		}
+		return
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		path := strings.TrimSpace(scanner.Text())
+		if path == "" {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			log.Printf("module %s: %v", path, err)
+			continue
+		}
+		if err := unix.InitModule(data, ""); err != nil && !errors.Is(err, unix.EEXIST) {
+			log.Printf("module %s: %v", path, err)
+		}
+	}
+}
+
+func mountShare(tag string, readOnly bool) (string, error) {
+	if err := os.MkdirAll(shareMount, 0o755); err != nil {
+		return "", err
+	}
+	flags := uintptr(0)
+	if readOnly {
+		flags = unix.MS_RDONLY
+	}
+	var last error
+	for i := 0; i < 50; i++ {
+		last = unix.Mount(tag, shareMount, "virtiofs", flags, "")
+		if last == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if last != nil {
+		return "", last
+	}
+	if _, err := os.Stat(filepath.Join(shareMount, "bin", "sh")); err != nil {
+		if _, err := os.Stat(filepath.Join(shareMount, "usr", "bin", "env")); err != nil {
+			return "", fmt.Errorf("%s has no /bin/sh or /usr/bin/env", shareMount)
+		}
+	}
+	return shareMount, nil
+}
+
+// mountOverlay builds the writable root the guest sees. The lower layer is the
+// read-only OCI image; the upper layer is tmpfs and disappears with the VM.
+func mountOverlay(lower string, scratch bool) (string, error) {
+	const base = "/paca-overlay"
+	upper := filepath.Join(base, "upper")
+	work := filepath.Join(base, "work")
+	merged := filepath.Join(base, "merged")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", err
+	}
+	if scratch {
+		if err := mountScratchDisk(base); err != nil {
+			return "", err
+		}
+	} else if err := unix.Mount("tmpfs", base, "tmpfs", 0, "size=50%,mode=0755"); err != nil {
+		return "", fmt.Errorf("tmpfs: %w", err)
+	}
+	// Create these after the tmpfs mount: directories created before it are
+	// hidden by the new filesystem.
+	for _, dir := range []string{upper, work, merged} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", err
+		}
+	}
+	options := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", lower, upper, work)
+	if err := unix.Mount("overlay", merged, "overlay", 0, options); err != nil {
+		return "", fmt.Errorf("overlayfs: %w", err)
+	}
+	if err := bindPseudoFilesystems(merged); err != nil {
+		return "", err
+	}
+	return merged, nil
+}
+
+// mountScratchDisk mounts the per-run sparse ext4 disk that backs the overlay
+// upper layer. The device is created by devtmpfs after the virtio-blk driver
+// loads, so wait briefly for it.
+func mountScratchDisk(target string) error {
+	const device = "/dev/vda"
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(device); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("scratch disk %s did not appear", device)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := unix.Mount(device, target, "ext4", unix.MS_NOATIME, ""); err != nil {
+		return fmt.Errorf("mount scratch disk %s: %w", device, err)
+	}
+	return nil
+}
+
+// bindPseudoFilesystems makes /dev, /proc and /sys available under a chroot.
+// The initramfs already backs these; a second devtmpfs mount is rejected with
+// EBUSY, so bind the existing mounts.
+func bindPseudoFilesystems(root string) error {
+	for _, name := range []string{"dev", "proc", "sys"} {
+		target := filepath.Join(root, name)
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			return err
+		}
+		if err := unix.Mount("/"+name, target, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			return fmt.Errorf("bind %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func cmdline() string {
+	data, err := os.ReadFile("/proc/cmdline")
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func cmdlineString(key, fallback string) string {
+	prefix := key + "="
+	for _, field := range strings.Fields(cmdline()) {
+		if strings.HasPrefix(field, prefix) {
+			return strings.TrimPrefix(field, prefix)
+		}
+	}
+	return fallback
+}
+
+func cmdlineInt(key string, fallback int) int {
+	value := cmdlineString(key, "")
+	if value == "" {
+		return fallback
+	}
+	number, err := strconv.Atoi(value)
+	if err != nil || number <= 0 {
+		return fallback
+	}
+	return number
+}

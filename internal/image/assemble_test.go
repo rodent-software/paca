@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -97,6 +98,9 @@ func makeAssemblyFixture(config []byte, overlay string, corruptDigest bool) asse
 }
 
 func TestAssembleTartImage(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Apple LZ4 chunks are only decoded on darwin")
+	}
 	fixture := makeAssemblyFixture(nil, "", false)
 	dir := filepath.Join(t.TempDir(), "test-image")
 	source, err := Assemble(context.Background(), fixture.resolved, "test-image", dir, false, fixture.blobs, nil)
@@ -163,6 +167,9 @@ func TestAssembleRefusesExistingDirectory(t *testing.T) {
 }
 
 func TestAssembleForceReplaces(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Apple LZ4 chunks are only decoded on darwin")
+	}
 	fixture := makeAssemblyFixture(nil, "", false)
 	dir := filepath.Join(t.TempDir(), "replace")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -191,6 +198,9 @@ func TestAssembleRejectsUnsupportedOverlay(t *testing.T) {
 }
 
 func TestAssembleRejectsWrongUncompressedDigest(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Apple LZ4 chunks are only decoded on darwin")
+	}
 	fixture := makeAssemblyFixture(nil, "", true)
 	_, err := Assemble(context.Background(), fixture.resolved, "bad", filepath.Join(t.TempDir(), "bad"), false, fixture.blobs, nil)
 	if err == nil || !strings.Contains(err.Error(), "digest mismatch") {

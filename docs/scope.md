@@ -1,0 +1,231 @@
+# Paca scope: microVMs at container speed
+
+Status: accepted direction, 2026-12-06. This document records a scope change,
+not a claim that every cell of the platform matrix works today. It supersedes
+the macOS-only scope in the README and the two-platform scope in
+[port-to-go.md](port-to-go.md). The plan stays in the repository until Paca's
+first stable release; forge tracking issues start after that.
+
+## The goal
+
+Paca is a microVM runtime whose overhead is small enough that a VM is chosen
+for isolation instead of avoided for speed. The unit of work is one ephemeral
+virtual machine per workload: pull an OCI image, boot, run a command, stream
+its I/O, propagate its exit status, destroy the VM.
+
+Kata Containers is the reference point for that trade-off. Paca keeps Kata's
+fast path for Linux guests and extends the same contract to macOS and Windows
+guests. It does not replace the container runtimes; it offers the same images
+and the same workflow with a hardware isolation boundary.
+
+The `paca` CLI and agent protocol stay OS-agnostic. A caller does not learn
+whether the run is a KVM microVM, a Virtualization.framework VM or an HCS
+compute system.
+
+## What "as fast as containers" means
+
+Speed is a budget with a measuring method, not a slogan. All numbers are
+measured by [`bench/`](../bench/) on a pinned host and fail the build as
+regressions. The Linux target is stated relative to runc on the same host and
+image, because container latency is machine-dependent.
+
+| Path | Metric | Target |
+|---|---|---|
+| Linux guest, KVM | cold boot to first command | p50 ≤ 400 ms, p95 ≤ 800 ms |
+| Linux guest, KVM | start overhead over runc, same image | p50 ≤ 150 ms |
+| Linux guest, KVM | added latency from a warm pool | p95 ≤ 100 ms |
+| Linux guest, KVM | density smoke on the current 14 GiB host at 256 MiB | 8 VMs |
+| Linux guest, KVM | density on a 32 GiB host at 256 MiB (later hardware validation, not S1) | ≥ 50 VMs |
+| Linux guest, KVM | host memory per VM | ≤ 24 MiB above guest allocation |
+| Linux guest, KVM | virtio-fs sequential throughput | ≥ 90% of host |
+| Linux guest, KVM | virtio-fs metadata on a 50k-file tree | within 2× of host |
+| macOS guest, VZ | cold boot to first command | tracked (≈6.8 s today) |
+| macOS guest, VZ | from snapshot or warm pool | p95 ≤ 1 s |
+| Windows guest, HCS | cold boot to first command | tracked (tens of seconds) |
+| Windows guest, HCS | from snapshot or warm pool | p95 ≤ 2 s |
+| all | cancellation to destroyed VM | < 2 s |
+
+macOS and Windows boot a full installed OS, so they cannot meet the Linux
+budget by making the kernel smaller. Their fast path is snapshot restore and a
+pre-booted pool; cold boot is monitored but is not the interactive path. If
+restore cannot be made reliable, the measured number is published and parity is
+not claimed.
+
+## Why VMs for all three OS families
+
+- **macOS** has no namespaces or cgroups, so a VM is the only unit of
+  isolation. This is the path that exists today.
+- **Windows** containers require a matching host kernel, and a container shares
+  that kernel with the host. A VM gives a real, disposable Windows instance
+  with its own activation, drivers and services.
+- **Linux** namespaces and cgroups isolate processes but share a kernel. A
+  microVM keeps the container image and workflow while moving the attack
+  surface behind a hardware boundary. Kata already proves the model; Paca's
+  requirement is to keep Linux guests exactly as fast as that reference.
+
+## Platform matrix
+
+Host backends:
+
+| Host | Hypervisor | Why |
+|---|---|---|
+| Linux x86_64/arm64 | KVM: Cloud Hypervisor (QEMU fallback); Firecracker evaluated and excluded | Chosen on guest coverage and features, not boot time alone; see S0 below |
+| macOS on Apple silicon | Virtualization.framework | The only supported and licensed way to run macOS guests, and a supported Linux guest path |
+| Windows 11 Pro/Enterprise/Server | Hyper-V through HCS | The local VM API Microsoft uses for WSL, Windows Sandbox and containers |
+
+Guest support, and the order it is being built:
+
+| Host \ Guest | Linux | Windows | macOS |
+|---|---|---|---|
+| Linux (KVM) | **next** — the speed proof | later: KVM with UEFI and vTPM | not supported |
+| macOS (VZ) | next (arm64) | later (Windows 11 arm64) | **implemented** (Swift now, Go in progress) |
+| Windows (HCS) | later (Linux VM) | **next** (Go port M3+) | not supported |
+
+macOS guests run only on Apple hardware. That is both a licence term and a
+Virtualization.framework requirement, so no Linux or Windows host can offer
+one. Everything else in the matrix is a scheduling and engineering problem, not
+a platform limit.
+
+Hosts refuse a guest whose platform does not match a supported cell before a
+VM starts. A refused job is a clear error, not a silently degraded run.
+
+### S0: the KVM engine (decided)
+
+Firecracker, Cloud Hypervisor and QEMU were all evaluated before a Linux
+backend is written. The engine was chosen on coverage and features, not on the
+fastest boot number, because an engine that cannot run a guest the scope
+requires is not a candidate at any speed.
+
+| Engine | Guests | virtio-fs | Firmware/vTPM | Snapshot/restore | Notes |
+|---|---|---|---|---|---|
+| Firecracker | Linux only | no, block devices only | no | yes | smallest device model, fastest boot, narrowest coverage |
+| Cloud Hypervisor | Linux, Windows | yes | UEFI, vTPM via software TPM | yes | microVM-sized, PCI and hotplug, Rust |
+| QEMU | Linux, Windows, older guests | yes | UEFI, vTPM, Secure Boot | yes | widest device and guest coverage, largest overhead and attack surface |
+
+The runbook and the measurements are in
+[spikes/linux-kvm.md](spikes/linux-kvm.md). S0 is met: all three engines were
+measured, **Cloud Hypervisor is chosen**, QEMU is the compatibility fallback,
+and Firecracker is excluded by the guest and virtio-fs criteria. Cloud
+Hypervisor's vTPM and snapshot/restore paths were exercised. A 50-VM run needs
+a 32 GiB host and is a later hardware validation; S1 uses an 8-VM smoke on the
+current host.
+
+Decision criteria, in order: (1) the guests this scope requires, (2) virtio-fs
+rootfs, (3) firmware, vTPM and snapshot/restore, (4) programming interface and
+automation, (5) boot time and memory overhead. Firecracker loses on (1)–(3)
+unless the Linux path is redefined around a block rootfs and Windows guests on
+a KVM host are dropped. QEMU had the widest coverage; Cloud Hypervisor was the
+closest microVM-sized engine that still covers the required guests and
+virtio-fs, and it won on boot cost. The spike chose Cloud Hypervisor and kept
+QEMU as the compatibility fallback. The licensing audit is in
+[licensing.md](licensing.md): CH is Apache-2.0 AND BSD-3-Clause, with an
+MPL-2.0 `epoll` dependency that needs a source-availability notice.
+
+## Two guest models
+
+The scope has two image and boot models. The backend boundary must not assume
+either.
+
+### 1. Rootfs microVM (Linux)
+
+This is the Kata model and the reason Linux can be container-fast:
+
+- a stock OCI image is pulled and unpacked on the host, with no conversion and
+  no full distro disk;
+- the guest boots directly into a small Paca kernel plus initramfs containing
+  the agent, not a general-purpose init;
+- the host rootfs is shared read-only over virtio-fs (or an equivalent shared
+  filesystem), and the guest mounts a tmpfs overlay above it; the agent execs
+  the command against the overlay;
+- the root filesystem is ephemeral by default; the tmpfs writable layer is
+  discarded with the VM and the shared image is never modified;
+- a sparse ext4 virtio-blk disk gives the overlay a disk-backed upper layer
+  for workloads that write more than guest memory allows; a per-run rootfs
+  copy remains the simpler fallback;
+- Paca ships the kernel/initramfs per architecture. A Kata-style kernel layer
+  is an optional way for an image to pin its own kernel, not a requirement for
+  ordinary images.
+
+There is no disk image and no job-tree copy in this path. Copy-in remains
+available for isolated or non-shared workloads.
+
+### 2. Disk VM (macOS and Windows)
+
+A full installed OS lives in a disk image: raw disk plus NVRAM on macOS (Tart
+media types are kept for image compatibility), VHDX on Windows. Boot is
+firmware, kernel and userland, so the fast path is:
+
+- a sealed base image that is never written to;
+- a per-run clone or differencing disk;
+- snapshot restore or a pre-booted pool to remove boot cost from the
+  interactive path;
+- copy-in/copy-out over the agent, or opt-in shares, for the job tree.
+
+`image prepare` and `image commit` stay backend-specific. The OCI envelope stays
+portable; the disk payload is platform-specific.
+
+## Architecture consequences
+
+- `internal/hypervisor` gets host backends `kvm`, `vz` and `hcs`. The existing
+  `Machine` contract stays the same: boot, connect, state, stop, close.
+- `internal/guest/os` gets `linux`, `darwin` and `windows` process adapters.
+  `exec`, copy, users and signals stay in the agent, not the hypervisor.
+- Guest transports are native to the host: virtio-vsock on KVM and VZ, HvSocket
+  on HCS (Linux guests use the in-tree `hv_sock` driver). No SSH or DHCP on the
+  run path; macOS first-time image preparation still uses SSH as a stopgap.
+- `internal/image` grows a rootfs-shaped image next to the disk-shaped one. The
+  platform descriptor names guest OS, architecture, boot model and required
+  host backend.
+- The fast path needs work outside the VMM: direct kernel boot, no general
+  init, a shared rootfs, preallocated VMM resources and a restore pool where
+  boot is unavoidable.
+- The control plane stays single-host. There is no scheduler, cluster or
+  multi-host placement in this scope.
+
+## Relationship to the existing plans
+
+- **Tart parity** ([tart-parity.md](tart-parity.md)) is still a requirement.
+  Vole's macOS backend is the first customer and the macOS column must keep
+  working. It is no longer the definition of the product.
+- **The Go port** ([port-to-go.md](port-to-go.md)) is still the path to one
+  runtime. It remains the implementation plan for the portable core, macOS/VZ
+  and Windows/HCS, and now also carries the Linux host/guest backend.
+- **The OCI image contract** ([oci-contract.md](oci-contract.md)) is unchanged.
+  The runc-compatible verbs remain a macOS compatibility extra and are not the
+  microVM product surface.
+- **The benchmark harness** ([bench/](../bench/)) stops being a historical
+  diagnostic and becomes the referee for the budget above.
+
+## Non-goals
+
+- Multi-host orchestration, scheduling, clustering or a Kubernetes CRI
+  implementation as the first-class interface.
+- Hosting GUI applications; guests are headless. WindowServer/graphics is out
+  of scope until a workload requires it.
+- Nested virtualization.
+- Building images from Dockerfiles/Containerfiles. Paca pulls, prepares and
+  commits images; it is not a builder.
+- Running macOS guests on non-Apple hardware.
+- Emulating one guest OS's shell, paths or signals inside another. A caller
+  selects the guest OS it targets; a macOS step is not translated to
+  PowerShell, and Windows does not gain Git Bash or WSL to look POSIX.
+- Replacing runc, containerd or Podman for workloads that do not need a VM.
+
+## Phases
+
+The macOS milestones R0–R5 are met and stay as the delivered baseline. The
+microVM track is additive.
+
+| | Phase | Exit criterion | Status |
+|---|---|---|---|
+| S0 | Accept this scope; spike the Linux VMM ([runbook](spikes/linux-kvm.md)) | Firecracker, Cloud Hypervisor and QEMU scored on guest coverage, virtio-fs, firmware/vTPM and snapshot; one engine chosen; Linux guest boots to an agent command on KVM | met: CH chosen |
+| S1 | Linux host, Linux guest, rootfs microVM | A stock OCI image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; networking later |
+| S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool; no Swift runtime | in progress: Go/VZ path, restore next |
+| S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | planned |
+| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | planned |
+| S5 | Vole integration and cutover | One runtime per host, Vole points at it with no feature flag | planned |
+
+S0 decided the VMM and validated the budget before the portable core hardens
+around it. The Windows work in [port-to-go.md](port-to-go.md) M3–M5 is
+unchanged in substance but is sequenced behind S1, because Linux is where the
+speed claim is proven.

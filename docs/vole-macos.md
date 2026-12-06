@@ -1,8 +1,10 @@
 # Vole macOS jobs with Paca
 
-Paca is macOS-only. Linux workflow jobs stay on Podman/Docker/Apple
-`container`; a Vole macOS job runs in a Paca-prepared macOS VM. This is the
-macOS track of #25.
+Paca's product scope is now microVMs for macOS, Windows and Linux guests
+([scope.md](scope.md)). This note covers only the macOS track: Linux workflow
+jobs stay on Podman/Docker/Apple `container` until the Linux backend lands, and
+a Vole macOS job runs in a Paca-prepared macOS VM. This is the macOS track of
+#25.
 
 Paca is the backend because Vole cannot depend on Tart: it is FSL-1.1-ALv2 and
 Vole would be shipping a substantially similar product. What has to be true

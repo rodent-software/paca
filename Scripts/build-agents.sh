@@ -16,6 +16,8 @@ build_agent() {
 cd "$root"
 build_agent darwin arm64 paca-agent-darwin-arm64
 build_agent windows amd64 paca-agent-windows-amd64.exe
+build_agent linux amd64 paca-agent-linux-amd64
+build_agent linux arm64 paca-agent-linux-arm64
 
 go test -tags paca_embedded_agents ./internal/agentbin
 host="${PACA_GO_OUT:-$root/.build/paca-go}"
@@ -24,5 +26,5 @@ if [ "$(uname -s)" = Darwin ]; then
   # Virtualization.framework refuses an unsigned host.
   codesign --force --sign - --entitlements "$root/bench/paca.entitlements" "$host" >/dev/null
 fi
-echo "built $out/paca-agent-darwin-arm64 and $out/paca-agent-windows-amd64.exe"
+echo "built the darwin, windows, and linux guest agents in $out"
 echo "host binary: $host"

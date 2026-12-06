@@ -39,8 +39,9 @@ Mac licence.
 - Jobs/hour/host (metric C) is therefore mostly a latency question: at most two
   guests, so the way to beat tart is faster ready time and lower per-job cost,
   not more parallel guests.
-- If the product ever supports Linux guests, this cap does not apply; the
-  current v1 scope is macOS guests only.
+- If the product supports Linux guests, this cap does not apply; it is a
+  macOS-host property. The current microVM scope makes Linux on KVM the first
+  path ([../../docs/scope.md](../../docs/scope.md)).
 
 Consequences for #1: E3 should be rewritten around the cap of 2, and the
 kill-criterion section should say explicitly that the density fallback is

@@ -65,18 +65,18 @@ func (darwinAdapter) Start(request protocol.ExecRequest) (Process, error) {
 		}
 		process.stdin = stdin
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		process.closePipes()
-		return nil, fmt.Errorf("stdout pipe: %w", err)
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		process.closePipes()
-		return nil, fmt.Errorf("stderr pipe: %w", err)
-	}
-	process.stdout = stdout
-	process.stderr = stderr
+	// io.Pipe, not StdoutPipe: os/exec's Wait closes StdoutPipe read ends as
+	// soon as the child exits, which can discard buffered output before the
+	// session pumps read it. A Writer makes Wait drain the copy goroutine
+	// first; closing the writer here ends the session pump.
+	stdoutReader, stdoutWriter := io.Pipe()
+	stderrReader, stderrWriter := io.Pipe()
+	cmd.Stdout = stdoutWriter
+	cmd.Stderr = stderrWriter
+	process.stdout = stdoutReader
+	process.stderr = stderrReader
+	process.stdoutWriter = stdoutWriter
+	process.stderrWriter = stderrWriter
 	process.cmd = cmd
 	if err := cmd.Start(); err != nil {
 		process.closePipes()
@@ -86,10 +86,12 @@ func (darwinAdapter) Start(request protocol.ExecRequest) (Process, error) {
 }
 
 type darwinProcess struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	stderr io.ReadCloser
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+	stdout       io.ReadCloser
+	stderr       io.ReadCloser
+	stdoutWriter *io.PipeWriter
+	stderrWriter *io.PipeWriter
 }
 
 func (p *darwinProcess) PID() int32 {
@@ -116,6 +118,12 @@ func (p *darwinProcess) Signal(signal int32) error {
 
 func (p *darwinProcess) Wait() int32 {
 	err := p.cmd.Wait()
+	if p.stdoutWriter != nil {
+		_ = p.stdoutWriter.Close()
+	}
+	if p.stderrWriter != nil {
+		_ = p.stderrWriter.Close()
+	}
 	if err == nil {
 		return 0
 	}
@@ -142,6 +150,12 @@ func (p *darwinProcess) Close() error {
 func (p *darwinProcess) closePipes() {
 	if p.stdin != nil {
 		_ = p.stdin.Close()
+	}
+	if p.stdoutWriter != nil {
+		_ = p.stdoutWriter.Close()
+	}
+	if p.stderrWriter != nil {
+		_ = p.stderrWriter.Close()
 	}
 	if p.stdout != nil {
 		_ = p.stdout.Close()

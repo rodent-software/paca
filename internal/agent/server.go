@@ -86,6 +86,7 @@ func (s *Server) execute(c *protocol.Conn, request protocol.ExecRequest) error {
 		return err
 	}
 	defer process.Close()
+	s.logf("exec pid=%d", process.PID())
 	if err := c.WriteJSON(protocol.FramePID, protocol.PIDMessage{PID: process.PID()}); err != nil {
 		_ = process.Signal(15)
 		return fmt.Errorf("write pid: %w", err)

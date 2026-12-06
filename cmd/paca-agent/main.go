@@ -29,9 +29,11 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	logger := log.New(os.Stderr, "paca-agent: ", 0)
+	logger.Printf("listening on vsock port %d", *port)
 	server := &agent.Server{
 		Adapter: adapter,
-		Logger:  log.New(os.Stderr, "paca-agent: ", 0),
+		Logger:  logger,
 	}
 	if err := server.ListenAndServe(ctx, listener, *once); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "paca-agent:", err)

@@ -66,7 +66,10 @@ overrides it. Image-mode commands (`paca create <image>`, `exec`, `cp`,
 The rootfs is a live directory share, not a snapshot: changes written by the
 container appear on the host immediately. This differs from runc, where the
 rootfs is the container's root; here `rootfs` is mounted at a guest path and
-PATH lookup still uses the guest image's filesystem. macOS guests only.
+PATH lookup still uses the guest image's filesystem. This mapping is
+macOS-specific; the Linux and Windows guests get their own mappings as those
+backends land, and the Linux guest's rootfs path is the native container model,
+not this translation.
 
 The pid file (if requested) contains the VM host pid, not a guest pid: there is
 no host process for the container init. Use `paca kill`/`state` rather than
