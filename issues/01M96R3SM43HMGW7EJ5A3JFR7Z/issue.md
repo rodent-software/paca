@@ -1,5 +1,5 @@
 ---
-title: "Tracking: Pacafile image definition and build frontend"
+title: "Tracking: Pacafile and Paca-native image artifacts"
 state: open
 author: keenan
 created: 2026-12-06T22:38:08Z
@@ -8,56 +8,209 @@ labels:
   - v2
 ---
 Paca can pull, prepare and commit images, but it cannot yet let a user declare an
-image and rebuild it repeatably. This issue tracks a universal Pacafile
-definition and build frontend for Linux, macOS and Windows guests.
+image and rebuild it repeatably. This issue tracks Pacafile together with the
+Paca-native artifact and store layer it depends on.
 
-## Goal
+## Direction
 
-One versioned definition and one CLI that build deterministic, OCI-packaged
-images for every supported guest, while keeping OS differences explicit.
+Paca images are Paca artifacts, not OCI images.
 
-A user should be able to write one Pacafile, run `paca build`, and get an image
-that `paca run` or `paca create` can boot. The same schema should cover a Linux
-rootfs image, a macOS disk image and a Windows VHDX image; the planner should
-reject a step or target that the selected backend cannot honour before a VM
-boots.
+- No OCI input, output, media types, manifests or compatibility target.
+- No `oci://` references and no Docker/Podman compatibility.
+- Existing OCI and Tart image acquisition is removed. This is a breaking change.
+- The image format is defined by Paca; distribution goes through a generic
+  artifact-store interface that a future Vole registry can implement.
+
+This also removes the Tart OCI compatibility path. #25's macOS image pipeline
+must move to Paca-native artifacts; the current Tart media types are not a
+fallback.
 
 ## Why now
 
 - Image acquisition is currently pull / `image prepare` / `image commit`. The
-  last two are manual, backend-specific and macOS-first.
-- Vole's macOS job path needs reproducible Xcode images rather than a hand-built
+  last two are manual, backend-specific and mostly macOS-only.
+- Vole's macOS job path needs reproducible Xcode images instead of a hand-built
   image on one host (#25).
 - Linux has a working rootfs microVM but no supported way to derive a custom
   image from it.
 - Users expect an image definition file; a CLI that only accepts pre-built
-  images is a gap in the product.
-- The OCI output contract is already in place; a build frontend can produce the
-  same manifests and blobs instead of creating another runtime format.
+  images is a product gap.
+- Vole already has content-addressed large-object storage, authentication and
+  permissions. A Paca-native artifact can use that directly instead of forcing
+  VM disks through container-image semantics.
 
-## Scope change
+## Prerequisite: base image source
 
-`docs/scope.md` currently lists "Building images from Dockerfiles/Containerfiles"
-as a non-goal. This issue proposes a narrower replacement:
+Removing OCI import removes the current source of stock Linux and Tart macOS
+base images. Pacafile cannot land until there is a replacement:
 
-> Paca is not a Dockerfile/BuildKit implementation. It builds VM images from an
-> explicit, versioned Pacafile, and may delegate Linux rootfs construction to an
-> existing OCI builder.
+- Linux: a Paca rootfs base format plus a bootstrap/import path from a local
+  directory or archive. No Docker Hub, GHCR or BuildKit dependency.
+- macOS: a local prepared disk/NVRAM import, or an IPSW-based creation path.
+  No Tart OCI pull.
+- Windows: a local VHDX import or a base-image creation path.
+- Current local images must remain usable after the manifest migration; an
+  existing prepared macOS image must not need to be rebuilt just to adopt the
+  new manifest.
 
-That change needs to be accepted in the scope document before implementation
-starts.
+This prerequisite is part of the issue, not an external assumption.
 
-## Proposed design
+## Paca artifact model
 
-### Format
+Canonical media types:
 
-- YAML, strict schema, versioned:
-  `apiVersion: paca.dev/v1alpha1`, `kind: Image`.
-- One target per Pacafile initially. A `targets:` matrix is a possible later
-  extension, not v1.
-- Unknown fields are errors. `paca build --check` validates without building.
+```text
+application/vnd.paca.image.v1+json
+application/vnd.paca.config.v1+json
+application/vnd.paca.rootfs.layer.v1.tar+zstd
+application/vnd.paca.disk.chunk.v1
+application/vnd.paca.nvram.v1
+application/vnd.paca.vhdx.chunk.v1
+```
 
-### Schema
+A manifest describes the guest directly:
+
+```json
+{
+  "schemaVersion": 1,
+  "mediaType": "application/vnd.paca.image.v1+json",
+  "config": {
+    "mediaType": "application/vnd.paca.config.v1+json",
+    "digest": "sha256:...",
+    "size": 812
+  },
+  "blobs": [
+    {
+      "mediaType": "application/vnd.paca.disk.chunk.v1",
+      "digest": "sha256:...",
+      "size": 67108864,
+      "annotations": {
+        "org.paca.disk": "system",
+        "org.paca.offset": "0"
+      }
+    }
+  ],
+  "annotations": {
+    "org.paca.guest.os": "macos",
+    "org.paca.guest.arch": "arm64"
+  }
+}
+```
+
+The config carries what a VM needs:
+
+```json
+{
+  "guest": {
+    "os": "macos",
+    "arch": "arm64",
+    "boot": "disk",
+    "diskFormat": "raw"
+  },
+  "resources": {
+    "cpu": 4,
+    "memory": "8GiB",
+    "disk": "64GiB"
+  },
+  "prepared": {
+    "agentProtocol": 1,
+    "agentPort": 1024
+  }
+}
+```
+
+Rules:
+
+- All blobs are SHA-256 content-addressed.
+- VM disks are chunked into bounded blobs; chunk size is a schema constant, not
+  an implicit backend limit.
+- Sparse extents are represented explicitly so zero-filled regions cost little.
+- Linux rootfs images use rootfs layers; macOS uses disk chunks plus NVRAM;
+  Windows uses VHDX chunks.
+- Signatures and SBOMs are separate blobs referenced from the manifest, not OCI
+  referrers.
+
+## Generic store interface
+
+Add `internal/artifact` with Paca-owned types. No OCI types cross the boundary.
+
+```go
+package artifact
+
+type Digest string
+type MediaType string
+
+type Descriptor struct {
+	MediaType   MediaType
+	Digest      Digest
+	Size        int64
+	Annotations map[string]string
+}
+
+type Reference struct {
+	Scheme string // paca, file
+	Name   string
+	Tag    string
+	Digest Digest
+}
+
+type Manifest struct {
+	MediaType MediaType
+	Digest    Digest
+	Size      int64
+	Data      []byte
+}
+
+type BlobInfo struct {
+	Digest Digest
+	Size   int64
+}
+
+type BlobStore interface {
+	Stat(ctx context.Context, digest Digest) (BlobInfo, error)
+	Open(ctx context.Context, digest Digest, offset, length int64) (io.ReadCloser, error)
+	Put(ctx context.Context, digest Digest, size int64, r io.Reader) (created bool, err error)
+}
+
+type ManifestStore interface {
+	Resolve(ctx context.Context, ref Reference) (Manifest, error)
+	GetManifest(ctx context.Context, digest Digest) (Manifest, error)
+	PutManifest(ctx context.Context, ref Reference, manifest Manifest) (Digest, error)
+}
+
+type Store interface {
+	BlobStore
+	ManifestStore
+}
+```
+
+Optional capabilities:
+
+```go
+type Tagger interface {
+	Tag(ctx context.Context, name, tag string, digest Digest) error
+}
+
+type Lister interface {
+	Tags(ctx context.Context, name string) ([]string, error)
+}
+
+type Deleter interface {
+	DeleteManifest(ctx context.Context, ref Reference) error
+}
+```
+
+Implementation rules:
+
+- `Open` supports byte ranges for resumable and partial reads.
+- `Put` verifies the digest and reports whether the blob was created.
+- Authentication stays with the backend.
+- The local store is the first implementation.
+- A Vole-backed store is a later implementation, not part of Pacafile.
+
+## Pacafile
+
+YAML, strict schema, versioned:
 
 ```yaml
 apiVersion: paca.dev/v1alpha1
@@ -71,10 +224,10 @@ spec:
     os: macos          # linux | windows | macos
     arch: arm64
     boot: disk         # rootfs | disk
-    diskFormat: raw    # raw | vhdx; inferred where possible
+    diskFormat: raw
 
   from:
-    image: ghcr.io/acme/tahoe-base@sha256:...
+    image: paca://forge.example.com/acme/base/macos@sha256:...
 
   resources:
     cpu: 4
@@ -119,29 +272,26 @@ spec:
       PATH: /usr/bin:/bin
     workingDir: /workspace
     user: admin
-    annotations:
-      org.acme.source: paca
 
   output:
-    type: oci
-    ref: ghcr.io/acme/ci-macos:latest
+    type: paca
+    ref: paca://forge.example.com/acme/images/macos:latest
 ```
 
-### Steps
+Rules:
 
-Keep the vocabulary small and explicit:
-
-- `run`: execute inside the guest. `shell` is explicit when the command is a
-  string; `command: []` is the alternative. Non-zero exit fails the build.
-- `copy`: copy from the build context into the guest, with mode/owner where the
-  guest supports them.
-- `reboot`: disk-backed VM targets only; wait for the agent to return.
-- Step modifiers: `cwd`, `user`, `env`, `timeout`, `secrets`, `caches`.
+- One target per Pacafile initially; a `targets:` matrix is a later extension.
+- Unknown fields are errors.
+- `from.image` is `paca://` or `file://`; `oci://` does not exist.
+- Steps are `run`, `copy`, `reboot`; modifiers are `cwd`, `user`, `env`,
+  `timeout`, `secrets`, `caches`.
+- `run` takes an explicit string plus `shell`, or a command list.
+- `reboot` is valid only for disk-backed VM targets.
 - No host commands, no implicit shell translation, no cross-OS emulation.
+- Linux rootfs, macOS disk and Windows disk use the same schema; the planner
+  rejects unsupported steps before a VM boots.
 
-### Platform capabilities
-
-The schema is universal; the planner is platform-aware:
+## Platform capabilities
 
 | Capability | Linux rootfs | macOS disk | Windows disk |
 |---|---|---|---|
@@ -149,130 +299,130 @@ The schema is universal; the planner is platform-aware:
 | `reboot` | no | yes | yes |
 | `secret` mount | yes | yes | yes |
 | `cache` | yes | yes | yes |
-| output | OCI rootfs | disk + NVRAM | VHDX |
-| build host | Linux KVM/OCI builder | Apple silicon | Windows/Hyper-V |
+| output | Paca rootfs | Paca disk + NVRAM | Paca VHDX |
+| build host | Linux KVM | Apple silicon | Windows/Hyper-V |
 
-An unsupported step is an error, not a no-op. A macOS Pacafile cannot be built
-on Linux; a Windows HCS image needs Windows.
+A macOS Pacafile cannot be built on Linux; a Windows HCS image needs Windows.
+Unsupported combinations are errors, not degraded builds.
 
-### Output
+## Build backends
 
-- Keep OCI as the output contract.
-- Linux: standard OCI image.
-- macOS: Tart-compatible media types for ecosystem compatibility, or a Paca VM
-  artifact with disk/NVRAM descriptors. Decide the default before P2.
-- Windows: Paca VM artifact carrying VHDX and VM metadata.
-- Paca must not pretend a VM artifact is a Docker-runnable container image.
-
-### Build backends
-
-- Linux rootfs: avoid reimplementing BuildKit. Either run the steps in a Linux
-  builder/guest and capture the rootfs, or provide a separate Dockerfile
-  adapter that delegates to BuildKit and imports the OCI result.
+- Linux rootfs: run steps in a Linux builder or Paca guest and capture the
+  rootfs. Do not reimplement BuildKit; do not use OCI layers.
 - macOS disk: reuse `create` -> `exec`/`cp` -> clean shutdown -> `image commit`.
 - Windows disk: same lifecycle over HCS once S3 lands.
-- The builder interface should be `Plan` -> execute steps -> produce artifact;
-  the planner owns capability checks.
+- Builder interface: `Plan` -> execute steps -> produce a Paca manifest and
+  blobs. The planner owns capability checks.
 
-### Reproducibility and security
-
-- `from.image` should be digest-pinned; tags are allowed only with an explicit
-  development flag and a warning.
-- Record the resolved base, builder version, context digest and output digest.
-- Add a `Pacafile.lock` once base resolution is stable.
-- Secrets are step-scoped, never written to the output image, and never logged.
-- Builds default to an isolated guest; network access is explicit.
-- No arbitrary host commands in a Pacafile.
-
-### CLI
+## CLI
 
 ```sh
 paca build -f Pacafile
 paca build -f Pacafile --check
 paca build -f Pacafile --print-plan
-paca build -f Pacafile -t ghcr.io/acme/ci-macos:latest
+paca build -f Pacafile -t paca://forge.example.com/acme/images/macos:latest
 paca build -f Pacafile --push
 paca build -f Pacafile --no-cache
 paca build -f Pacafile --secret id=token,env=TOKEN
 ```
 
-`--print-plan` must show the resolved base, backend, steps and output before a
-VM starts.
+`--print-plan` shows the resolved base, backend, steps and output before a VM
+starts.
+
+## Reproducibility and security
+
+- Digest-pinned bases are required in released definitions; floating tags need
+  an explicit development flag and a warning.
+- Record resolved base, builder version, context digest and output digest.
+- Add `Pacafile.lock` once base resolution is stable.
+- Secrets are step-scoped, never written to the output artifact, never logged.
+- Builds default to an isolated guest; network access is explicit.
+- No arbitrary host commands in a Pacafile.
 
 ## Milestones
 
-- [ ] **P0: schema and planner.** Pacafile parser, strict validation, YAML
-  schema, `--check`, `--print-plan`, capability matrix, docs and examples.
-  Update `docs/scope.md` and README to replace the builder non-goal.
-- [ ] **P1: Linux rootfs builder.** Build a Linux image from a Pacafile with
-  `run`, `copy`, env/cwd/user and secrets; run it through `paca run`. Decide
-  whether Linux delegates to BuildKit for the rootfs or uses a Paca guest.
-- [ ] **P2: macOS disk builder.** Build from a prepared base with `run`, `copy`,
-  reboot, secrets and caches; commit disk/NVRAM; boot with `paca run`. Make the
-  base-image preparation requirement explicit in the planner.
-- [ ] **P3: Windows disk builder.** Build a VHDX image over HCS once S3 is
-  available; same step vocabulary and capability checks.
-- [ ] **P4: reproducibility and provenance.** Digest-pinned bases, lockfile,
-  output annotations, secret cleanup tests, build logs.
-- [ ] **P5: caching.** Optional step-level cache for Linux layers and VM disk
-  snapshots. Do not promise Docker layer-cache semantics.
-- [ ] **P6: Dockerfile adapter (Linux only).** Separate command or import path
-  that delegates to BuildKit; not part of the Pacafile schema.
+- [ ] **P0: artifact contract and store interface.** `internal/artifact` types,
+  Paca manifest/config, local store, range-capable blob access, tag resolution,
+  strict Pacafile parser/validator, `--check`, `--print-plan`.
+- [ ] **P1: base image path.** Linux rootfs bootstrap/import; macOS disk/NVRAM
+  import or IPSW creation; Windows VHDX import. Keep existing local prepared
+  images working across the manifest migration.
+- [ ] **P2: Linux rootfs builder.** Build a Linux image from a Paca base with
+  `run`, `copy`, env/cwd/user and secrets; boot it with `paca run`.
+- [ ] **P3: macOS disk builder.** Build from a prepared Paca base with `run`,
+  `copy`, reboot, secrets and caches; commit disk/NVRAM; boot with `paca run`.
+- [ ] **P4: Windows disk builder.** Build a VHDX image over HCS once S3 is
+  available.
+- [ ] **P5: remove OCI paths.** Delete `internal/oci` usage from the image
+  pipeline, remove `oci://` references, rewrite R5/distribution tests, and update
+  docs so no OCI or Docker/Podman compatibility is claimed.
+- [ ] **P6: reproducibility and provenance.** Lockfile, output annotations,
+  secret cleanup tests, build logs.
+- [ ] **P7: caching.** Optional step-level cache for Linux rootfs and VM disk
+  snapshots. No Docker layer-cache semantics.
+- [ ] **P8: Vole store.** Implement the `artifact.Store` interface over Vole's
+  content-addressed storage, auth and permissions. Separate from Pacafile, but
+  the interface must not need changing for it.
 
 ## Acceptance criteria
 
-- `paca build -f Pacafile --check` accepts a valid Linux and macOS definition
-  and rejects OS-incompatible steps before boot.
-- A Linux Pacafile builds an image that `paca run` boots and executes.
-- A macOS Pacafile builds a prepared image that `paca run` boots and executes.
+- `paca build -f Pacafile --check` accepts valid Linux and macOS definitions and
+  rejects OS-incompatible steps before boot.
+- A Linux Pacafile builds a Paca image that `paca run` boots and executes.
+- A macOS Pacafile builds a Paca image that `paca run` boots and executes.
 - A Windows Pacafile is rejected until the HCS builder exists, with a clear
   error.
-- Secrets used during build are absent from the output image.
+- No Paca image path accepts or emits OCI manifests, media types or references.
+- No Paca image path depends on Docker, Podman, Tart, BuildKit or `internal/oci`.
+- Secrets used during build are absent from the output artifact.
+- Existing local prepared macOS images still load after the manifest migration.
 - `--print-plan`, `--no-cache` and `--push` behave as documented.
-- The repository contains a Pacafile reference, at least one working example,
-  and updated scope/README text.
-- Nothing in this work reintroduces the retired Swift runtime or Tart as a
-  build dependency.
+- The repository has a Pacafile reference, working examples, and updated
+  `docs/scope.md`, README and #25 plan.
+- Nothing reintroduces the retired Swift runtime or Tart as a build dependency.
 
 ## Open questions
 
-- One target per file or a `targets:` matrix? Start with one and revisit after
-  P2.
-- For macOS, is Tart media type compatibility the default output, or a Paca VM
-  artifact with an optional Tart profile?
-- Does Linux need a `paca image commit` path, or does the rootfs builder produce
-  the OCI image directly?
-- Should the Dockerfile adapter be `paca build -f Dockerfile` or a separate
-  `paca import` command?
-- What is a cache key for a disk snapshot, and what is the storage cost policy?
-- Which parts of `image.config` are meaningful for VM outputs, and which are
-  only defaults for agent commands?
-- Do build steps need a `when` condition, or should users use separate targets
-  and CI matrix jobs?
-- Where do build logs and provenance live before the Vole LFS backend work is
-  ready?
+- What replaces OCI as the Linux base-image source: distro bootstrap scripts,
+  rootfs archives, or a Paca base-image builder?
+- Does macOS base creation use IPSW installation or only local prepared-image
+  import for now?
+- How is a Windows base VHDX created and licensed?
+- One target per file or a `targets:` matrix? Start with one; revisit after P3.
+- What is the chunk size and sparse-extent representation?
+- How are existing local image directories migrated, and can a prepared macOS
+  disk avoid a rebuild?
+- What is the cache key for a disk snapshot, and what is its storage policy?
+- Which `image.config` fields are meaningful for VM outputs versus only agent
+  command defaults?
+- Where do build logs and provenance live before the Vole store exists?
 
 ## Non-goals
 
-- A universal Dockerfile implementation with BuildKit-compatible semantics.
-- Reimplementing BuildKit for Linux rootfs builds.
+- OCI import, OCI export, OCI media types or OCI registries.
+- Docker/Podman compatibility for any Paca image.
+- Tart compatibility, including Tart media types and OCI base images.
+- A universal Dockerfile implementation or BuildKit reimplementation.
 - Emulating one guest OS's shell, paths or signals in another.
 - GUI guests, nested virtualization, or cross-building macOS off Apple
   hardware.
-- Building macOS/Windows base images from installers in this issue; `from`
-  expects a prepared base.
+- Building macOS/Windows base images from installers in this issue; base
+  creation/import is a prerequisite.
 - Multi-host scheduling or a Kubernetes CRI.
-- Registry/Vole storage design; Pacafile only produces the image.
-- Replacing the OCI distribution path.
+- Registry design; the Vole store is a later `artifact.Store` implementation.
 
 ## Related
 
-- #6 (macOS OCI runtime)
-- #16 (distribution polish)
-- #25 (replace Tart with Paca as Vole's macOS backend)
+- #6 (macOS OCI runtime; the OCI name here is historical and its distribution
+  assumptions need review)
+- #16 (distribution polish; OCI-specific items are superseded)
+- #25 (replace Tart with Paca as Vole's macOS backend; depends on Paca-native
+  base images)
 - `docs/scope.md`, `docs/oci-contract.md`, `docs/tart-parity.md`
 
 ## Progress log
 
-- Tracking issue created from the Pacafile design discussion. No implementation
-  has started.
+- Tracking issue created from the Pacafile design discussion.
+- Direction updated: OCI is removed as both input and output. Paca-native
+  artifact and generic store interface are now part of P0; OCI/Tart removal is
+  tracked explicitly. No implementation has started.
