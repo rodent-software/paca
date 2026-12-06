@@ -71,9 +71,15 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
 
 ## Adjacent components
 
-- **Planned vsock networking:** `gvisor-tap-vsock` and gVisor are Apache-2.0
-  and pure Go; the design keeps networking in Paca instead of adding the
-  GPL-2.0+ `passt` daemon (see [linux-networking.md](linux-networking.md)).
+- **Guest networking:** `github.com/containers/gvisor-tap-vsock` v0.8.9 and
+  the gVisor netstack it uses are Apache-2.0. Supporting production modules
+  are permissive: `vishvananda/netlink`, `google/btree`, `inetaf/tcpproxy`
+  (Apache-2.0); `songgao/water` (BSD-2-Clause); `insomniacslk/dhcp`,
+  `miekg/dns`, `u-root/uio` and `golang.org/x/*` (BSD-3-Clause);
+  `sirupsen/logrus` and `mdlayher/*` (MIT); and `apparentlymart/go-cidr`
+  (MIT). No GPL/AGPL/LGPL is added to the production Go graph. The design
+  keeps networking in Paca instead of adding the GPL-2.0+ `passt` daemon (see
+  [linux-networking.md](linux-networking.md)).
 - **virtiofsd:** the Rust virtiofsd (1.13.x, the Ubuntu package) is
   `Apache-2.0 AND BSD-3-Clause`. The old C virtiofsd from QEMU is GPL-2.0; do
   not substitute it when bundling.
@@ -81,10 +87,10 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
 - **Guest Linux kernel:** GPL-2.0. The syscall note covers user-space programs,
   not the kernel binary. If Paca distributes a kernel, it must provide the
   corresponding source or a written offer.
-- **Spike initramfs:** includes `busybox:musl` (GPL-2.0). The product initramfs
-  (`Scripts/build-linux-initramfs.sh`) contains `paca-init` and the agent and
-  no busybox. OCI rootfs images are pulled by the user and are not Paca's
-  distribution.
+- **Spike initramfs:** includes `busybox:musl` (GPL-2.0). The product
+  initramfs (`Scripts/build-linux-initramfs.sh`) contains `paca-init`, the
+  agent and, in the network variant, `paca-net`; neither contains busybox. OCI
+  rootfs images are pulled by the user and are not Paca's distribution.
 - **QEMU fallback:** invoke a host-installed QEMU, or treat a bundled QEMU as a
   GPL-2.0 distribution with the corresponding source obligations.
 - **Paca itself:** the repository has no top-level `LICENSE` file yet. Choose
@@ -100,4 +106,6 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
 - [ ] Publish MPL source availability for `epoll` (and `fdt` on aarch64).
 - [ ] Keep QEMU host-provided unless GPL compliance is in place.
 - [ ] Review the guest kernel/initramfs distribution separately.
+- [ ] Generate Go module notices for the host binary, including
+      `gvisor-tap-vsock`, gVisor, netlink and their transitive modules.
 - [ ] Have counsel review the final notice bundle and EULA.

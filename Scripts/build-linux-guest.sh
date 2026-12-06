@@ -156,7 +156,9 @@ fi
 echo
 echo "guest artifacts:"
 echo "  kernel (QEMU/CH): $out/vmlinuz ($kver)"
-echo "  initramfs:        $out/initramfs.cpio.gz"
+echo "  spike initramfs:  $out/initramfs.cpio.gz"
+echo "  base initramfs:   $out/paca-initramfs.cpio.gz"
+echo "  net initramfs:    $out/paca-initramfs-net.cpio.gz"
 echo "  rootfs share:     $out/rootfs"
 if [ -f "$out/fc-vmlinux" ]; then
 	echo "  FC vmlinux:       $out/fc-vmlinux"

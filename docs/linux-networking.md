@@ -1,8 +1,8 @@
 # Linux networking
 
-Status: N1 implemented, 2026-12-06. The rootfs write layer is solved with a
-guest-side overlay. Port forwarding over the agent is implemented; the
-user-mode NAT stack (N2) remains.
+Status: N1 and N2 implemented, 2026-12-06. The rootfs write layer is solved
+with a guest-side overlay. Port forwarding over the agent and the user-mode
+network over virtio-vsock both work; `none` remains the default.
 
 ## Constraints
 
@@ -50,53 +50,58 @@ The guest `/` is brought up by `paca-init` so container images can use
 127.0.0.1. Multiple concurrent host connections work; the forwarders are closed
 with the run.
 
-### N2: user-mode network over virtio-vsock
+### N2: user-mode network over virtio-vsock (implemented)
 
 Cloud Hypervisor supports **guest-initiated** vsock connections: the guest
-connects to CID 2 port N, and the host listens on
-`<ch.vsock>_N`. This avoids a NIC and all host network privileges.
+connects to CID 2 port 1025, and the host listens on
+`<ch.vsock>_1025`. This avoids a NIC and all host network privileges.
 
-Use [gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock)
+The implementation uses
+[gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock) v0.8.9
 (Apache-2.0, pure Go, based on gVisor's netstack):
 
-- Guest: a small forwarder creates a TAP/TUN device, obtains an address by
-  DHCP, and exchanges Ethernet frames with the host over vsock. The existing
-  `gvforwarder` does exactly this with the stdio/hyperkit 2-byte framing.
-- Host: Paca serves the same stream, consumes the `POST /connect` handshake,
-  and hands the connection to `VirtualNetwork.AcceptStdio`. The virtual network
-  provides DHCP, DNS, NAT and port forwarding.
-- CH's guest-initiated socket is `ch.vsock_<port>` on the host; the guest uses
-  `vsock://2:<port>/connect`.
+- **Guest:** `cmd/paca-net` creates `tap0`, configures the fixed
+  `192.168.127.2/24` address, default route and DNS, dials the host over
+  virtio-vsock, and exchanges 2-byte little-endian Ethernet frames.
+- **Host:** `internal/runtime/network_linux.go` builds a `VirtualNetwork` with
+  the fixed subnet, gateway, DNS and host aliases, listens on
+  `<ch.vsock>_1025`, and hands accepted streams to
+  `VirtualNetwork.AcceptStdio`. Paca compiles the netstack in; there is no
+  `gvproxy` process.
+- `paca-init` starts `paca-net` only when the kernel cmdline has `paca.net=1`,
+  and writes the guest `/etc/resolv.conf`.
+- The build produces a base initramfs and a network initramfs. The base has
+  `paca-init`, the agent and the virtio/overlay modules; the network image adds
+  `paca-net` and the `tun` module. `--network nat` selects the network image,
+  so the default path does not carry the TAP forwarder.
+- The guest kernel needs the `tun` module; both `tun` and overlay modules are
+  in the network initramfs.
 
-This keeps the install simple:
+The fixed network is `192.168.127.0/24`: gateway/DNS `192.168.127.1`, guest
+`192.168.127.2`, and host alias `192.168.127.254` (NAT to `127.0.0.1`).
+`--network nat` selects this path; `--network none` remains the default.
+`paca ip` reports the guest address. `--publish` still uses the N1 agent path,
+so it works with either network mode.
 
-- `paca` compiles the host network stack in; there is no `gvproxy` process.
-- The guest forwarder is embedded in Paca's Linux initramfs, next to
-  `paca-init` and the agent.
-- Cloud Hypervisor, virtiofsd, the kernel and the initramfs remain the only
-  assets. They can ship in one release archive; no host package manager is
-  needed.
-- The guest kernel needs the `tun`/`tap` and `overlay` modules; both can be in
-  the Paca initramfs.
-
-The costs are binary size, a Go/toolchain bump if the current
-gvisor-tap-vsock release requires it, and a larger security surface in the host
-netstack. Those are preferable to requiring a privileged host network setup.
+NAT boot measured p50 424 ms / p95 432 ms in the latest ten-run sample on this
+host. The host netstack and guest TAP add a few milliseconds on an idle host,
+but absolute boot numbers move with host load; the isolated default path uses
+the base initramfs and does not start the netstack.
 
 ## Implementation order
 
 1. **Done:** N1 (`--publish` over the agent) works independently of the full
    stack, including `paca run` and `paca create`/`exec`.
-2. Add the guest network forwarder to the Linux initramfs and start it from
-   `paca-init` only when the cmdline asks for networking.
-3. Add the host netstack to `internal/hypervisor/kvm` or a sibling package.
-   Configure a fixed private subnet, gateway, DNS and the `--publish` mappings.
-4. Set up the guest interface from the agent (`ip link`, address/route,
-   `/etc/resolv.conf`) or let the forwarder's DHCP do it.
-5. Make `--network nat` and `ip` real; keep `none` as the default for isolated
-   jobs.
-6. Test outbound TCP/UDP/DNS, a published server, two concurrent VMs, and
-   teardown with no leftover sockets or forwarders.
+2. **Done:** the guest network forwarder is in the Linux initramfs and starts
+   from `paca-init` only when the cmdline asks for networking.
+3. **Done:** the host netstack lives in `internal/runtime/network_linux.go` and
+   configures the fixed subnet, gateway, DNS and vsock listener.
+4. **Done:** the guest interface is configured statically by `paca-net`, and
+   `paca-init` writes `/etc/resolv.conf`.
+5. **Done:** `--network nat` and `ip` are real; `none` remains the default for
+   isolated jobs.
+6. **Verified:** outbound TCP, UDP DNS and HTTP, a published server, create/exec
+   teardown, and two concurrent NAT VMs with independent netstacks.
 
 ## Why not make passt a dependency now
 

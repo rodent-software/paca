@@ -166,6 +166,13 @@ func runCommand(args []string) error {
 				return err
 			}
 			options.MemoryMiB = value
+		case args[i] == "--network":
+			if err := nextValue(args, &i, "--network"); err != nil {
+				return err
+			}
+			options.Network = args[i]
+		case strings.HasPrefix(args[i], "--network="):
+			options.Network = strings.TrimPrefix(args[i], "--network=")
 		case args[i] == "--publish":
 			if err := nextValue(args, &i, "--publish"); err != nil {
 				return err

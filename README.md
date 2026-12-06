@@ -59,7 +59,7 @@ The scope, host/guest matrix and performance budget are in
 | | Phase | Exit criterion | Status |
 |---|---|---|---|
 | S0 | Linux VMM spike and the budget | Firecracker, Cloud Hypervisor and QEMU scored on guest support and features; one engine chosen; Linux guest boots to an agent command | met: Cloud Hypervisor chosen |
-| S1 | Linux host, Linux guest, rootfs microVM | Stock OCI image through `paca run`; boot budget met; 8-VM smoke on the current host (50 VMs later) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; networking later |
+| S1 | Linux host, Linux guest, rootfs microVM | Stock OCI image through `paca run`; boot budget met; 8-VM smoke on the current host (50 VMs later) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
 | S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm | in progress (VZ path; restore next) |
 | S3 | Windows host/guest on HCS, then Windows on KVM/VZ | Windows job end to end; no stray VM | planned |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell exercised on its host | planned |
@@ -73,11 +73,15 @@ On a Linux host with `/dev/kvm`, Cloud Hypervisor and `virtiofsd` installed:
 
 ```sh
 Scripts/build-agents.sh              # host binary with the guest agents
-Scripts/build-linux-guest.sh         # kernel, modules, product initramfs
+Scripts/build-linux-guest.sh         # kernel, modules, base/network initramfs
 Scripts/install-linux-assets.sh      # assets under $PACA_HOME
 
 .build/paca-go run alpine:3.22 --timing -- \
   /bin/sh -c 'cat /etc/alpine-release; id -u'
+
+# Outbound DNS/TCP/UDP in the guest:
+.build/paca-go run alpine:3.22 --network nat -- \
+  /bin/sh -c 'nslookup example.com && wget -qO- http://example.com/ | head -1'
 ```
 
 `paca run` pulls the OCI image if needed, unpacks it into a read-only rootfs,
@@ -90,8 +94,10 @@ attaches a sparse ext4 virtio-blk disk and puts the overlay upper layer there,
 so writes use host disk instead of guest RAM. `--rootfs copy` is a simpler
 fallback that copies the rootfs to the run directory.
 
-The initramfs is built by `Scripts/build-linux-initramfs.sh` and contains
-`paca-init` plus the virtio modules, not a shell.
+`Scripts/build-linux-initramfs.sh` builds a base initramfs (`paca-init`, the
+agent and the virtio/overlay modules) and a network initramfs (adding
+`paca-net` and the TAP module). Neither contains a shell. `--network nat`
+selects the network image; the default path uses the smaller base image.
 
 The Linux lifecycle is also available:
 
@@ -110,10 +116,11 @@ share, `ps`/`list`, `gc`, and signal forwarding for `exec` work. The rootfs is
 read-only and each VM gets a guest-side overlay on tmpfs; no host copy or
 overlay privilege is needed. Use `--rootfs disk` (sparse ext4 scratch disk) or
 `--rootfs copy` (per-run rootfs copy) when the workload will write more than
-the tmpfs cap. `--publish <host>:<guest>` forwards a host loopback TCP port to
-the guest over the agent/vsock channel. Full NAT (`--network nat`) and `ip`
-still return an explicit error until the user-mode network backend lands
-([plan](docs/linux-networking.md)).
+the tmpfs cap. `--network nat` gives the guest outbound TCP/UDP and DNS through
+a host-side user-mode netstack over virtio-vsock; `paca ip` reports the guest
+address. `--publish <host>:<guest>` forwards a host loopback TCP port over the
+agent/vsock channel. `--network none` remains the default. See
+[docs/linux-networking.md](docs/linux-networking.md).
 
 macOS track status: `paca image resolve|pull|list|prepare|push|rm|prune`, `paca run
 <image> -- <cmd>` and `paca create|ps|exec|stop|rm|gc` work. Images are pulled,

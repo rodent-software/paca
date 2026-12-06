@@ -60,11 +60,12 @@ Usage:
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca run <image|reference> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
-             [--memory <MiB>] [--user <user>] [--cwd <path>] [--env K=V]...
-             [--publish <host>:<guest>]... [--boot-timeout <seconds>]
+             [--memory <MiB>] [--network none|nat] [--user <user>]
+             [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]...
+             [--boot-timeout <seconds>]
              [--timeout <seconds>] [--keep]
              [-- <command>]
-  paca create <image> [--name <name>] [--network none|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
+  paca create <image> [--name <name>] [--network none|nat|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]...
               [--share <host>[:<tag>][:<guest-path>][:ro]]...
   paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... [--stdin] -- <command>

@@ -64,8 +64,8 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if options.Network == "" {
 		options.Network = "none"
 	}
-	if options.Network != "none" {
-		return run.State{}, fmt.Errorf("Linux networking is not implemented yet; use --network none")
+	if options.Network != "none" && options.Network != "nat" {
+		return run.State{}, fmt.Errorf("network must be none or nat")
 	}
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err
@@ -138,7 +138,8 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err != nil {
 		return run.State{}, err
 	}
-	initramfs, err := resolveAsset(options.Initramfs, "PACA_LINUX_INITRAMFS", filepath.Join(homeDir, "assets", "linux", "initramfs.cpio.gz"))
+	network := options.Network
+	initramfs, err := resolveInitramfs(options.Initramfs, network, homeDir)
 	if err != nil {
 		return run.State{}, err
 	}
@@ -148,7 +149,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	virtiofsd, _ := resolveBinary(options.VirtioFSD, "PACA_VIRTIOFSD", filepath.Join(homeDir, "bin", "virtiofsd"), "virtiofsd")
 
-	network := "none"
 	state := run.NewState(name, imageName, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
 	state.CPUCount = &options.CPUCount
@@ -272,6 +272,10 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if err != nil {
 		return err
 	}
+	network := "none"
+	if state.UsesNetwork() {
+		network = "nat"
+	}
 	img, err := image.Load(runDir)
 	if err != nil {
 		return err
@@ -299,7 +303,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	initramfs := state.InitramfsPath
 	if initramfs == "" {
 		var err error
-		initramfs, err = resolveAsset("", "PACA_LINUX_INITRAMFS", filepath.Join(homeDir, "assets", "linux", "initramfs.cpio.gz"))
+		initramfs, err = resolveInitramfs("", network, homeDir)
 		if err != nil {
 			return err
 		}
@@ -330,7 +334,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		Directory:       runDir,
 		KernelPath:      kernel,
 		InitramfsPath:   initramfs,
-		KernelCmdline:   linuxCmdline(rootfsOverlay, state.ScratchDisk != ""),
+		KernelCmdline:   linuxCmdline(rootfsOverlay, state.ScratchDisk != "", network),
 		ScratchDiskPath: state.ScratchDisk,
 		CPUCount:        cpu,
 		MemoryBytes:     memory,
@@ -347,6 +351,17 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	defer cancel()
 	if err := machine.Start(ctx); err != nil {
 		return err
+	}
+	var guestNet *linuxNetwork
+	if network == "nat" {
+		guestNet, err = startLinuxNetwork(runDir, nil)
+		if err != nil {
+			_ = machine.Stop(ctx)
+			return err
+		}
+		defer guestNet.Close()
+		state.GuestIP = stringPtr(guestNetworkIP)
+		_ = state.Save()
 	}
 	if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 		_ = machine.Stop(ctx)

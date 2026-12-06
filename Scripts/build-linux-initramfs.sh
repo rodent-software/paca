@@ -1,7 +1,8 @@
 #!/bin/sh
-# Build the product Linux initramfs: paca-init, the Linux agent, and the
-# virtio-vsock/virtio-fs modules. It deliberately contains no busybox or shell;
-# the rootfs provides /bin/sh after the initramfs chroots into it.
+# Build the product Linux initramfs. The base image contains paca-init, the
+# Linux agent, and the vsock/virtio-fs/overlay modules. The network image adds
+# paca-net and the TAP module; `paca run --network nat` selects it. Neither
+# image contains busybox or a shell; the rootfs provides /bin/sh after chroot.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -31,6 +32,42 @@ if [ ! -x "$out/paca-agent" ]; then
 	CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
 		-o "$out/paca-agent" "$root/cmd/paca-agent"
 fi
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
+	-o "$out/paca-net" "$root/cmd/paca-net"
+
+base_modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 crc32c_generic libcrc32c mbcache jbd2 ext4 virtio_blk"
+
+add_modules() {
+	dir=$1
+	modules=$2
+	: >"$dir/etc/paca-modules"
+	for name in $modules; do
+		src=$(find "$out/modules/$kver" -name "$name.ko.gz" -print -quit)
+		if [ -z "$src" ]; then
+			src=$(find "$out/modules/$kver" -name "$name.ko" -print -quit)
+		fi
+		if [ -z "$src" ]; then
+			echo "missing kernel module: $name" >&2
+			exit 2
+		fi
+		rel=${src#"$out/modules/$kver/"}
+		guest_path="/lib/modules/$kver/${rel%.gz}"
+		dst="$dir$guest_path"
+		mkdir -p "$(dirname "$dst")"
+		case "$src" in
+		*.gz) gzip -dc "$src" >"$dst" ;;
+		*) cp "$src" "$dst" ;;
+		esac
+		printf '%s\n' "$guest_path" >>"$dir/etc/paca-modules"
+	done
+}
+
+pack() {
+	dir=$1
+	image=$2
+	(cd "$dir" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -9) >"$image"
+	echo "initramfs: $image"
+}
 
 ir="$out/product-initramfs"
 rm -rf "$ir"
@@ -38,29 +75,13 @@ mkdir -p "$ir/proc" "$ir/sys" "$ir/dev" "$ir/etc" "$ir/lib/modules/$kver"
 cp "$out/paca-init" "$ir/init"
 cp "$out/paca-agent" "$ir/paca-agent"
 chmod +x "$ir/init" "$ir/paca-agent"
+add_modules "$ir" "$base_modules"
+pack "$ir" "$out/paca-initramfs.cpio.gz"
 
-modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 libcrc32c crc32c_generic mbcache jbd2 ext4 virtio_blk"
-: >"$ir/etc/paca-modules"
-for name in $modules; do
-	src=$(find "$out/modules/$kver" -name "$name.ko.gz" -print -quit)
-	if [ -z "$src" ]; then
-		src=$(find "$out/modules/$kver" -name "$name.ko" -print -quit)
-	fi
-	if [ -z "$src" ]; then
-		echo "missing kernel module: $name" >&2
-		exit 2
-	fi
-	rel=${src#"$out/modules/$kver/"}
-	guest_path="/lib/modules/$kver/${rel%.gz}"
-	dst="$ir$guest_path"
-	mkdir -p "$(dirname "$dst")"
-	case "$src" in
-	*.gz) gzip -dc "$src" >"$dst" ;;
-	*) cp "$src" "$dst" ;;
-	esac
-	printf '%s\n' "$guest_path" >>"$ir/etc/paca-modules"
-done
-
-(cd "$ir" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -9) \
-	>"$out/paca-initramfs.cpio.gz"
-echo "initramfs: $out/paca-initramfs.cpio.gz"
+net_ir="$out/product-initramfs-net"
+rm -rf "$net_ir"
+cp -a "$ir" "$net_ir"
+cp "$out/paca-net" "$net_ir/paca-net"
+chmod +x "$net_ir/paca-net"
+add_modules "$net_ir" "$base_modules tun"
+pack "$net_ir" "$out/paca-initramfs-net.cpio.gz"

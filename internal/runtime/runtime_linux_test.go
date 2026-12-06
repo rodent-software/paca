@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"strings"
 	"testing"
 
 	"rodent.software/paca/internal/image"
@@ -55,5 +56,17 @@ func TestParsePublish(t *testing.T) {
 		if _, _, err := parsePublish(value); err == nil {
 			t.Errorf("parsePublish(%q) accepted", value)
 		}
+	}
+}
+
+func TestLinuxCmdlineNetwork(t *testing.T) {
+	cmdline := linuxCmdline(true, false, "nat")
+	for _, value := range []string{"paca.net=1", "paca.net_port=1025", "paca.net_ip=192.168.127.2/24", "paca.net_gateway=192.168.127.1"} {
+		if !strings.Contains(cmdline, value) {
+			t.Errorf("cmdline %q is missing %q", cmdline, value)
+		}
+	}
+	if strings.Contains(linuxCmdline(true, false, "none"), "paca.net=1") {
+		t.Fatal("none cmdline enabled networking")
 	}
 }

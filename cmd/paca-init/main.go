@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,9 +30,17 @@ func main() {
 	log.SetPrefix("paca-init: ")
 
 	mountPseudoFilesystems()
-	loadModules()
+	netEnabled := cmdlineString("paca.net", "0") == "1"
+	loadModules(netEnabled)
 	if err := setLoopbackUp(); err != nil {
 		log.Printf("loopback: %v", err)
+	}
+	if netEnabled {
+		if err := startGuestNetwork(cmdlineInt("paca.net_port", 1025),
+			cmdlineString("paca.net_ip", "192.168.127.2/24"),
+			cmdlineString("paca.net_gateway", "192.168.127.1")); err != nil {
+			log.Fatalf("guest network: %v", err)
+		}
 	}
 
 	port := cmdlineInt("paca.vsock_port", defaultPort)
@@ -66,6 +75,11 @@ func main() {
 		}
 		agentPath = "/usr/local/bin/paca-agent"
 	}
+	if netEnabled {
+		if err := writeResolvConf(cmdlineString("paca.net_dns", "192.168.127.1")); err != nil {
+			log.Printf("resolv.conf: %v", err)
+		}
+	}
 
 	args := []string{"paca-agent", "-port", strconv.Itoa(port)}
 	log.Printf("exec %s", agentPath)
@@ -93,6 +107,23 @@ func setLoopbackUp() error {
 	return unix.IoctlIfreq(fd, unix.SIOCSIFFLAGS, ifreq)
 }
 
+func startGuestNetwork(port int, address, gateway string) error {
+	cmd := exec.Command("/paca-net",
+		"-port", strconv.Itoa(port),
+		"-ip", address,
+		"-gateway", gateway)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	return cmd.Start()
+}
+
+func writeResolvConf(dns string) error {
+	if err := os.MkdirAll("/etc", 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile("/etc/resolv.conf", []byte("nameserver "+dns+"\n"), 0o644)
+}
+
 func mountPseudoFilesystems() {
 	for _, mount := range []struct {
 		source, target, fstype string
@@ -110,8 +141,9 @@ func mountPseudoFilesystems() {
 
 // loadModules uses the manifest the initramfs build writes. Uncompressed
 // modules are loaded in dependency order; a built-in module reports EEXIST and
-// is harmless.
-func loadModules() {
+// is harmless. The TAP module is only loaded when user-mode networking is
+// requested, so the default boot does not pay for it.
+func loadModules(withNetwork bool) {
 	file, err := os.Open("/etc/paca-modules")
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -124,6 +156,9 @@ func loadModules() {
 	for scanner.Scan() {
 		path := strings.TrimSpace(scanner.Text())
 		if path == "" {
+			continue
+		}
+		if !withNetwork && strings.HasSuffix(path, "/tun.ko") {
 			continue
 		}
 		data, err := os.ReadFile(path)

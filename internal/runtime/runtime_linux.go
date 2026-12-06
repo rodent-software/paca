@@ -46,6 +46,7 @@ type RunOptions struct {
 	Keep            bool
 	Timing          bool
 	RootfsMode      string // "memory" (tmpfs overlay) or "disk" (per-run copy)
+	Network         string // "none" (default) or "nat"
 	Publish         []string
 	Stdout          io.Writer
 	Stderr          io.Writer
@@ -71,6 +72,12 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	}
 	if options.RootfsMode != "" && options.RootfsMode != "memory" && options.RootfsMode != "disk" && options.RootfsMode != "copy" {
 		return 0, fmt.Errorf("rootfs mode must be memory, disk or copy")
+	}
+	if options.Network == "" {
+		options.Network = "none"
+	}
+	if options.Network != "none" && options.Network != "nat" {
+		return 0, fmt.Errorf("network must be none or nat")
 	}
 	if err := validatePublish(options.Publish); err != nil {
 		return 0, err
@@ -139,7 +146,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		readOnly = false
 		overlay = false
 	}
-	network := "none"
+	network := options.Network
 	state := run.NewState(name, img.Name, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
 	state.CPUCount = &options.CPUCount
@@ -155,7 +162,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if err != nil {
 		return 0, err
 	}
-	initramfs, err := resolveAsset(options.Initramfs, "PACA_LINUX_INITRAMFS", filepath.Join(homeDir, "assets", "linux", "initramfs.cpio.gz"))
+	initramfs, err := resolveInitramfs(options.Initramfs, network, homeDir)
 	if err != nil {
 		return 0, err
 	}
@@ -169,7 +176,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		Directory:       runDir,
 		KernelPath:      kernel,
 		InitramfsPath:   initramfs,
-		KernelCmdline:   linuxCmdline(overlay, scratch != ""),
+		KernelCmdline:   linuxCmdline(overlay, scratch != "", network),
 		ScratchDiskPath: scratch,
 		CPUCount:        options.CPUCount,
 		MemoryBytes:     uint64(options.MemoryMiB) << 20,
@@ -186,6 +193,16 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	bootStart := time.Now()
 	if err := machine.Start(ctx); err != nil {
 		return 0, err
+	}
+	var net *linuxNetwork
+	if network == "nat" {
+		net, err = startLinuxNetwork(runDir, options.Log)
+		if err != nil {
+			return 0, err
+		}
+		defer net.Close()
+		state.GuestIP = stringPtr(guestNetworkIP)
+		_ = state.Save()
 	}
 	conn, err := machine.AgentConn(ctx, image.LinuxAgentPort, options.BootTimeout)
 	if err != nil {
@@ -360,7 +377,7 @@ func parseEnv(values []string) map[string]string {
 	return env
 }
 
-func linuxCmdline(overlay, scratch bool) string {
+func linuxCmdline(overlay, scratch bool, network string) string {
 	overlayValue := "1"
 	if !overlay {
 		overlayValue = "0"
@@ -369,8 +386,18 @@ func linuxCmdline(overlay, scratch bool) string {
 	if scratch {
 		scratchValue = "1"
 	}
-	return "console=ttyS0 panic=-1 rdinit=/init paca.vsock_port=1024 paca.share_tag=paca-root paca.agent=1 paca.overlay=" + overlayValue + " paca.scratch=" + scratchValue
+	netValue := "0"
+	if network == "nat" {
+		netValue = "1"
+	}
+	return "console=ttyS0 panic=-1 rdinit=/init paca.vsock_port=1024 paca.share_tag=paca-root paca.agent=1 paca.overlay=" + overlayValue +
+		" paca.scratch=" + scratchValue + " paca.net=" + netValue +
+		" paca.net_port=" + strconv.Itoa(guestNetworkPort) +
+		" paca.net_ip=" + guestNetworkIP + "/24 paca.net_gateway=" + guestGatewayIP +
+		" paca.net_dns=" + guestDNS
 }
+
+func stringPtr(value string) *string { return &value }
 
 func cloneScratch(homeDir, destination string) error {
 	template := os.Getenv("PACA_SCRATCH_TEMPLATE")
@@ -395,6 +422,19 @@ func cloneScratch(homeDir, destination string) error {
 		}
 	}
 	return fmt.Errorf("copy scratch disk: %s", strings.TrimSpace(string(last)))
+}
+
+func resolveInitramfs(flagValue, network, homeDir string) (string, error) {
+	if flagValue != "" {
+		return resolveAsset(flagValue, "", "")
+	}
+	envName := "PACA_LINUX_INITRAMFS"
+	name := "initramfs.cpio.gz"
+	if network == "nat" {
+		envName = "PACA_LINUX_INITRAMFS_NET"
+		name = "initramfs-net.cpio.gz"
+	}
+	return resolveAsset("", envName, filepath.Join(homeDir, "assets", "linux", name))
 }
 
 func resolveAsset(flagValue, envName, fallback string) (string, error) {
