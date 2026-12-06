@@ -1,5 +1,9 @@
 # Replacing Tart
 
+> **Image compatibility is retired.** Paca no longer reads or writes Tart/OCI
+> media types. This document records the behavioural parity target for Vole's
+> macOS jobs; the image pipeline must use Paca artifacts.
+
 Paca exists so Vole can ship a macOS job backend. Since
 [scope.md](scope.md) the product is broader — microVMs at container speed for
 macOS, Windows and Linux guests — but the macOS column and this requirement are
@@ -44,14 +48,14 @@ Parity is measured on Vole's contract, not on Tart's CLI:
 
 Tart's flag names, its Linux guests and its CLI surface are not part of the
 contract. Neither is the OCI runtime-spec surface in
-[oci-contract.md](oci-contract.md): Vole's seam is `ci/execute.Executor`, so the
+[runtime-spec.md](runtime-spec.md): Vole's seam is `ci/execute.Executor`, so the
 runc verbs are a compatibility extra and are not extended for Vole.
 
 ## Where it stands
 
 | Vole needs | Today | Target |
 |---|---|---|
-| Pull and push OCI images by digest | yes: R0/R5, Tart media types | keep |
+| Load and save Paca artifacts by digest | local store works; remote store pending | Vole-backed store |
 | Prepared base image, clone and boot per job | yes | keep |
 | Headless boot, agent over vsock (no SSH, no DHCP) | yes | keep |
 | Exec: env, cwd, user, stdin, stdout/stderr, exit status, timeout, signals | yes: R2 | keep |
@@ -62,7 +66,7 @@ runc verbs are a compatibility extra and are not extended for Vole.
 | Artifacts from the host checkout after steps | yes, via the workspace share | copy-out, so the share can go |
 | Secrets in a step | yes, sourced by Vole in the guest | keep |
 | `network: none` really has no network | **no**: every VM gets NAT | omit the network device |
-| `image:` as a registry reference in `Prepare` | no: the image must be local | pull in `Prepare` |
+| `image:` as a Paca reference in `Prepare` | no: the image must be local | resolve from the Paca store |
 | `image-file:` for a VM job | no: refused | define the recipe semantics |
 | Memory and CPU as an advertised bound | no: settable at create, not in `Capabilities` | map and advertise `Limits` |
 | Keychain and signing identities | no | inject, lock and delete with the VM |
@@ -72,14 +76,12 @@ runc verbs are a compatibility extra and are not extended for Vole.
 The rows are the macOS parity requirements; the gaps are the remaining S2
 work.
 
-## The image format is not the locked part
+## The image format is Paca-native
 
-Paca reads and writes the `application/vnd.cirruslabs.tart.*` media types, so
-`ghcr.io/cirruslabs/macos-*` images assemble without a conversion step and a
-Paca-built image is pushed in the same layout. That matters for the replacement:
-the image ecosystem is the part of Tart that is open, and the runtime is the part
-that is licensed. Leaving Tart does not mean rebuilding the Xcode images from an
-IPSW; it means keeping them in a format both tools read.
+Paca no longer reads or writes Tart media types or OCI manifests. Existing
+`tahoe-base` and `tahoe-xcode` images must be imported as Paca artifacts or
+rebuilt from an IPSW/local disk. #63 tracks the base-image path and the removal
+of the OCI image pipeline.
 
 ## How it is measured
 

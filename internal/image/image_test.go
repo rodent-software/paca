@@ -19,12 +19,12 @@ func TestLoadPreparedImage(t *testing.T) {
 		"guestOS": "darwin"
 	}`)
 	write(t, filepath.Join(dir, "source.json"), `{
-		"name": "tahoe-base", "reference": "ghcr.io/example/tahoe:latest",
+		"name": "tahoe-base", "reference": "paca://example/tahoe:latest",
 		"digest": "sha256:abc", "directory": "/tmp/tahoe-base",
 		"assembledAt": "2026-12-05T03:26:50Z", "uncompressedDiskBytes": 1024,
 		"chunkCount": 2, "nvramBytes": 64
 	}`)
-	write(t, filepath.Join(dir, "manifest.json"), `{"schemaVersion":2,"layers":[]}`)
+	write(t, filepath.Join(dir, "manifest.json"), `{"schemaVersion":1,"mediaType":"application/vnd.paca.image.v1+json","config":{"mediaType":"application/vnd.paca.config.v1+json","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","size":1}}`)
 	write(t, filepath.Join(dir, "disk.img"), "disk")
 	write(t, filepath.Join(dir, "nvram.bin"), "nvram")
 
@@ -35,7 +35,7 @@ func TestLoadPreparedImage(t *testing.T) {
 	if !img.Prepared() || img.Agent.ProtocolVersion != 1 || img.Agent.Port != 8080 {
 		t.Fatalf("agent = %+v", img.Agent)
 	}
-	if img.Source.Reference != "ghcr.io/example/tahoe:latest" || img.Source.ChunkCount != 2 {
+	if img.Source.Reference != "paca://example/tahoe:latest" || img.Source.ChunkCount != 2 {
 		t.Fatalf("source = %+v", img.Source)
 	}
 	summary := img.Summary()

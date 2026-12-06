@@ -82,7 +82,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if options.MemoryMiB <= 0 {
 		options.MemoryMiB = 512
 	}
-	img, err := ensureLinuxImage(context.Background(), homeDir, imageName, RunOptions{
+	img, err := ensureLinuxImage(homeDir, imageName, RunOptions{
 		AgentPath: options.AgentPath,
 		Log:       func(string) {},
 	})
@@ -196,7 +196,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 }
 
 func copyImageMetadata(source, destination string) error {
-	for _, name := range []string{"config.json", "oci-config.json", "agent.json", "manifest.json", "source.json"} {
+	for _, name := range []string{"config.json", "agent.json", "manifest.json", "source.json"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue

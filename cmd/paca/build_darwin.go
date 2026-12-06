@@ -1,0 +1,131 @@
+//go:build darwin
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/pacafile"
+	"rodent.software/paca/internal/run"
+	"rodent.software/paca/internal/runtime"
+)
+
+// executeBuild builds a macOS Paca image by booting a clone of the base image,
+// provisioning it through the agent, committing the disk/NVRAM, and saving the
+// result as a Paca artifact.
+func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string) error {
+	if plan.File.Spec.Platform.OS != "macos" {
+		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.File.Spec.Platform.OS)
+	}
+	ctx := context.Background()
+	store, err := artifact.NewLocalStore(home.Store(homeDir))
+	if err != nil {
+		return err
+	}
+	from, err := artifact.ParseReference(plan.File.Spec.From.Image)
+	if err != nil {
+		return err
+	}
+	manifest, err := store.Resolve(ctx, from)
+	if err != nil {
+		return fmt.Errorf("resolve base %s: %w", from, err)
+	}
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	baseName := "build-base-" + suffix
+	baseDir := home.ImageDir(homeDir, baseName)
+	if _, err := image.Materialize(ctx, manifest, baseName, baseDir, true, store, func(message string) {
+		fmt.Fprintln(os.Stderr, message)
+	}); err != nil {
+		return err
+	}
+	defer os.RemoveAll(baseDir)
+
+	secretTargets := map[string]string{}
+	for _, secret := range plan.File.Spec.Build.Secrets {
+		if _, ok := secretSources[secret.ID]; !ok {
+			return fmt.Errorf("secret %q has no --secret source", secret.ID)
+		}
+		secretTargets[secret.ID] = secret.Target
+	}
+	cacheShares := make([]run.Share, 0, len(plan.File.Spec.Build.Caches))
+	for _, cache := range plan.File.Spec.Build.Caches {
+		cacheDir := filepath.Join(homeDir, "cache", "build", cache.ID)
+		if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+			return err
+		}
+		cacheShares = append(cacheShares, run.Share{
+			HostPath:   cacheDir,
+			Tag:        "paca-cache-" + cache.ID,
+			MountPoint: cache.Target,
+			ReadOnly:   false,
+		})
+	}
+
+	runName := "build-" + suffix
+	if _, err := runtime.Create(homeDir, baseName, runtime.CreateOptions{
+		Name:      runName,
+		Network:   plan.File.Spec.Build.Network,
+		CPUCount:  plan.File.Spec.Resources.CPU,
+		MemoryMiB: memoryMiB(plan.File.Spec.Resources.Memory),
+		Shares:    cacheShares,
+	}); err != nil {
+		return err
+	}
+	defer runtime.Remove(homeDir, runName, true)
+
+	for index, step := range plan.File.Spec.Build.Steps {
+		cleanup, err := stageSecrets(homeDir, runName, step.Secrets, secretTargets, secretSources)
+		if err != nil {
+			return fmt.Errorf("step %d secrets: %w", index, err)
+		}
+		stepErr := runBuildStep(homeDir, runName, plan, step, index)
+		if cleanup != nil {
+			if cleanupErr := cleanup(); stepErr == nil && cleanupErr != nil {
+				stepErr = fmt.Errorf("step %d secret cleanup: %w", index, cleanupErr)
+			}
+		}
+		if stepErr != nil {
+			return stepErr
+		}
+	}
+	committedName := "build-committed-" + suffix
+	if err := runtime.Commit(homeDir, runName, committedName, true); err != nil {
+		return err
+	}
+	defer os.RemoveAll(home.ImageDir(homeDir, committedName))
+	built, err := image.Load(home.ImageDir(homeDir, committedName))
+	if err != nil {
+		return fmt.Errorf("load committed image: %w", err)
+	}
+	out, err := artifact.ParseReference(plan.File.Spec.Output.Ref)
+	if err != nil {
+		return err
+	}
+	digest, err := image.SaveWithOptions(ctx, built, out, store, image.SaveOptions{
+		Log: func(message string) { fmt.Fprintln(os.Stderr, message) },
+		Annotations: map[string]string{
+			"org.paca.pacafile": plan.File.Digest.String(),
+			"org.paca.builder":  plan.Backend,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if err := pacafile.WriteLock(lockPath, pacafile.Lock{
+		APIVersion: pacafile.APIVersion,
+		Base:       manifest.Digest.String(),
+		Output:     digest.String(),
+		BuiltAt:    time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		return err
+	}
+	fmt.Printf("built %s\n", digest)
+	return nil
+}

@@ -12,80 +12,39 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
-	"rodent.software/paca/internal/oci"
-	"rodent.software/paca/internal/protocol"
+	"rodent.software/paca/internal/artifact"
 )
 
-// LinuxAgentPort is the vsock port the Linux initramfs starts the agent on.
-const LinuxAgentPort = 1024
-
-// OCIConfig is the subset of the OCI image config Paca needs to start a Linux
-// container. The raw JSON is kept as oci-config.json in the image directory.
-type OCIConfig struct {
-	OS           string     `json:"os"`
-	Architecture string     `json:"architecture"`
-	Config       OCIProcess `json:"config"`
-}
-
-// OCIProcess is the image's default process settings.
-type OCIProcess struct {
-	Env        []string `json:"Env,omitempty"`
-	Entrypoint []string `json:"Entrypoint,omitempty"`
-	Cmd        []string `json:"Cmd,omitempty"`
-	User       string   `json:"User,omitempty"`
-	WorkingDir string   `json:"WorkingDir,omitempty"`
-}
-
-// UnpackRootfs materializes a Linux OCI image as a directory tree. It applies
-// layer whiteouts and stores the OCI config alongside the rootfs so `paca run`
-// can honor the image's command, environment and user.
-func UnpackRootfs(
+// Materialize turns a Paca manifest and its blobs into a local image directory.
+// It is the only image-assembly path: there is no OCI import here.
+func Materialize(
 	ctx context.Context,
-	resolved oci.ResolvedImage,
+	manifest artifact.Manifest,
 	name, directory string,
 	force bool,
-	blobs BlobSource,
+	store artifact.BlobStore,
 	log func(string),
 ) (Source, error) {
 	if log == nil {
 		log = func(string) {}
 	}
-	if resolved.Manifest.Config == nil {
-		return Source{}, errors.New("image manifest has no config descriptor")
-	}
-	layers := resolved.Manifest.Layers
-	if len(layers) == 0 {
-		return Source{}, errors.New("image has no layers")
-	}
-	for _, layer := range layers {
-		if !strings.Contains(layer.MediaType, "tar") {
-			return Source{}, fmt.Errorf("unsupported layer media type %s; want a tar layer", layer.MediaType)
-		}
-	}
-
-	configBytes, err := fetch(ctx, blobs, *resolved.Manifest.Config)
-	if err != nil {
+	if err := manifest.Validate(); err != nil {
 		return Source{}, err
 	}
-	var config OCIConfig
+	configBytes, err := readBlob(ctx, store, manifest.Config)
+	if err != nil {
+		return Source{}, fmt.Errorf("config: %w", err)
+	}
+	var config Config
 	if err := json.Unmarshal(configBytes, &config); err != nil {
-		return Source{}, fmt.Errorf("invalid OCI image config: %w", err)
+		return Source{}, fmt.Errorf("decode config: %w", err)
 	}
 	if config.OS == "" {
-		config.OS = "linux"
-	}
-	if config.OS != "linux" {
-		return Source{}, fmt.Errorf("image is %s/%s, want linux/%s", config.OS, config.Architecture, runtime.GOARCH)
-	}
-	if config.Architecture == "" {
-		config.Architecture = runtime.GOARCH
-	}
-	if config.Architecture != runtime.GOARCH {
-		return Source{}, fmt.Errorf("image is linux/%s, host is linux/%s", config.Architecture, runtime.GOARCH)
+		return Source{}, errors.New("image config has no os")
 	}
 
 	parent := filepath.Dir(directory)
@@ -111,53 +70,151 @@ func UnpackRootfs(
 		return Source{}, err
 	}
 
-	rootfs := filepath.Join(tmp, "rootfs")
-	if err := os.MkdirAll(rootfs, 0o755); err != nil {
-		return Source{}, err
-	}
-	var declared int64
-	for index, layer := range layers {
-		declared += layer.Size
-		data, err := fetch(ctx, blobs, layer)
-		if err != nil {
-			return Source{}, fmt.Errorf("layer %d: %w", index, err)
-		}
-		if err := extractLayer(data, rootfs); err != nil {
-			return Source{}, fmt.Errorf("layer %d: %w", index, err)
-		}
-		log(fmt.Sprintf("layer %d/%d extracted (%d bytes compressed)", index+1, len(layers), layer.Size))
-	}
-
-	configFile := Config{
-		Version:    1,
-		OS:         "linux",
-		Arch:       config.Architecture,
-		CPUCount:   2,
-		MemorySize: 512 << 20,
-		MACAddress: "02:00:00:00:00:01",
-		DiskFormat: "rootfs",
-	}
-	configData, err := json.MarshalIndent(configFile, "", "  ")
+	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return Source{}, err
 	}
-	for file, data := range map[string][]byte{
-		"config.json":     configData,
-		"oci-config.json": configBytes,
-		"manifest.json":   resolved.ManifestBytes,
-	} {
-		if err := os.WriteFile(filepath.Join(tmp, file), data, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmp, "config.json"), configData, 0o644); err != nil {
+		return Source{}, err
+	}
+	manifestData, err := artifact.MarshalManifest(manifest)
+	if err != nil {
+		return Source{}, err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "manifest.json"), manifestData, 0o644); err != nil {
+		return Source{}, err
+	}
+	for index, descriptor := range manifest.Blobs {
+		if descriptor.MediaType != artifact.MediaTypeAgent {
+			continue
+		}
+		data, err := readBlob(ctx, store, descriptor)
+		if err != nil {
+			return Source{}, fmt.Errorf("agent marker %d: %w", index, err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "agent.json"), data, 0o644); err != nil {
 			return Source{}, err
 		}
 	}
+
+	rootfs := config.Boot == "rootfs" || config.DiskFormat == "rootfs" ||
+		(config.Boot == "" && config.DiskFormat == "" && config.OS == "linux")
+	var uncompressedDisk uint64
+	var chunkCount int
+	var nvramBytes int
+	if rootfs {
+		rootfsDir := filepath.Join(tmp, "rootfs")
+		if err := os.MkdirAll(rootfsDir, 0o755); err != nil {
+			return Source{}, err
+		}
+		for index, descriptor := range manifest.Blobs {
+			if descriptor.MediaType == artifact.MediaTypeAgent {
+				continue
+			}
+			if descriptor.MediaType != artifact.MediaTypeRootfsLayer {
+				return Source{}, fmt.Errorf("blob %d: unsupported rootfs media type %s", index, descriptor.MediaType)
+			}
+			data, err := readBlob(ctx, store, descriptor)
+			if err != nil {
+				return Source{}, fmt.Errorf("rootfs layer %d: %w", index, err)
+			}
+			if err := extractLayer(data, rootfsDir); err != nil {
+				return Source{}, fmt.Errorf("rootfs layer %d: %w", index, err)
+			}
+			log(fmt.Sprintf("rootfs layer %d/%d extracted", index+1, len(manifest.Blobs)))
+			chunkCount++
+		}
+	} else {
+		diskName := "disk.img"
+		if config.DiskFormat == "vhdx" || config.OS == "windows" {
+			diskName = "disk.vhdx"
+		}
+		diskPath := filepath.Join(tmp, diskName)
+		disk, err := os.OpenFile(diskPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o644)
+		if err != nil {
+			return Source{}, err
+		}
+		var offset int64
+		for index, descriptor := range manifest.Blobs {
+			switch descriptor.MediaType {
+			case artifact.MediaTypeAgent:
+				continue
+			case artifact.MediaTypeNVRAM:
+				nvram, err := readBlob(ctx, store, descriptor)
+				if err != nil {
+					disk.Close()
+					return Source{}, fmt.Errorf("nvram: %w", err)
+				}
+				if err := os.WriteFile(filepath.Join(tmp, "nvram.bin"), nvram, 0o644); err != nil {
+					disk.Close()
+					return Source{}, err
+				}
+				nvramBytes += len(nvram)
+			case artifact.MediaTypeDiskChunk, artifact.MediaTypeVHDXChunk:
+				data, err := readBlob(ctx, store, descriptor)
+				if err != nil {
+					disk.Close()
+					return Source{}, fmt.Errorf("disk chunk %d: %w", index, err)
+				}
+				chunkOffset := offset
+				if value := descriptor.Annotations[artifact.AnnotationOffset]; value != "" {
+					parsed, err := strconv.ParseInt(value, 10, 64)
+					if err != nil || parsed < 0 {
+						disk.Close()
+						return Source{}, fmt.Errorf("disk chunk %d: invalid offset %q", index, value)
+					}
+					chunkOffset = parsed
+				}
+				if err := writeSparse(disk, data, chunkOffset); err != nil {
+					disk.Close()
+					return Source{}, fmt.Errorf("disk chunk %d: %w", index, err)
+				}
+				offset = chunkOffset + int64(len(data))
+				uncompressedDisk = uint64(offset)
+				chunkCount++
+			default:
+				disk.Close()
+				return Source{}, fmt.Errorf("blob %d: unsupported disk media type %s", index, descriptor.MediaType)
+			}
+		}
+		if value := manifest.Annotations[artifact.AnnotationDiskSize]; value != "" {
+			declared, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || declared < 0 {
+				disk.Close()
+				return Source{}, fmt.Errorf("invalid disk size annotation %q", value)
+			}
+			if declared > offset {
+				offset = declared
+			}
+		}
+		if offset == 0 {
+			disk.Close()
+			return Source{}, errors.New("disk image has no disk chunks")
+		}
+		if err := disk.Truncate(offset); err != nil {
+			disk.Close()
+			return Source{}, err
+		}
+		uncompressedDisk = uint64(offset)
+		if err := disk.Sync(); err != nil {
+			disk.Close()
+			return Source{}, err
+		}
+		if err := disk.Close(); err != nil {
+			return Source{}, err
+		}
+	}
+
+	manifestDigest := artifact.FromBytes(manifestData)
 	source := Source{
 		Name:             name,
-		Reference:        resolved.Reference.String(),
-		Digest:           resolved.Digest.String(),
+		Reference:        manifest.Annotations["org.paca.reference"],
+		Digest:           manifestDigest.String(),
 		Directory:        directory,
 		AssembledAt:      time.Now().UTC().Format(time.RFC3339),
-		UncompressedDisk: uint64(declared),
-		ChunkCount:       len(layers),
+		UncompressedDisk: uncompressedDisk,
+		ChunkCount:       chunkCount,
+		NVRAMBytes:       nvramBytes,
 	}
 	sourceData, err := json.MarshalIndent(source, "", "  ")
 	if err != nil {
@@ -172,56 +229,8 @@ func UnpackRootfs(
 	return source, nil
 }
 
-// InstallLinuxAgent writes the guest agent into a rootfs image and records the
-// marker `paca image inspect` uses. The agent must be a Linux static binary.
-func InstallLinuxAgent(directory string, agent []byte, port uint32) error {
-	if len(agent) == 0 {
-		return errors.New("agent binary is empty")
-	}
-	rootfs := filepath.Join(directory, "rootfs")
-	if info, err := os.Stat(rootfs); err != nil || !info.IsDir() {
-		return fmt.Errorf("%s has no rootfs: %w", directory, err)
-	}
-	if port == 0 {
-		port = LinuxAgentPort
-	}
-	agentPath := filepath.Join(rootfs, "usr", "local", "bin", "paca-agent")
-	if err := os.MkdirAll(filepath.Dir(agentPath), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(agentPath), ".paca-agent-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(agent); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o755); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, agentPath); err != nil {
-		return err
-	}
-	marker := AgentMarker{
-		ProtocolVersion: protocol.Version,
-		Port:            port,
-		User:            "root",
-		InstalledAt:     time.Now().UTC().Format(time.RFC3339),
-		AgentPath:       "/usr/local/bin/paca-agent",
-		GuestOS:         "linux",
-	}
-	data, err := json.MarshalIndent(marker, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(directory, "agent.json"), data, 0o644)
+func readBlob(ctx context.Context, store artifact.BlobStore, descriptor artifact.Descriptor) ([]byte, error) {
+	return artifact.ReadAll(ctx, store, descriptor.Digest, descriptor.Size)
 }
 
 func extractLayer(data []byte, rootDir string) error {
@@ -246,8 +255,7 @@ func extractLayer(data []byte, rootDir string) error {
 }
 
 func decompressLayer(dst io.Writer, data []byte) error {
-	switch {
-	case len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b:
+	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
 		reader, err := gzip.NewReader(bytes.NewReader(data))
 		if err != nil {
 			return err
@@ -255,12 +263,9 @@ func decompressLayer(dst io.Writer, data []byte) error {
 		defer reader.Close()
 		_, err = io.Copy(dst, reader)
 		return err
-	case len(data) >= 4 && bytes.Equal(data[:4], []byte{0x28, 0xb5, 0x2f, 0xfd}):
-		return errors.New("zstd-compressed layers are not supported yet")
-	default:
-		_, err := dst.Write(data)
-		return err
 	}
+	_, err := dst.Write(data)
+	return err
 }
 
 func applyWhiteouts(tarPath, rootDir string) error {
@@ -459,8 +464,6 @@ func replaceIfNotDir(root *os.Root, name string) error {
 	return root.Remove(name)
 }
 
-// secureName turns a tar entry into a path relative to the root, rejecting
-// absolute paths and parent traversal.
 func secureName(name string) (string, error) {
 	clean := path.Clean(strings.TrimPrefix(name, "./"))
 	if clean == "." {
@@ -472,10 +475,6 @@ func secureName(name string) (string, error) {
 	return clean, nil
 }
 
-// rootSymlink keeps an absolute image symlink working for the guest while
-// making it relative on the host, so os.Root cannot follow it outside the
-// rootfs. An image's `/bin -> /usr/bin` becomes `bin -> usr/bin`; inside the
-// guest both resolve to the same path.
 func rootSymlink(name, target string) (string, error) {
 	if !strings.HasPrefix(target, "/") {
 		resolved := path.Clean(path.Join(path.Dir(name), target))
@@ -493,4 +492,30 @@ func rootSymlink(name, target string) (string, error) {
 		return "", err
 	}
 	return filepath.ToSlash(relative), nil
+}
+
+func writeSparse(file *os.File, data []byte, offset int64) error {
+	const block = 1 << 20
+	for index := 0; index < len(data); {
+		count := len(data) - index
+		if count > block {
+			count = block
+		}
+		if !allZero(data[index:index+count], count) {
+			if _, err := file.WriteAt(data[index:index+count], offset+int64(index)); err != nil {
+				return err
+			}
+		}
+		index += count
+	}
+	return nil
+}
+
+func allZero(data []byte, count int) bool {
+	for _, value := range data[:count] {
+		if value != 0 {
+			return false
+		}
+	}
+	return true
 }

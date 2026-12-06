@@ -23,7 +23,7 @@ requirement is [tart-parity.md](tart-parity.md).
   repository allowlist `paca`, and the labels `macos, arm64`.
 - The macOS host cap is two concurrent macOS guests. That is an Apple licence
   and Virtualization.framework limit, not a Paca scheduling choice.
-- S2 work still open: snapshot restore and the warm pool, `image:` as a registry
+- S2 work still open: snapshot restore and the warm pool, `image:` as a Paca
   reference in `Prepare`, the Xcode image pipeline, signing-identity injection,
   cancellation of a wedged VM, and memory/CPU limits in `Capabilities`.
 
@@ -34,7 +34,7 @@ steps, environment, cache, artifacts and a timeout. Paca's executor maps those
 fields onto one prepared macOS VM:
 
 1. `Prepare` resolves `image:` to an already-prepared local Paca image. The
-   image must contain `agent.json`; registry pulls in `Prepare` are not wired
+   image must contain `agent.json`; Paca store pulls in `Prepare` are not wired
    yet.
 2. `Start` creates the VM with the workspace, cache and run layout the executor
    declares.
@@ -155,11 +155,11 @@ with Xcode and publishes the `Hello` artifact; its log ends with
 
 - Snapshot restore and a warm pool, so macOS reaches the interactive path in
   p95 ≤ 1 s.
-- Registry `image:` references and `image-file:` recipes in `Prepare`.
+- Paca-store `image:` references and `image-file:` recipes in `Prepare`.
 - Build, push and pull the Xcode image pipeline by digest.
 - Keychain and signing-identity injection and cleanup for Xcode jobs.
 - Cancellation and job-level cleanup for a VM that is booting or wedged.
 - Memory and CPU limits mapped from the job and advertised in `Capabilities`.
 - `Executor.Prune` for VM disk and images by age.
-- Services remain undecided: an OCI Linux service image cannot run inside a
+- Services remain undecided: a Linux service image cannot run inside a
   macOS guest.

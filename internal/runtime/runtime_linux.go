@@ -1,8 +1,8 @@
 //go:build linux
 
-// Package runtime implements the Linux rootfs microVM path: pull an OCI image,
-// share its rootfs over virtio-fs, boot Cloud Hypervisor and run one command
-// through the guest agent.
+// Package runtime implements the Linux rootfs microVM path: load a local Paca
+// image, share its rootfs over virtio-fs, boot Cloud Hypervisor and run one
+// command through the guest agent.
 package runtime
 
 import (
@@ -23,7 +23,6 @@ import (
 	"rodent.software/paca/internal/hypervisor"
 	"rodent.software/paca/internal/hypervisor/kvm"
 	"rodent.software/paca/internal/image"
-	"rodent.software/paca/internal/oci"
 	"rodent.software/paca/internal/protocol"
 	"rodent.software/paca/internal/run"
 )
@@ -58,7 +57,7 @@ type ExitError struct{ Status int32 }
 
 func (e ExitError) Error() string { return fmt.Sprintf("command exited with status %d", e.Status) }
 
-// Run boots a Linux OCI image and runs one command. A non-zero guest status is
+// Run boots a Linux Paca image and runs one command. A non-zero guest status is
 // returned as ExitError; the caller decides whether to print it.
 func Run(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
 	if options.Stdout == nil {
@@ -95,7 +94,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		options.MemoryMiB = 512
 	}
 
-	img, err := ensureLinuxImage(ctx, homeDir, target, options)
+	img, err := ensureLinuxImage(homeDir, target, options)
 	if err != nil {
 		return 0, err
 	}
@@ -263,48 +262,13 @@ func cloneRootfs(source, destination string) error {
 	return fmt.Errorf("copy rootfs: %s", strings.TrimSpace(string(last)))
 }
 
-func ensureLinuxImage(ctx context.Context, homeDir, target string, options RunOptions) (image.Image, error) {
+func ensureLinuxImage(homeDir, target string, options RunOptions) (image.Image, error) {
 	if target == "" {
 		return image.Image{}, errors.New("image reference is required")
 	}
-	if run.ValidName(target) {
-		if img, err := image.Load(home.ImageDir(homeDir, target)); err == nil {
-			if err := ensureAgent(img, options); err != nil {
-				return image.Image{}, err
-			}
-			return image.Load(img.Dir)
-		}
-	} else if ref, err := oci.ParseReference(target); err == nil {
-		// A reference such as alpine:3.22 maps to the local name used by
-		// `image pull`; use it instead of trying to pull over an existing image.
-		local := oci.DefaultImageName(ref)
-		if img, err := image.Load(home.ImageDir(homeDir, local)); err == nil {
-			if err := ensureAgent(img, options); err != nil {
-				return image.Image{}, err
-			}
-			return image.Load(img.Dir)
-		}
-	}
-	var agent []byte
-	var err error
-	if options.AgentPath != "" {
-		agent, err = os.ReadFile(options.AgentPath)
-		if err != nil {
-			return image.Image{}, err
-		}
-	} else {
-		agent, err = agentbin.Linux().Binary()
-		if err != nil {
-			return image.Image{}, fmt.Errorf("no embedded Linux agent: %w; run Scripts/build-agents.sh or pass --agent", err)
-		}
-	}
-	options.Log(fmt.Sprintf("pulling %s", target))
-	img, err := image.Pull(ctx, homeDir, target, image.PullOptions{
-		Agent: agent,
-		Log:   options.Log,
-	})
+	img, err := image.Load(home.ImageDir(homeDir, target))
 	if err != nil {
-		return image.Image{}, err
+		return image.Image{}, fmt.Errorf("image %q is not local; build or import it first: %w", target, err)
 	}
 	if err := ensureAgent(img, options); err != nil {
 		return image.Image{}, err
@@ -337,22 +301,22 @@ func ensureAgent(img image.Image, options RunOptions) error {
 }
 
 func execRequest(img image.Image, options RunOptions, command []string) protocol.ExecRequest {
-	if len(command) == 0 && img.OCIConfig != nil {
-		command = append(command, img.OCIConfig.Config.Entrypoint...)
-		command = append(command, img.OCIConfig.Config.Cmd...)
+	if len(command) == 0 && img.Config.Process != nil {
+		command = append(command, img.Config.Process.Entrypoint...)
+		command = append(command, img.Config.Process.Cmd...)
 	}
 	if len(command) == 0 {
 		command = []string{"/bin/sh"}
 	}
 	request := protocol.ExecRequest{Command: command, User: options.User, Cwd: options.Cwd}
-	if img.OCIConfig != nil {
+	if img.Config.Process != nil {
 		if request.User == "" {
-			request.User = img.OCIConfig.Config.User
+			request.User = img.Config.Process.User
 		}
 		if request.Cwd == "" {
-			request.Cwd = img.OCIConfig.Config.WorkingDir
+			request.Cwd = img.Config.Process.WorkingDir
 		}
-		request.Environment = parseEnv(img.OCIConfig.Config.Env)
+		request.Environment = parseEnv(img.Config.Process.Env)
 	}
 	if request.Environment == nil {
 		request.Environment = map[string]string{}

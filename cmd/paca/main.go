@@ -1,7 +1,7 @@
 // Command paca is the portable Go implementation in progress.
 //
-// This first slice is the M1 foundation: image inspection and the OCI model.
-// VM lifecycle drivers are added in later milestones.
+// The image model is Paca-native: Pacafile definitions, Paca manifests and a
+// generic artifact store. VM lifecycle drivers are added in later milestones.
 package main
 
 import (
@@ -11,13 +11,16 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"rodent.software/paca/internal/agentbin"
+	"rodent.software/paca/internal/artifact"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
-	"rodent.software/paca/internal/oci"
+	"rodent.software/paca/internal/pacafile"
 )
 
 func main() {
@@ -30,6 +33,8 @@ func main() {
 		fmt.Println("paca dev (go)")
 	case "image":
 		imageCommand(os.Args[2:])
+	case "build":
+		buildCommand(os.Args[2:])
 	case "agent":
 		agentCommand(os.Args[2:])
 	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "__vmhost":
@@ -44,21 +49,22 @@ func main() {
 }
 
 func usage() {
-	fmt.Println(`paca — portable OCI VM runtime
+	fmt.Println(`paca — VM runtime for Paca artifacts
 
 Usage:
   paca version
   paca image list [--home <path>]
   paca image inspect <image> [--json] [--home <path>]
-  paca image resolve <reference> [--username <user> --password <pass>]
-  paca image pull <reference> [--name <name>] [--force] [--agent <path>] [--home <path>]
-  paca image push <image> [--to <reference>] [--home <path>]
   paca image commit <run> <image> [--force] [--home <path>]
   paca image prepare <image> [--agent <path>] [--password <password>] [--force]
   paca image store [--home <path>]
+  paca image save <image> [--to <reference>] [--home <path>]
+  paca image pull <reference> [--name <name>] [--force] [--home <path>]
+  paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>]
+  paca build -f Pacafile [--check] [--print-plan] [-t <reference>] [--home <path>] [--secret id=env:VAR]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
-  paca run <image|reference> [--name <name>] [--kernel <path>] [--initramfs <path>]
+  paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--user <user>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]...
@@ -75,6 +81,117 @@ Usage:
 This Go binary implements the image model, the Linux rootfs microVM (paca run
 on a KVM host), and the embedded guest agents. The macOS VZ lifecycle and
 Windows/HCS commands are still being ported.`)
+}
+
+func buildCommand(args []string) {
+	var (
+		file      = "Pacafile"
+		checkOnly bool
+		printPlan bool
+		tag       string
+		flagHome  string
+		secrets   = map[string]string{}
+	)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "-f" || args[i] == "--file":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("%s needs a path", args[i]))
+			}
+			i++
+			file = args[i]
+		case strings.HasPrefix(args[i], "--file="):
+			file = strings.TrimPrefix(args[i], "--file=")
+		case args[i] == "--check":
+			checkOnly = true
+		case args[i] == "--secret":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--secret needs id=source"))
+			}
+			i++
+			id, source, ok := strings.Cut(args[i], "=")
+			if !ok || id == "" || source == "" {
+				fail(fmt.Errorf("--secret needs id=source"))
+			}
+			secrets[id] = source
+		case strings.HasPrefix(args[i], "--secret="):
+			id, source, ok := strings.Cut(strings.TrimPrefix(args[i], "--secret="), "=")
+			if !ok || id == "" || source == "" {
+				fail(fmt.Errorf("--secret needs id=source"))
+			}
+			secrets[id] = source
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--home needs a path"))
+			}
+			i++
+			flagHome = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case args[i] == "--print-plan":
+			printPlan = true
+		case args[i] == "-t" || args[i] == "--tag":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("%s needs a reference", args[i]))
+			}
+			i++
+			tag = args[i]
+		case strings.HasPrefix(args[i], "--tag="):
+			tag = strings.TrimPrefix(args[i], "--tag=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			fail(fmt.Errorf("usage: paca build -f Pacafile [--check] [--print-plan] [-t <reference>] [--home <path>] [--secret id=env:VAR]"))
+		}
+	}
+	definition, err := pacafile.Load(file)
+	if err != nil {
+		fail(err)
+	}
+	if tag != "" {
+		definition.Spec.Output.Ref = tag
+		if err := pacafile.Validate(definition); err != nil {
+			fail(err)
+		}
+	}
+	hostOS, hostArch := pacafile.HostPlatform()
+	plan, err := pacafile.Resolve(definition, hostOS, hostArch)
+	if err != nil {
+		fail(err)
+	}
+	if checkOnly {
+		fmt.Printf("Pacafile %s is valid for %s/%s (%s)\n",
+			definition.Metadata.Name, definition.Spec.Platform.OS,
+			definition.Spec.Platform.Arch, plan.Backend)
+		return
+	}
+	if printPlan {
+		fmt.Printf("name       %s\n", definition.Metadata.Name)
+		fmt.Printf("platform   %s/%s\n", definition.Spec.Platform.OS, definition.Spec.Platform.Arch)
+		fmt.Printf("boot       %s\n", effectiveBoot(definition))
+		fmt.Printf("from       %s\n", definition.Spec.From.Image)
+		fmt.Printf("backend    %s\n", plan.Backend)
+		fmt.Printf("steps      %d\n", len(definition.Spec.Build.Steps))
+		fmt.Printf("output     %s\n", definition.Spec.Output.Ref)
+		return
+	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	if err := executeBuild(plan, dir, secrets, file+".lock"); err != nil {
+		fail(err)
+	}
+}
+
+func effectiveBoot(definition pacafile.File) string {
+	if definition.Spec.Platform.Boot != "" {
+		return definition.Spec.Platform.Boot
+	}
+	if definition.Spec.Platform.OS == "linux" {
+		return "rootfs"
+	}
+	return "disk"
 }
 
 func agentCommand(args []string) {
@@ -121,7 +238,7 @@ func agentCommand(args []string) {
 
 func imageCommand(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store>")
+		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store|save|pull|commit|prepare>")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -131,12 +248,12 @@ func imageCommand(args []string) {
 		imageInspect(args[1:])
 	case "store":
 		imageStore(args[1:])
-	case "resolve":
-		imageResolve(args[1:])
+	case "save":
+		imageSave(args[1:])
 	case "pull":
-		imagePull(args[1:])
-	case "push":
-		imagePush(args[1:])
+		imagePullLocal(args[1:])
+	case "import":
+		imageImport(args[1:])
 	case "commit":
 		imageCommitCommand(args[1:])
 	case "prepare":
@@ -264,77 +381,245 @@ func imageInspect(args []string) {
 	}
 }
 
-func imageResolve(args []string) {
+func imageImport(args []string) {
 	var (
-		username, password string
-		reference          string
+		options  image.ImportOptions
+		flagHome string
 	)
 	for i := 0; i < len(args); i++ {
+		take := func() (string, error) {
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("%s needs a value", args[i])
+			}
+			i++
+			return args[i], nil
+		}
 		switch {
-		case args[i] == "--username":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--username needs a value"))
+		case args[i] == "--home":
+			value, err := take()
+			if err != nil {
+				fail(err)
 			}
-			i++
-			username = args[i]
-		case strings.HasPrefix(args[i], "--username="):
-			username = strings.TrimPrefix(args[i], "--username=")
-		case args[i] == "--password":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--password needs a value"))
+			flagHome = value
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case args[i] == "--name":
+			value, err := take()
+			if err != nil {
+				fail(err)
 			}
-			i++
-			password = args[i]
-		case strings.HasPrefix(args[i], "--password="):
-			password = strings.TrimPrefix(args[i], "--password=")
+			options.Name = value
+		case strings.HasPrefix(args[i], "--name="):
+			options.Name = strings.TrimPrefix(args[i], "--name=")
+		case args[i] == "--os":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.OS = value
+		case strings.HasPrefix(args[i], "--os="):
+			options.OS = strings.TrimPrefix(args[i], "--os=")
+		case args[i] == "--arch":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.Arch = value
+		case strings.HasPrefix(args[i], "--arch="):
+			options.Arch = strings.TrimPrefix(args[i], "--arch=")
+		case args[i] == "--boot":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.Boot = value
+		case strings.HasPrefix(args[i], "--boot="):
+			options.Boot = strings.TrimPrefix(args[i], "--boot=")
+		case args[i] == "--disk-format":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.DiskFormat = value
+		case strings.HasPrefix(args[i], "--disk-format="):
+			options.DiskFormat = strings.TrimPrefix(args[i], "--disk-format=")
+		case args[i] == "--rootfs":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.RootfsDir = value
+		case strings.HasPrefix(args[i], "--rootfs="):
+			options.RootfsDir = strings.TrimPrefix(args[i], "--rootfs=")
+		case args[i] == "--rootfs-tar":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.RootfsTar = value
+		case strings.HasPrefix(args[i], "--rootfs-tar="):
+			options.RootfsTar = strings.TrimPrefix(args[i], "--rootfs-tar=")
+		case args[i] == "--disk":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.Disk = value
+		case strings.HasPrefix(args[i], "--disk="):
+			options.Disk = strings.TrimPrefix(args[i], "--disk=")
+		case args[i] == "--nvram":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.NVRAM = value
+		case strings.HasPrefix(args[i], "--nvram="):
+			options.NVRAM = strings.TrimPrefix(args[i], "--nvram=")
+		case args[i] == "--cpu":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.CPUCount, err = strconv.Atoi(value)
+			if err != nil {
+				fail(err)
+			}
+		case strings.HasPrefix(args[i], "--cpu="):
+			value, err := strconv.Atoi(strings.TrimPrefix(args[i], "--cpu="))
+			if err != nil {
+				fail(err)
+			}
+			options.CPUCount = value
+		case args[i] == "--memory":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.MemoryMiB, err = strconv.Atoi(value)
+			if err != nil {
+				fail(err)
+			}
+		case strings.HasPrefix(args[i], "--memory="):
+			value, err := strconv.Atoi(strings.TrimPrefix(args[i], "--memory="))
+			if err != nil {
+				fail(err)
+			}
+			options.MemoryMiB = value
+		case args[i] == "--ecid":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.ECID = value
+		case strings.HasPrefix(args[i], "--ecid="):
+			options.ECID = strings.TrimPrefix(args[i], "--ecid=")
+		case args[i] == "--hardware-model":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.HardwareModel = value
+		case strings.HasPrefix(args[i], "--hardware-model="):
+			options.HardwareModel = strings.TrimPrefix(args[i], "--hardware-model=")
+		case args[i] == "--machine-identifier":
+			value, err := take()
+			if err != nil {
+				fail(err)
+			}
+			options.MachineIdentifier = value
+		case strings.HasPrefix(args[i], "--machine-identifier="):
+			options.MachineIdentifier = strings.TrimPrefix(args[i], "--machine-identifier=")
+		case args[i] == "--force":
+			options.Force = true
 		case strings.HasPrefix(args[i], "-"):
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
-			if reference != "" {
-				fail(fmt.Errorf("usage: paca image resolve <reference>"))
+			if options.Name != "" {
+				fail(fmt.Errorf("usage: paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>)"))
 			}
-			reference = args[i]
+			options.Name = args[i]
 		}
 	}
-	if reference == "" {
-		fmt.Fprintln(os.Stderr, "usage: paca image resolve <reference> [--username <user> --password <pass>]")
-		os.Exit(2)
+	if options.Name == "" {
+		fail(fmt.Errorf("usage: paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>)"))
 	}
-	ref, err := oci.ParseReference(reference)
+	dir, err := homeDir(flagHome)
 	if err != nil {
 		fail(err)
 	}
-	credentials, err := oci.LoadCredentials(ref.Registry, username, password, nil)
+	img, err := image.Import(dir, options)
 	if err != nil {
 		fail(err)
 	}
-	client := oci.NewRegistryClient(ref, credentials)
-	resolved, err := client.Resolve(context.Background())
-	if err != nil {
-		fail(err)
-	}
-	fmt.Printf("reference  %s\n", resolved.Reference)
-	if resolved.Platform != nil {
-		fmt.Printf("platform   %s\n", resolved.Platform)
-	}
-	fmt.Printf("manifest   %s (%s)\n", resolved.Digest, resolved.MediaType)
-	if resolved.IndexDigest != nil {
-		fmt.Printf("index      %s\n", resolved.IndexDigest)
-	}
-	if resolved.Manifest.Config != nil {
-		fmt.Printf("config     %s (%s, %d bytes)\n", resolved.Manifest.Config.Digest,
-			resolved.Manifest.Config.MediaType, resolved.Manifest.Config.Size)
-	}
-	for index, layer := range resolved.Manifest.Layers {
-		fmt.Printf("layer %-3d  %s (%s, %d bytes)\n", index, layer.Digest,
-			layer.MediaType, layer.Size)
-	}
+	fmt.Printf("imported %s at %s\n", img.Name, img.Dir)
 }
 
-func imagePull(args []string) {
+func imageSave(args []string) {
 	var (
-		name, flagHome, username, password, reference, agentPath string
-		force                                                    bool
+		imageName, to, flagHome string
+	)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--to":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--to needs a reference"))
+			}
+			i++
+			to = args[i]
+		case strings.HasPrefix(args[i], "--to="):
+			to = strings.TrimPrefix(args[i], "--to=")
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--home needs a path"))
+			}
+			i++
+			flagHome = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			if imageName != "" {
+				fail(fmt.Errorf("usage: paca image save <image> [--to <reference>]"))
+			}
+			imageName = args[i]
+		}
+	}
+	if imageName == "" {
+		fail(fmt.Errorf("usage: paca image save <image> [--to <reference>]"))
+	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	img, err := image.Load(home.ImageDir(dir, imageName))
+	if err != nil {
+		fail(err)
+	}
+	if to == "" {
+		to = "paca://local/" + imageName + ":latest"
+	}
+	ref, err := artifact.ParseReference(to)
+	if err != nil {
+		fail(err)
+	}
+	store, err := artifact.NewLocalStore(home.Store(dir))
+	if err != nil {
+		fail(err)
+	}
+	digest, err := image.Save(context.Background(), img, ref, store, func(message string) {
+		fmt.Fprintln(os.Stderr, message)
+	})
+	if err != nil {
+		fail(err)
+	}
+	fmt.Printf("saved %s as %s\n", img.Name, digest)
+}
+
+func imagePullLocal(args []string) {
+	var (
+		reference, name, flagHome string
+		force                     bool
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -354,30 +639,6 @@ func imagePull(args []string) {
 			flagHome = args[i]
 		case strings.HasPrefix(args[i], "--home="):
 			flagHome = strings.TrimPrefix(args[i], "--home=")
-		case args[i] == "--username":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--username needs a value"))
-			}
-			i++
-			username = args[i]
-		case strings.HasPrefix(args[i], "--username="):
-			username = strings.TrimPrefix(args[i], "--username=")
-		case args[i] == "--password":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--password needs a value"))
-			}
-			i++
-			password = args[i]
-		case strings.HasPrefix(args[i], "--password="):
-			password = strings.TrimPrefix(args[i], "--password=")
-		case args[i] == "--agent":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--agent needs a path"))
-			}
-			i++
-			agentPath = args[i]
-		case strings.HasPrefix(args[i], "--agent="):
-			agentPath = strings.TrimPrefix(args[i], "--agent=")
 		case args[i] == "--force":
 			force = true
 		case strings.HasPrefix(args[i], "-"):
@@ -390,132 +651,38 @@ func imagePull(args []string) {
 		}
 	}
 	if reference == "" {
-		fmt.Fprintln(os.Stderr, "usage: paca image pull <reference> [--name <name>] [--force] [--agent <path>]")
-		os.Exit(2)
+		fail(fmt.Errorf("usage: paca image pull <reference> [--name <name>] [--force]"))
 	}
-	ref, err := oci.ParseReference(reference)
+	ref, err := artifact.ParseReference(reference)
 	if err != nil {
 		fail(err)
+	}
+	if name == "" {
+		name = path.Base(ref.Name)
+	}
+	if name == "" || name == "." || name == "/" {
+		fail(fmt.Errorf("cannot derive a local image name from %s", reference))
 	}
 	dir, err := homeDir(flagHome)
 	if err != nil {
 		fail(err)
 	}
-	credentials, err := oci.LoadCredentials(ref.Registry, username, password, nil)
+	store, err := artifact.NewLocalStore(home.Store(dir))
 	if err != nil {
 		fail(err)
 	}
-	var agent []byte
-	if agentPath != "" {
-		agent, err = os.ReadFile(agentPath)
-		if err != nil {
-			fail(err)
-		}
-	} else {
-		agent, _ = agentbin.Linux().Binary()
-	}
-	fmt.Fprintf(os.Stderr, "resolving %s\n", ref)
-	img, err := image.Pull(context.Background(), dir, reference, image.PullOptions{
-		Name: name, Force: force, Credentials: credentials, Agent: agent,
-		Log: func(message string) { fmt.Fprintln(os.Stderr, message) },
-	})
+	manifest, err := store.Resolve(context.Background(), ref)
 	if err != nil {
 		fail(err)
 	}
-	if img.IsRootfs() && !img.Prepared() {
-		fmt.Fprintln(os.Stderr, "warning: no Linux agent was embedded or passed with --agent; `paca run` will need one")
-	}
-	fmt.Printf("pulled %s as %s\n", img.Source.Digest, img.Name)
-}
-
-func imagePush(args []string) {
-	var (
-		imageName, to, flagHome, username, password string
-	)
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--to":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--to needs a reference"))
-			}
-			i++
-			to = args[i]
-		case strings.HasPrefix(args[i], "--to="):
-			to = strings.TrimPrefix(args[i], "--to=")
-		case args[i] == "--home":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--home needs a value"))
-			}
-			i++
-			flagHome = args[i]
-		case strings.HasPrefix(args[i], "--home="):
-			flagHome = strings.TrimPrefix(args[i], "--home=")
-		case args[i] == "--username":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--username needs a value"))
-			}
-			i++
-			username = args[i]
-		case strings.HasPrefix(args[i], "--username="):
-			username = strings.TrimPrefix(args[i], "--username=")
-		case args[i] == "--password":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--password needs a value"))
-			}
-			i++
-			password = args[i]
-		case strings.HasPrefix(args[i], "--password="):
-			password = strings.TrimPrefix(args[i], "--password=")
-		case strings.HasPrefix(args[i], "-"):
-			fail(fmt.Errorf("unknown option %q", args[i]))
-		default:
-			if imageName != "" {
-				fail(fmt.Errorf("usage: paca image push <image> [--to <reference>]"))
-			}
-			imageName = args[i]
-		}
-	}
-	if imageName == "" {
-		fmt.Fprintln(os.Stderr, "usage: paca image push <image> [--to <reference>]")
-		os.Exit(2)
-	}
-	dir, err := homeDir(flagHome)
-	if err != nil {
-		fail(err)
-	}
-	img, err := image.Load(home.ImageDir(dir, imageName))
-	if err != nil {
-		fail(err)
-	}
-	reference := to
-	if reference == "" {
-		if img.Source == nil || img.Source.Reference == "" {
-			fail(fmt.Errorf("image %s has no source reference; use --to", imageName))
-		}
-		reference = img.Source.Reference
-	}
-	ref, err := oci.ParseReference(reference)
-	if err != nil {
-		fail(err)
-	}
-	credentials, err := oci.LoadCredentials(ref.Registry, username, password, nil)
-	if err != nil {
-		fail(err)
-	}
-	store, err := oci.NewContentStore(home.Store(dir))
-	if err != nil {
-		fail(err)
-	}
-	client := oci.NewRegistryClient(ref, credentials)
-	fmt.Fprintf(os.Stderr, "pushing %s -> %s\n", imageName, ref)
-	outcome, err := image.Push(context.Background(), img, ref, store, client, func(message string) {
+	target := home.ImageDir(dir, name)
+	source, err := image.Materialize(context.Background(), manifest, name, target, force, store, func(message string) {
 		fmt.Fprintln(os.Stderr, message)
 	})
 	if err != nil {
 		fail(err)
 	}
-	fmt.Printf("pushed %s@%s (%d uploaded, %d already present, %d bytes)\n",
-		ref, outcome.Digest, outcome.Uploaded, outcome.Skipped, outcome.Bytes)
+	fmt.Printf("pulled %s as %s (%s)\n", source.Digest, name, source.Directory)
 }
 
 func imageStore(args []string) {

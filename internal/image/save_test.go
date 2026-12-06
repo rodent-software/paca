@@ -1,0 +1,92 @@
+package image
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"rodent.software/paca/internal/artifact"
+)
+
+func TestSaveAndMaterializeRootfs(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "source")
+	if err := os.MkdirAll(filepath.Join(dir, "rootfs", "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs","cpuCount":2,"memorySize":536870912,"macAddress":"02:00:00:00:00:01"}`)
+	write(t, filepath.Join(dir, "rootfs", "etc", "os-release"), "Paca")
+	img, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := artifact.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := artifact.ParseReference("paca://example/test:latest")
+	digest, err := Save(ctx, img, ref, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := store.Resolve(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Digest != digest {
+		t.Fatalf("resolved = %s, want %s", resolved.Digest, digest)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Materialize(ctx, resolved, "out", out, false, store, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "rootfs", "etc", "os-release"))
+	if err != nil || string(data) != "Paca" {
+		t.Fatalf("rootfs = %q, %v", data, err)
+	}
+}
+
+func TestSaveAndMaterializeDisk(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "source")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"os":"macos","arch":"arm64","boot":"disk","diskFormat":"raw","cpuCount":2,"memorySize":4294967296,"macAddress":"02:00:00:00:00:01"}`)
+	write(t, filepath.Join(dir, "disk.img"), "disk")
+	write(t, filepath.Join(dir, "nvram.bin"), "nvram")
+	write(t, filepath.Join(dir, "agent.json"), `{"protocolVersion":1,"port":1024,"guestOS":"darwin"}`)
+	img, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := artifact.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := artifact.ParseReference("paca://example/mac:latest")
+	if _, err := Save(ctx, img, ref, store, nil); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := store.Resolve(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Materialize(ctx, resolved, "out", out, false, store, nil); err != nil {
+		t.Fatal(err)
+	}
+	disk, err := os.ReadFile(filepath.Join(out, "disk.img"))
+	if err != nil || string(disk) != "disk" {
+		t.Fatalf("disk = %q, %v", disk, err)
+	}
+	nvram, err := os.ReadFile(filepath.Join(out, "nvram.bin"))
+	if err != nil || string(nvram) != "nvram" {
+		t.Fatalf("nvram = %q, %v", nvram, err)
+	}
+	agent, err := os.ReadFile(filepath.Join(out, "agent.json"))
+	if err != nil || string(agent) != `{"protocolVersion":1,"port":1024,"guestOS":"darwin"}` {
+		t.Fatalf("agent = %q, %v", agent, err)
+	}
+}

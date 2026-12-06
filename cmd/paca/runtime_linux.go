@@ -328,8 +328,39 @@ func imagePrepareCommand(args []string) {
 	fmt.Printf("prepared %s with the Linux agent\n", name)
 }
 
-func imageCommitCommand(_ []string) {
-	fail(errors.New("image commit is not implemented on Linux yet"))
+func imageCommitCommand(args []string) {
+	var homePath string
+	var force bool
+	var values []string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--force":
+			force = true
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(errors.New("--home needs a value"))
+			}
+			i++
+			homePath = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			homePath = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			values = append(values, args[i])
+		}
+	}
+	if len(values) != 2 {
+		fail(errors.New("usage: paca image commit <run> <image> [--force]"))
+	}
+	dir, err := homeDir(homePath)
+	if err != nil {
+		fail(err)
+	}
+	if err := runtime.Commit(dir, values[0], values[1], force); err != nil {
+		fail(err)
+	}
+	fmt.Printf("committed %s to image %s\n", values[0], values[1])
 }
 
 func createCommand(args []string) error {

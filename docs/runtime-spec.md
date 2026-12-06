@@ -1,14 +1,13 @@
-# Paca's OCI contract
+# Paca's runc-compatible surface
 
-Paca started as an OCI **image** runtime: manifests and blobs are the native
-artifact, pinned by digest, and `paca image pull` / `paca run` use them. That
-does not change.
+Paca images are Paca artifacts, not OCI images. This document describes the
+separate, optional command surface that maps a practical subset of the OCI
+**runtime-spec** verbs onto a macOS guest. It is not runc and it does not make
+Paca image-compatible with Docker or Podman.
 
-R4 adds something narrower: a practical subset of the OCI **runtime-spec**
-command surface, mapped onto a macOS guest. It is not runc. There are no
-namespaces, cgroups, pivot_root, capabilities or seccomp on macOS, so the
-contract is a documented translation, not a port. Callers that need those
-guarantees should not use this surface.
+There are no namespaces, cgroups, pivot_root, capabilities or seccomp on macOS,
+so the contract is a documented translation, not a port. Callers that need
+those guarantees should not use this surface.
 
 ## Commands
 

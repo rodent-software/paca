@@ -2,7 +2,7 @@
 
 // Command paca-init is the product guest init. It runs as PID 1 from Paca's
 // initramfs, loads the virtio-vsock and virtio-fs modules, mounts the shared
-// OCI rootfs, chroots into it, and execs the rootfs's paca-agent.
+// Paca rootfs, chroots into it, and execs the rootfs's paca-agent.
 package main
 
 import (
@@ -200,7 +200,7 @@ func mountShare(tag string, readOnly bool) (string, error) {
 }
 
 // mountOverlay builds the writable root the guest sees. The lower layer is the
-// read-only OCI image; the upper layer is tmpfs and disappears with the VM.
+// read-only Paca image; the upper layer is tmpfs and disappears with the VM.
 func mountOverlay(lower string, scratch bool) (string, error) {
 	const base = "/paca-overlay"
 	upper := filepath.Join(base, "upper")

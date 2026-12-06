@@ -9,7 +9,7 @@ starts after that.
 
 Paca is a microVM runtime whose overhead is small enough that a VM is chosen
 for isolation instead of avoided for speed. The unit of work is one ephemeral
-virtual machine per workload: pull an OCI image, boot, run a command, stream
+virtual machine per workload: load a Paca artifact, boot, run a command, stream
 its I/O, propagate its exit status, destroy the VM.
 
 Kata Containers is the reference point for that trade-off. Paca keeps Kata's
@@ -130,8 +130,7 @@ either.
 
 This is the Kata model and the reason Linux can be container-fast:
 
-- a stock OCI image is pulled and unpacked on the host, with no conversion and
-  no full distro disk;
+- a Paca rootfs image is materialized on the host, with no full distro disk;
 - the guest boots directly into a small Paca kernel plus initramfs containing
   the agent, not a general-purpose init;
 - the host rootfs is shared read-only over virtio-fs (or an equivalent shared
@@ -151,8 +150,9 @@ available for isolated or non-shared workloads.
 
 ### 2. Disk VM (macOS and Windows)
 
-A full installed OS lives in a disk image: raw disk plus NVRAM on macOS (Tart
-media types are kept for image compatibility), VHDX on Windows. Boot is
+A full installed OS lives in a disk image: raw disk plus NVRAM on macOS,
+VHDX on Windows. Paca artifacts carry the disk and NVRAM; there are no Tart
+media types. Boot is
 firmware, kernel and userland, so the fast path is:
 
 - a sealed base image that is never written to;
@@ -161,8 +161,8 @@ firmware, kernel and userland, so the fast path is:
   interactive path;
 - copy-in/copy-out over the agent, or opt-in shares, for the job tree.
 
-`image prepare` and `image commit` stay backend-specific. The OCI envelope stays
-portable; the disk payload is platform-specific.
+`image prepare` and `image commit` stay backend-specific. The Paca artifact
+envelope is portable; the disk payload is platform-specific.
 
 ## Architecture consequences
 
@@ -184,10 +184,10 @@ portable; the disk payload is platform-specific.
 
 ## Relationship to the existing plans
 
-- **Tart parity** ([tart-parity.md](tart-parity.md)) is still a requirement.
-  Vole's macOS backend is the first customer and the macOS column must keep
-  working. It is no longer the definition of the product.
-- **The OCI image contract** ([oci-contract.md](oci-contract.md)) is unchanged.
+- **Tart parity** is retired as an image contract. Vole's macOS backend is the
+  first customer, but it must use Paca-native base images; [tart-parity.md](tart-parity.md)
+  records the historical target only.
+- **The OCI image contract is removed.** Paca artifacts are the image contract.
   The runc-compatible verbs remain a macOS compatibility extra and are not the
   microVM product surface.
 - **Performance measurement** is recorded with each spike today; the Go
@@ -200,8 +200,9 @@ portable; the disk payload is platform-specific.
 - Hosting GUI applications; guests are headless. WindowServer/graphics is out
   of scope until a workload requires it.
 - Nested virtualization.
-- Building images from Dockerfiles/Containerfiles. Paca pulls, prepares and
-  commits images; it is not a builder.
+- OCI import or export, Docker/Podman compatibility, or Tart image media types.
+- Building images from Dockerfiles/Containerfiles. Paca builds Paca artifacts
+  from Pacafiles; it is not a Dockerfile builder.
 - Running macOS guests on non-Apple hardware.
 - Emulating one guest OS's shell, paths or signals inside another. A caller
   selects the guest OS it targets; a macOS step is not translated to
@@ -216,7 +217,7 @@ microVM track is additive.
 | | Phase | Exit criterion | Status |
 |---|---|---|---|
 | S0 | Accept this scope; spike the Linux VMM ([runbook](spikes/linux-kvm.md)) | Firecracker, Cloud Hypervisor and QEMU scored on guest coverage, virtio-fs, firmware/vTPM and snapshot; one engine chosen; Linux guest boots to an agent command on KVM | met: CH chosen |
-| S1 | Linux host, Linux guest, rootfs microVM | A stock OCI image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
+| S1 | Linux host, Linux guest, rootfs microVM | A Paca rootfs image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core, measured before the Paca-artifact migration): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
 | S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | in progress: Go/VZ path, restore next |
 | S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | planned |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | planned |

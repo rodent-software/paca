@@ -10,7 +10,7 @@ import (
 )
 
 func TestExecRequestUsesImageDefaults(t *testing.T) {
-	img := image.Image{OCIConfig: &image.OCIConfig{Config: image.OCIProcess{
+	img := image.Image{Config: image.Config{Process: &image.Process{
 		Env:        []string{"PATH=/bin", "HOME=/root"},
 		Entrypoint: []string{"/usr/bin/python"},
 		Cmd:        []string{"-V"},
@@ -30,7 +30,7 @@ func TestExecRequestUsesImageDefaults(t *testing.T) {
 }
 
 func TestExecRequestOverridesAndCommand(t *testing.T) {
-	img := image.Image{OCIConfig: &image.OCIConfig{Config: image.OCIProcess{
+	img := image.Image{Config: image.Config{Process: &image.Process{
 		Env:  []string{"PATH=/bin", "FOO=image"},
 		User: "root",
 	}}}

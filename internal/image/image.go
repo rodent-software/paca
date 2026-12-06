@@ -10,32 +10,17 @@ import (
 	"sort"
 	"time"
 
-	"rodent.software/paca/internal/oci"
+	"rodent.software/paca/internal/artifact"
 )
 
-// Config is the Tart-compatible VM configuration stored as config.json.
-type Config struct {
-	Version           int      `json:"version,omitempty"`
-	OS                string   `json:"os"`
-	Arch              string   `json:"arch,omitempty"`
-	CPUCount          int      `json:"cpuCount"`
-	CPUCountMin       int      `json:"cpuCountMin,omitempty"`
-	MemorySize        uint64   `json:"memorySize"`
-	MemorySizeMin     uint64   `json:"memorySizeMin,omitempty"`
-	MACAddress        string   `json:"macAddress"`
-	Display           *Display `json:"display,omitempty"`
-	DiskFormat        string   `json:"diskFormat,omitempty"`
-	ECID              string   `json:"ecid,omitempty"`
-	HardwareModel     string   `json:"hardwareModel,omitempty"`
-	MachineIdentifier string   `json:"machineIdentifier,omitempty"`
-}
+// Config is the Paca VM configuration stored as config.json.
+type Config = artifact.Config
 
-type Display struct {
-	Width  int `json:"width"`
-	Height int `json:"height"`
-}
+// Display is part of the local VM configuration.
+type Display = artifact.Display
 
-func (c Config) IsMacOS() bool { return c.OS == "darwin" }
+// Process is the Paca process default stored in the image config.
+type Process = artifact.Process
 
 // AgentMarker is written by `paca image prepare`.
 type AgentMarker struct {
@@ -47,7 +32,7 @@ type AgentMarker struct {
 	GuestOS         string `json:"guestOS"`
 }
 
-// Source is the provenance written by the OCI assembler.
+// Source is the provenance written when an image is materialized.
 type Source struct {
 	Name             string `json:"name"`
 	Reference        string `json:"reference"`
@@ -66,8 +51,7 @@ type Image struct {
 	Config        Config
 	Agent         *AgentMarker
 	Source        *Source
-	OCIConfig     *OCIConfig
-	Manifest      *oci.Manifest
+	Manifest      *artifact.Manifest
 	ManifestBytes []byte
 }
 
@@ -75,13 +59,14 @@ type Image struct {
 func (i Image) Prepared() bool { return i.Agent != nil }
 
 // GuestPlatform is the image's guest platform.
-func (i Image) GuestPlatform() oci.Platform {
-	return oci.Platform{OS: i.Config.OS, Architecture: i.Config.Arch}
+func (i Image) GuestPlatform() artifact.Platform {
+	return artifact.Platform{OS: i.Config.OS, Arch: i.Config.Arch}
 }
 
 // IsRootfs reports whether the image is a Linux rootfs tree rather than a disk.
 func (i Image) IsRootfs() bool {
-	return i.Config.OS == "linux" && (i.Config.DiskFormat == "rootfs" || i.Config.DiskFormat == "")
+	return i.Config.OS == "linux" && (i.Config.Boot == "rootfs" || i.Config.DiskFormat == "rootfs" ||
+		(i.Config.Boot == "" && i.Config.DiskFormat == ""))
 }
 
 // RootfsPath returns the shared rootfs directory for a Linux image.
@@ -101,7 +86,7 @@ func (i Image) DiskPath() string {
 
 // Load reads an image directory. A missing manifest or agent is not an error;
 // callers use Prepared and Source to distinguish local prepared images from
-// freshly assembled ones.
+// freshly materialized ones.
 func Load(dir string) (Image, error) {
 	absolute, err := filepath.Abs(dir)
 	if err != nil {
@@ -133,18 +118,9 @@ func Load(dir string) (Image, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Image{}, err
 	}
-	if data, err := os.ReadFile(filepath.Join(absolute, "oci-config.json")); err == nil {
-		var config OCIConfig
-		if err := json.Unmarshal(data, &config); err != nil {
-			return Image{}, fmt.Errorf("%s: oci-config.json: %w", absolute, err)
-		}
-		image.OCIConfig = &config
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Image{}, err
-	}
 	if data, err := os.ReadFile(filepath.Join(absolute, "manifest.json")); err == nil {
-		var manifest oci.Manifest
-		if err := json.Unmarshal(data, &manifest); err != nil {
+		manifest, err := artifact.ParseManifest(data)
+		if err != nil {
 			return Image{}, fmt.Errorf("%s: manifest.json: %w", absolute, err)
 		}
 		image.Manifest = &manifest
@@ -172,7 +148,7 @@ func List(home string) ([]Image, error) {
 		}
 		image, err := Load(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			// A directory without config.json is not an image Paca assembled.
+			// A directory without config.json is not a Paca image.
 			continue
 		}
 		images = append(images, image)
@@ -183,22 +159,22 @@ func List(home string) ([]Image, error) {
 
 // Summary is the JSON shape `paca image inspect --json` exposes.
 type Summary struct {
-	Name          string        `json:"name"`
-	Reference     string        `json:"reference,omitempty"`
-	Digest        string        `json:"digest,omitempty"`
-	OS            string        `json:"os"`
-	Arch          string        `json:"arch"`
-	Driver        string        `json:"driver"`
-	DiskFormat    string        `json:"diskFormat"`
-	DiskBytes     int64         `json:"diskBytes"`
-	NVRAMBytes    int64         `json:"nvramBytes,omitempty"`
-	Prepared      bool          `json:"prepared"`
-	AgentPort     uint32        `json:"agentPort,omitempty"`
-	AgentProtocol int           `json:"agentProtocol,omitempty"`
-	InstalledAt   string        `json:"installedAt,omitempty"`
-	AssembledAt   string        `json:"assembledAt,omitempty"`
-	Chunks        int           `json:"chunks,omitempty"`
-	Manifest      *oci.Manifest `json:"manifest,omitempty"`
+	Name          string             `json:"name"`
+	Reference     string             `json:"reference,omitempty"`
+	Digest        string             `json:"digest,omitempty"`
+	OS            string             `json:"os"`
+	Arch          string             `json:"arch"`
+	Driver        string             `json:"driver"`
+	DiskFormat    string             `json:"diskFormat"`
+	DiskBytes     int64              `json:"diskBytes"`
+	NVRAMBytes    int64              `json:"nvramBytes,omitempty"`
+	Prepared      bool               `json:"prepared"`
+	AgentPort     uint32             `json:"agentPort,omitempty"`
+	AgentProtocol int                `json:"agentProtocol,omitempty"`
+	InstalledAt   string             `json:"installedAt,omitempty"`
+	AssembledAt   string             `json:"assembledAt,omitempty"`
+	Chunks        int                `json:"chunks,omitempty"`
+	Manifest      *artifact.Manifest `json:"manifest,omitempty"`
 }
 
 // Driver returns the hypervisor driver name for this guest OS.
