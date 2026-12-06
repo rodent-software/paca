@@ -27,6 +27,15 @@ func FromBytes(data []byte) Digest {
 	return Digest("sha256:" + hex.EncodeToString(sum[:]))
 }
 
+// FromReader returns the digest of everything read from r.
+func FromReader(r io.Reader) (Digest, error) {
+	hash := sha256.New()
+	if _, err := io.Copy(hash, r); err != nil {
+		return "", err
+	}
+	return Digest("sha256:" + hex.EncodeToString(hash.Sum(nil))), nil
+}
+
 // ParseDigest validates and returns a digest.
 func ParseDigest(value string) (Digest, error) {
 	const prefix = "sha256:"
@@ -63,13 +72,15 @@ func (e MismatchError) Error() string {
 type MediaType string
 
 const (
-	MediaTypeManifest    MediaType = "application/vnd.paca.image.v1+json"
-	MediaTypeConfig      MediaType = "application/vnd.paca.config.v1+json"
-	MediaTypeRootfsLayer MediaType = "application/vnd.paca.rootfs.layer.v1.tar+gzip"
-	MediaTypeDiskChunk   MediaType = "application/vnd.paca.disk.chunk.v1"
-	MediaTypeNVRAM       MediaType = "application/vnd.paca.nvram.v1"
-	MediaTypeAgent       MediaType = "application/vnd.paca.agent.v1+json"
-	MediaTypeVHDXChunk   MediaType = "application/vnd.paca.vhdx.chunk.v1"
+	MediaTypeManifest          MediaType = "application/vnd.paca.image.v1+json"
+	MediaTypeConfig            MediaType = "application/vnd.paca.config.v1+json"
+	MediaTypeRootfsLayer       MediaType = "application/vnd.paca.rootfs.layer.v1.tar+gzip"
+	MediaTypeRootfsIncremental MediaType = "application/vnd.paca.rootfs.incremental.v1.tar+gzip"
+	MediaTypeCacheSnar         MediaType = "application/vnd.paca.cache.snar"
+	MediaTypeDiskChunk         MediaType = "application/vnd.paca.disk.chunk.v1"
+	MediaTypeNVRAM             MediaType = "application/vnd.paca.nvram.v1"
+	MediaTypeAgent             MediaType = "application/vnd.paca.agent.v1+json"
+	MediaTypeVHDXChunk         MediaType = "application/vnd.paca.vhdx.chunk.v1"
 )
 
 const (
@@ -79,6 +90,9 @@ const (
 	AnnotationDiskSize           = "org.paca.disk-size"
 	AnnotationUncompressedSize   = "org.paca.uncompressed-size"
 	AnnotationUncompressedDigest = "org.paca.uncompressed-digest"
+	AnnotationSnapshotKind       = "org.paca.snapshot.kind"
+	AnnotationSnapshotParent     = "org.paca.snapshot.parent"
+	AnnotationSnapshotSnar       = "org.paca.snapshot.snar"
 )
 
 const (

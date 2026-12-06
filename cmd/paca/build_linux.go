@@ -67,10 +67,9 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		})
 	}
 
-	snapshotter := cache.ArtifactSnapshotter{
+	snapshotter := cache.IncrementalRootfsSnapshotter{
 		Store: store,
-		Ref:   artifact.Reference{Scheme: "paca", Name: "cache/snapshot"},
-		Name:  "cache-snapshot",
+		Ref:   artifact.Reference{Scheme: "paca", Name: "cache/rootfs"},
 	}
 	var index cache.Store
 	if cacheEnabled {
@@ -122,7 +121,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 			}
 			dir = home.RunDir(homeDir, runName)
 		}
-		return snapshotter.Snapshot(ctx, dir)
+		return snapshotter.SnapshotChild(ctx, dir, parent)
 	}
 
 	for index, step := range plan.File.Spec.Build.Steps {

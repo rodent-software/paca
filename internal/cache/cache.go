@@ -73,6 +73,12 @@ type Snapshotter interface {
 	Restore(ctx context.Context, snapshot artifact.Digest, runDir string) error
 }
 
+// ParentSnapshotter is an optional specialization for stores that can produce
+// an incremental child snapshot from a known parent state.
+type ParentSnapshotter interface {
+	SnapshotChild(ctx context.Context, runDir string, parent artifact.Digest) (artifact.Digest, error)
+}
+
 // LocalStore is a filesystem-backed cache index. Snapshot bytes remain in the
 // artifact store; this only stores small JSON entries under <root>/keys.
 type LocalStore struct {
@@ -197,7 +203,13 @@ func (c StepCache) Save(ctx context.Context, key Key, runDir string, metadata ma
 	if c.Store == nil || c.Snapshots == nil {
 		return Entry{}, errors.New("step cache needs a store and snapshotter")
 	}
-	snapshot, err := c.Snapshots.Snapshot(ctx, runDir)
+	var snapshot artifact.Digest
+	var err error
+	if parent, ok := c.Snapshots.(ParentSnapshotter); ok {
+		snapshot, err = parent.SnapshotChild(ctx, runDir, key.Parent)
+	} else {
+		snapshot, err = c.Snapshots.Snapshot(ctx, runDir)
+	}
 	if err != nil {
 		return Entry{}, err
 	}
