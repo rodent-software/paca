@@ -3,7 +3,7 @@
 #
 # The Alpine virt kernel and modules come from a container so the host does not
 # need kernel headers, flex or bison. The product initramfs is built by
-# Scripts/build-linux-initramfs.sh and contains only paca-init, the guest agent
+# scripts/build-linux-initramfs.sh and contains only paca-init, the guest agent
 # and the modules; the rootfs supplies the shell and userland.
 set -eu
 
@@ -51,8 +51,8 @@ mkdir -p "$out/modules"
 docker cp "$build_container:/lib/modules/$kver" "$out/modules/$kver"
 
 # --- product initramfs and scratch disk ------------------------------------
-"$root/Scripts/build-linux-initramfs.sh"
-"$root/Scripts/build-linux-scratch.sh"
+"$root/scripts/build-linux-initramfs.sh"
+"$root/scripts/build-linux-scratch.sh"
 
 echo
 echo "guest assets:"

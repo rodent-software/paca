@@ -10,13 +10,13 @@ home=${PACA_HOME:-"$HOME/.paca"}
 src=${PACA_LINUX_GUEST_DIR:-"$root/.build/linux-guest"}
 
 if [ ! -f "$src/paca-initramfs.cpio.gz" ] || [ ! -f "$src/paca-initramfs-net.cpio.gz" ]; then
-	"$root/Scripts/build-linux-initramfs.sh"
+	"$root/scripts/build-linux-initramfs.sh"
 fi
 if [ ! -s "$src/scratch.ext4" ]; then
-	"$root/Scripts/build-linux-scratch.sh"
+	"$root/scripts/build-linux-scratch.sh"
 fi
 if [ ! -f "$src/vmlinuz" ]; then
-	echo "missing $src/vmlinuz; run Scripts/build-linux-guest.sh first" >&2
+	echo "missing $src/vmlinuz; run scripts/build-linux-guest.sh first" >&2
 	exit 2
 fi
 

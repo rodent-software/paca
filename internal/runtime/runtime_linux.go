@@ -294,7 +294,7 @@ func ensureAgent(img image.Image, options RunOptions) error {
 	} else {
 		agent, err = agentbin.Linux().Binary()
 		if err != nil {
-			return fmt.Errorf("no embedded Linux agent: %w; run Scripts/build-agents.sh or pass --agent", err)
+			return fmt.Errorf("no embedded Linux agent: %w; run scripts/build-agents.sh or pass --agent", err)
 		}
 	}
 	return image.InstallLinuxAgent(img.Dir, agent, image.LinuxAgentPort)
@@ -369,7 +369,7 @@ func cloneScratch(homeDir, destination string) error {
 		template = filepath.Join(homeDir, "assets", "linux", "scratch.ext4")
 	}
 	if _, err := os.Stat(template); err != nil {
-		return fmt.Errorf("scratch template %s: %w (run Scripts/install-linux-assets.sh)", template, err)
+		return fmt.Errorf("scratch template %s: %w (run scripts/install-linux-assets.sh)", template, err)
 	}
 	attempts := [][]string{
 		{"--reflink=auto", "--sparse=always", template, destination},

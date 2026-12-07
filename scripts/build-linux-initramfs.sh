@@ -16,7 +16,7 @@ for tool in go cpio gzip find; do
 	}
 done
 if [ ! -d "$out/modules" ]; then
-	echo "missing $out/modules; run Scripts/build-linux-guest.sh first" >&2
+	echo "missing $out/modules; run scripts/build-linux-guest.sh first" >&2
 	exit 2
 fi
 kver=$(find "$out/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | head -n 1)

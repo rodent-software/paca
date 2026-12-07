@@ -2,11 +2,11 @@
 # Install a per-user launchd runner that leases Vole macOS jobs and runs them
 # with Paca. The runner is scoped to the repositories and labels given here.
 #
-#   Scripts/install-vole-runner.sh
+#   scripts/install-vole-runner.sh
 #
 # Override with environment variables, for example:
 #   VOLE_REPOS="paca demo" VOLE_LABELS="macos arm64" VOLE_JOBS=2 \
-#     Scripts/install-vole-runner.sh
+#     scripts/install-vole-runner.sh
 #
 # It uses the SSH key of the invoking user, so that account needs the runner
 # role on each repository (admins and maintainers are implicit). It does not
@@ -34,7 +34,7 @@ LABEL=${LABEL:-software.rodent.vole-runner}
 die() { echo "install-vole-runner: $*" >&2; exit 1; }
 
 [ -n "$VOLE_BIN" ] && [ -x "$VOLE_BIN" ] || die "vole is not on PATH; set VOLE_BIN"
-[ -x "$PACA_BIN" ] || die "paca is not installed; install it or run Scripts/build-agents.sh"
+[ -x "$PACA_BIN" ] || die "paca is not installed; install it or run scripts/build-agents.sh"
 [ "$VOLE_JOBS" -ge 1 ] 2>/dev/null || die "VOLE_JOBS must be at least 1"
 [ -r "$KNOWN_HOSTS" ] || die "missing $KNOWN_HOSTS; populate it with ssh-keyscan"
 [ -f "$PACA_HOME/vms/tahoe-base/agent.json" ] || \

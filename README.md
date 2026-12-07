@@ -70,9 +70,9 @@ The full matrix and per-path budget live in [docs/scope.md](docs/scope.md).
 On a Linux host with `/dev/kvm`, Cloud Hypervisor and `virtiofsd` installed:
 
 ```sh
-Scripts/build-agents.sh              # host binary with the guest agents
-Scripts/build-linux-guest.sh         # kernel, modules, base/network initramfs
-Scripts/install-linux-assets.sh      # assets under $PACA_HOME
+scripts/build-agents.sh              # host binary with the guest agents
+scripts/build-linux-guest.sh         # kernel, modules, base/network initramfs
+scripts/install-linux-assets.sh      # assets under $PACA_HOME
 
 PACA_REMOTE=ssh://git@forge.example.com/paca/base.git \
   paca image pull paca://forge.example.com/paca/base/images/alpine:latest
@@ -95,7 +95,7 @@ attaches a sparse ext4 virtio-blk disk and puts the overlay upper layer there,
 so writes use host disk instead of guest RAM. `--rootfs copy` is a simpler
 fallback that copies the rootfs to the run directory.
 
-`Scripts/build-linux-initramfs.sh` builds a base initramfs (`paca-init`, the
+`scripts/build-linux-initramfs.sh` builds a base initramfs (`paca-init`, the
 agent and the virtio/overlay modules) and a network initramfs (adding
 `paca-net` and the TAP module). Neither contains a shell. `--network nat`
 selects the network image; the default path uses the smaller base image.
@@ -141,8 +141,8 @@ memory limits are VM settings and are checked against the host,
 `paca capabilities` reports what it can honour, and a booting or wedged VM can
 be cancelled with `paca stop`/`paca rm --force`. `paca image prune --images
 --age <duration>` reclaims old pulled images and unreferenced blobs.
-`Scripts/build-xcode-image.sh` builds and optionally saves a Paca Xcode image,
-and `Scripts/sign-macos.sh` signs inside a job with a temporary keychain built
+`scripts/build-xcode-image.sh` builds and optionally saves a Paca Xcode image,
+and `scripts/sign-macos.sh` signs inside a job with a temporary keychain built
 from Vole secrets ([docs/signing.md](docs/signing.md)).
 
 Created runs are VM-host daemons with a control socket: `paca exec --user
@@ -267,7 +267,7 @@ Per-platform requirements:
   offer one.
 
 The portable core builds with `go build ./...` and `go test ./...` without an
-embedded payload. Release-style builds use `Scripts/build-agents.sh`, which
+embedded payload. Release-style builds use `scripts/build-agents.sh`, which
 embeds the guest agents and produces `.build/paca-go`. Use that binary as
 `PACA_BIN` for the macOS/VZ path; it runs the local `macos-smoke` and
 `macos-xcode` workflows.

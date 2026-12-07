@@ -1,7 +1,7 @@
 // Package agentbin exposes the guest agents embedded in a release build.
 //
 // Embedding is opt-in so a plain `go build` and `go test ./...` work from a
-// clean checkout. Release builds run Scripts/build-agents.sh, which creates the
+// clean checkout. Release builds run scripts/build-agents.sh, which creates the
 // binaries and builds the host with the paca_embedded_agents tag.
 package agentbin
 

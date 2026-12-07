@@ -17,7 +17,7 @@ CYCLES=${CYCLES:-12}
 JOBS=${1:-1}
 
 if [ ! -x "$PACA" ]; then
-  echo "bench: $PACA is not executable; run Scripts/build-agents.sh" >&2
+  echo "bench: $PACA is not executable; run scripts/build-agents.sh" >&2
   exit 1
 fi
 

@@ -151,7 +151,7 @@ host. Preparing it is a host operation, not something a workflow can do:
    `~/.paca/vms/tahoe-xcode`, and remove the run.
 
 The `sync` matters: a stop immediately after `xcode-select` can lose the
-selection during promotion. `Scripts/build-xcode-image.sh` performs these steps
+selection during promotion. `scripts/build-xcode-image.sh` performs these steps
 in a temporary guest and can save the result to the local Paca store with
 `TARGET=paca://local/macos-xcode:26.6`. The resulting image is about 47 GiB; it
 is never committed, and remote distribution is #71.
@@ -186,11 +186,11 @@ repository allowlist explicit: a runner can execute repository code and receives
 the secrets a job declares.
 
 ```sh
-Scripts/build-agents.sh
-Scripts/install-vole-runner.sh
+scripts/build-agents.sh
+scripts/install-vole-runner.sh
 ```
 
-`Scripts/build-agents.sh` produces `.build/paca-go` with the guest agents
+`scripts/build-agents.sh` produces `.build/paca-go` with the guest agents
 embedded. The installer writes
 `~/Library/LaunchAgents/software.rodent.vole-runner.plist` and starts a
 per-user launchd service with:

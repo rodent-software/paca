@@ -10,7 +10,7 @@ delivered as Vole secrets, imported into a temporary keychain, used by
 |---|---|
 | `MACOS_CERTIFICATE_P12` | base64 of a `.p12` that contains the certificate **and its private key** |
 | `MACOS_CERTIFICATE_PASSWORD` | the `.p12` password |
-| `MACOS_KEYCHAIN_PASSWORD` | optional; `Scripts/sign-macos.sh` generates one when unset |
+| `MACOS_KEYCHAIN_PASSWORD` | optional; `scripts/sign-macos.sh` generates one when unset |
 
 The `.p12` should be exported with the legacy PKCS#12 algorithms that macOS
 `security import` understands:
@@ -32,19 +32,19 @@ jobs:
     secrets: [MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD]
     steps:
       - run: |
-          Scripts/sign-macos.sh \
+          scripts/sign-macos.sh \
             "Developer ID Application: Example (TEAMID)" \
             dist/Hello.app
 ```
 
 Vole writes the values to the guest secrets file and every step sources it
 before its script. They never appear in a step's argv or in the checkout.
-`Scripts/sign-macos.sh` is in the checkout, so the workflow needs the repository
+`scripts/sign-macos.sh` is in the checkout, so the workflow needs the repository
 whose job runs it; it can also be copied with `paca cp` from the runner.
 
 ## What the helper does
 
-`Scripts/sign-macos.sh <identity> <file>...`:
+`scripts/sign-macos.sh <identity> <file>...`:
 
 1. decodes the `.p12` into a private temporary directory created with a 0077
    umask;
@@ -71,7 +71,7 @@ to an ad-hoc signature silently.
 Notarization needs Apple credentials in addition to the signing key. Pass them
 as separate secrets (for example `APPLE_ID`, `APPLE_TEAM_ID` and
 `APPLE_APP_PASSWORD`) and run `notarytool` in the same job. They are not used by
-`Scripts/sign-macos.sh` and have no default.
+`scripts/sign-macos.sh` and have no default.
 
 ## Verification status
 
