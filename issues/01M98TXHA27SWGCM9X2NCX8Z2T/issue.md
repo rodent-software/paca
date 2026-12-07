@@ -1,6 +1,6 @@
 ---
 title: "macOS: run Linux guest microVMs on the VZ backend"
-state: open
+state: closed
 author: keenan
 created: 2026-12-07T18:05:37Z
 labels:

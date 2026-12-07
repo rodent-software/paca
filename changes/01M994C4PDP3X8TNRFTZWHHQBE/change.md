@@ -1,6 +1,6 @@
 ---
 title: "macOS: run Linux arm64 rootfs guests on VZ"
-state: open
+state: merged
 author: keenan
 base: main
 head: f82f659c2165aa1826d65a4af0e51c2e213ce9d5
@@ -8,6 +8,10 @@ head_ref: issue/98-linux-vz
 closes:
   - 01M98TXHA27SWGCM9X2NCX8Z2T
 created: 2026-12-07T20:50:53Z
+merged_base: 024befd9eddb87f1a79835eeb53700968063373c
+merged_head: f82f659c2165aa1826d65a4af0e51c2e213ce9d5
+merged_by: keenan
+merged_at: 2026-12-07T21:51:56Z
 ---
 Implements #98.
 
