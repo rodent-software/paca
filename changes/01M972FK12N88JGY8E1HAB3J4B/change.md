@@ -1,11 +1,15 @@
 ---
 title: "Add the Vole store write path"
-state: open
+state: merged
 author: keenan
 base: main
 head: 9bbe0a19eaf49e0ad407cd215f04db462cce0f92
 head_ref: issue/71-vole-write
 created: 2026-12-07T01:39:20Z
+merged_base: e5732cbf8ecf5a30295a2efcb1b85aa782ff318e
+merged_head: 2ec1afb66c602f451a4c8ffcbd61e47a47a72c15
+merged_by: keenan
+merged_at: 2026-12-07T01:42:38Z
 ---
 Second slice for #71.
 
