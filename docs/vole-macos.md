@@ -23,10 +23,15 @@ requirement is [tart-parity.md](tart-parity.md).
   repository allowlist `paca`, and the labels `macos, arm64`.
 - The macOS host cap is two concurrent macOS guests. That is an Apple licence
   and Virtualization.framework limit, not a Paca scheduling choice.
-- S2 work still open: the warm pool, `image:` as a Paca reference in
-  `Prepare`, the Xcode image pipeline, signing-identity injection, cancellation
-  of a wedged VM, and memory/CPU limits in `Capabilities`. APFS disk/NVRAM
-  snapshot restore for the step cache is implemented.
+- The warm pool is implemented: `paca create --pool` adopts an idle pre-booted
+  guest. On this Mac, claim plus a first exec was 0.27 s p95 for one job and
+  0.19 s p95 for two concurrent jobs, against 6.5–6.8 s for a cold boot.
+- `network: none` omits the device, CPU/memory limits are VM settings and are
+  validated against the host, a booting or wedged run can be cancelled, and
+  `paca image prune` reclaims unreferenced blobs and old pulled images.
+- Still blocked on other tracks: `image:` as a remote Paca reference and Xcode
+  image distribution (#71), and real signed/notarized evidence that needs an
+  Apple identity (#74). Services remain refused.
 
 ## Job contract
 
@@ -34,29 +39,84 @@ Vole's job shape is unchanged: a job names an `image`, a `runs-on` label list,
 steps, environment, cache, artifacts and a timeout. Paca's executor maps those
 fields onto one prepared macOS VM:
 
-1. `Prepare` resolves `image:` to an already-prepared local Paca image. The
-   image must contain `agent.json`; Paca store pulls in `Prepare` are not wired
-   yet.
-2. `Start` creates the VM with the workspace, cache and run layout the executor
-   declares.
+1. `Prepare` resolves `image:` to a prepared local Paca image, pulling it from
+   the local Paca store when it is not present. The image must contain
+   `agent.json`; a remote store pull is #71.
+2. `Start` asks Paca for a VM. With the warm pool enabled it adopts a matching
+   pre-booted guest; otherwise it cold boots from a clone of the image.
 3. Each step runs through `paca exec` with the requested user, cwd and
    environment.
 4. Artifacts are collected after the steps, either through the workspace layout
    or `paca cp`.
 5. `Stop` removes the run, and `Reconcile` removes stale `vole-*` runs after a
-   killed runner.
+   killed runner. Idle pool slots are hidden from `ps` and are drained by
+   `paca pool drain`.
 
-The backend reports honest capabilities: no services and no cgroup limits, and
-steps run as the guest admin user. A workflow that asks for an unsupported
-feature is refused before a VM starts.
+The backend reports honest capabilities: no services, VM-level CPU and memory
+limits rather than cgroup limits, and steps run as the guest admin user. A
+workflow that asks for an unsupported feature is refused before a VM starts.
+`paca capabilities --json` reports the host CPU count, memory, network modes,
+the two-guest cap and the pool support.
 
 The job tree is copied in by default. Opt-in virtiofs shares remain available
 for large sequential trees; live shares are not the default for small-file
 workloads.
 
-`--network none` omits the network device; the default NAT mode provides the
-guest address used by `paca ip` and `paca create --publish`. Vole's job-level
-network capability mapping remains part of the S2 gaps.
+`--network none` omits the network device. The default NAT mode provides the
+guest address used by `paca ip` and `paca create --publish`; Vole's `bridge`
+choice maps onto that NAT device because the guest cannot join the host L2
+bridge. Publish mappings are explicit host TCP listeners and are never
+implicit.
+
+## Warm pool
+
+The pool keeps pre-booted guests, not snapshots. A macOS guest cold boots in
+6.5–6.8 s, and a VZ state save/restore is 4–6 s because the state file is
+gigabytes; neither meets the 1 s budget. An idle guest is already past boot, so
+a checkout only creates an alias run state and returns.
+
+```sh
+paca pool fill --image tahoe-base --network none --slots 2
+paca pool status
+paca create tahoe-base --name job --network none --pool
+paca pool drain
+```
+
+- A slot profile is the image fingerprint (config, agent, source/manifest and
+  disk/NVRAM identity), host build, network mode, CPU count and memory. A
+  changed base image or host build invalidates every slot with that profile.
+- The host cap of two macOS guests is enforced across idle slots, leased slots
+  and ordinary runs. `--slots 2` is therefore also the ceiling.
+- Checkout consumes a slot and a detached `paca __poolfill` starts a
+  replacement in the background. A missing or incompatible slot is a normal
+  cold boot, never a stale hand-off.
+- A slot is booted from the base image and has an empty `/workspace` RAM disk.
+  It sees no job tree and no secrets until it is leased; after the job removes
+  the run, the slot's disk and NVRAM are deleted, so a slot is never reused for
+  a second job.
+- Idle slots are hidden from `paca ps`; their records live in
+  `<home>/pool/slots` and the fill log in `<home>/pool/fill.log`. `paca pool
+  drain` stops and removes idle slots. A killed fill is reconciled by the next
+  pool operation.
+- `PACA_POOL=0` disables automatic checkout and `paca create --pool-target`
+  changes the idle target. The Vole executor passes `--pool` by default.
+
+Measured on this Mac (M1 Pro, 32 GiB, macOS 26.6.2, `tahoe-base`):
+
+| Check | Result |
+| --- | --- |
+| Cold boot to agent | 6.5–6.8 s (previous Go/VZ runs) |
+| Warm claim, one job (n=12) | p50 120 ms, p95 138 ms |
+| Warm claim + first exec, one job (n=12) | p50 239 ms, p95 273 ms |
+| Two concurrent warm checkouts + first exec (n=8) | p95 185 ms, max 185 ms |
+| Host cap | 2 guests, enforced across pool and jobs |
+
+The checkout measurement is `paca create --pool` plus `paca exec -- true` with
+an idle slot present; refill is not on the checkout path. `bench/pool` contains
+the script that produced the numbers and the same-host Tart comparison: cold
+first step was 7.7–8.2 s for Paca and 24.4–27.1 s for Tart, and two concurrent
+cold VMs were 7.7/9.2 s and 30.6/35.9 s respectively. Tart has no pre-booted
+pool; its suspend/restore probe was 5.7–6.0 s p50.
 
 ## Guest paths and images
 
@@ -86,11 +146,32 @@ host. Preparing it is a host operation, not something a workflow can do:
    `~/.paca/vms/tahoe-xcode`, and remove the run.
 
 The `sync` matters: a stop immediately after `xcode-select` can lose the
-selection during promotion. The resulting image is about 47 GiB and stays in
-`~/.paca/vms`; it is not committed.
+selection during promotion. `Scripts/build-xcode-image.sh` performs these steps
+in a temporary guest and can save the result to the local Paca store with
+`TARGET=paca://local/macos-xcode:26.6`. The resulting image is about 47 GiB; it
+is never committed, and remote distribution is #71.
 
 The smoke workflow uses `tahoe-base`. The Xcode workflow names `tahoe-xcode`
 and builds `Examples/macos-xcode` with `xcodebuild`.
+
+## Limits, cancellation and pruning
+
+`--cpu` and `--memory` become the VZ CPU count and memory size. They are checked
+against the host before a VM starts; a limit above the host is refused, not
+silently clamped. The guest can see the values (`sysctl hw.ncpu
+hw.memsize`), and `paca capabilities` reports what the host can honour.
+
+`paca stop` cancels a booting guest by signalling its VM host, then destroys it
+if it does not exit within a second; a ready guest stops through the control
+socket. `paca rm --force` is the last resort for a wedged VM host. A cancelled
+create removes its run directory as it unwinds, and `paca gc` removes stale
+runs left by a killed runner.
+
+`paca image prune [--images] [--age <seconds|duration>]` removes artifact blobs
+that no manifest references and, with `--images`, old pulled/materialized images
+that no run references. It prints `reclaimed <bytes>`, which is what Vole's
+`Executor.Prune` returns. Hand-built local bases without `source.json` are not
+deleted by image pruning.
 
 ## Build and install the runner
 
@@ -154,13 +235,13 @@ with Xcode and publishes the `Hello` artifact; its log ends with
 
 ## Remaining S2 work
 
-- A warm pool on top of the implemented APFS disk/NVRAM snapshot restore, so
-  macOS reaches the interactive path in p95 ≤ 1 s.
-- Paca-store `image:` references and `image-file:` recipes in `Prepare`.
-- Build, push and pull the Xcode image pipeline by digest.
-- Keychain and signing-identity injection and cleanup for Xcode jobs.
-- Cancellation and job-level cleanup for a VM that is booting or wedged.
-- Memory and CPU limits mapped from the job and advertised in `Capabilities`.
-- `Executor.Prune` for VM disk and images by age.
-- Services remain undecided: a Linux service image cannot run inside a
-  macOS guest.
+- Remote `image:` resolution and Xcode image distribution through the Vole
+  store (#71). Local `image:` references, image-file recipes and local pulls
+  already work.
+- A real signed and notarized Xcode artifact (#74). The temporary-keychain
+  helper and its secret contract are in [signing.md](signing.md); this host has
+  no Apple identity, so the evidence is still blocked.
+- Services remain undecided: a Linux service image cannot run inside a macOS
+  guest, and the backend refuses them rather than starting a VM.
+- `vz` state save/restore is not used: the probe measured 4–6 s, so the pool is
+  pre-booted guests instead.

@@ -62,16 +62,16 @@ runc verbs are a compatibility extra and are not extended for Vole.
 | Copy a tree in and results out over the agent | yes: `paca cp`, R3 | keep |
 | Optional virtiofs share for large sequential trees | yes: `--share` | opt-in, never the job tree |
 | Per-run identity, `ps`, orphan `gc` | yes | keep |
-| Cancel a run that is booting or wedged | partial: signal forwarding only | Vole-level cancellation |
+| Cancel a run that is booting or wedged | yes: `paca stop` cancels boot, `rm --force` for a wedged host | keep |
 | Artifacts from the host checkout after steps | yes, via the workspace share | copy-out, so the share can go |
 | Secrets in a step | yes, sourced by Vole in the guest | keep |
-| `network: none` really has no network | **no**: every VM gets NAT | omit the network device |
-| `image:` as a Paca reference in `Prepare` | no: the image must be local | resolve from the Paca store |
-| `image-file:` for a VM job | no: refused | define the recipe semantics |
-| Memory and CPU as an advertised bound | no: settable at create, not in `Capabilities` | map and advertise `Limits` |
-| Keychain and signing identities | no | inject, lock and delete with the VM |
-| Reclaim image and VM disk by age | partial: `image prune`; no VM prune | implement `Executor.Prune` |
-| Save and restore a guest | no | only if a warm-slot design needs it |
+| `network: none` really has no network | yes: no network device | keep |
+| `image:` as a Paca reference in `Prepare` | local Paca references and image-file recipes work; remote pull is #71 | resolve from the Vole store |
+| `image-file:` for a VM job | yes: `from`/`env`/`run` builds a VM snapshot | keep |
+| Memory and CPU as an advertised bound | yes: VM settings, validated against the host, `Limits` true | keep |
+| Keychain and signing identities | partial: temporary-keychain helper and secret contract; no real identity on this host | finish with a Developer ID and notarization evidence (#74) |
+| Reclaim image and VM disk by age | yes: `paca image prune --images --age`, wired to `Executor.Prune` | keep |
+| Save and restore a guest | no; not needed: the warm pool keeps pre-booted guests, because VZ state restore measured 4–6 s | keep |
 
 The rows are the macOS parity requirements; the gaps are the remaining S2
 work.

@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestManifestRoundTrip(t *testing.T) {
@@ -105,5 +108,52 @@ func TestLocalStoreRoundTrip(t *testing.T) {
 	}
 	if _, err := store.Stat(ctx, FromBytes([]byte("missing"))); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing stat = %v", err)
+	}
+}
+
+func TestPruneRemovesOnlyUnreferencedBlobs(t *testing.T) {
+	store, err := NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	config := []byte(`{"os":"linux"}`)
+	layer := []byte("referenced layer")
+	orphan := []byte("orphan blob")
+	for _, blob := range [][]byte{config, layer, orphan} {
+		digest := FromBytes(blob)
+		if _, err := store.Put(ctx, digest, int64(len(blob)), bytes.NewReader(blob)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := Manifest{
+		SchemaVersion: 1,
+		MediaType:     MediaTypeManifest,
+		Config:        Descriptor{MediaType: MediaTypeConfig, Digest: FromBytes(config), Size: int64(len(config))},
+		Blobs:         []Descriptor{{MediaType: MediaTypeRootfsLayer, Digest: FromBytes(layer), Size: int64(len(layer))}},
+	}
+	ref, _ := ParseReference("paca://example/test:latest")
+	if _, err := store.PutManifest(ctx, ref, manifest); err != nil {
+		t.Fatal(err)
+	}
+	orphanPath := filepath.Join(store.Root, "blobs", "sha256", FromBytes(orphan).Hex())
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(orphanPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, err := store.Prune(ctx, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reclaimed != int64(len(orphan)) {
+		t.Fatalf("reclaimed = %d, want %d", reclaimed, len(orphan))
+	}
+	if _, err := os.Stat(orphanPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("orphan blob still exists: %v", err)
+	}
+	for _, blob := range [][]byte{config, layer} {
+		if _, err := store.Stat(ctx, FromBytes(blob)); err != nil {
+			t.Fatalf("referenced blob %s: %v", FromBytes(blob), err)
+		}
 	}
 }

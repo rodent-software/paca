@@ -8,6 +8,9 @@ describe:
   [docs/spikes/linux-kvm.md](../docs/spikes/linux-kvm.md)
 - macOS Go/VZ boot and host checks:
   [docs/spikes/vz.md](../docs/spikes/vz.md)
+- macOS warm-pool checkout latency: [pool/checkout.sh](pool/checkout.sh); the
+  measured p50/p95 is recorded in
+  [docs/vole-macos.md](../docs/vole-macos.md)
 
 A Go benchmark harness that runs the budget on a pinned host and fails
 regressions is still to be added. `paca.entitlements` remains here because the
