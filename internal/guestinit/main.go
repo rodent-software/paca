@@ -191,12 +191,41 @@ func mountShare(tag string, readOnly bool) (string, error) {
 	if last != nil {
 		return "", last
 	}
-	if _, err := os.Stat(filepath.Join(shareMount, "bin", "sh")); err != nil {
-		if _, err := os.Stat(filepath.Join(shareMount, "usr", "bin", "env")); err != nil {
-			return "", fmt.Errorf("%s has no /bin/sh or /usr/bin/env", shareMount)
-		}
+	if err := requireFileInRoot(shareMount, "usr/bin/env"); err != nil {
+		return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, err)
 	}
 	return shareMount, nil
+}
+
+// requireFileInRoot checks that name resolves to an executable regular file
+// inside root. openat2 with RESOLVE_IN_ROOT keeps absolute symlinks such as
+// Alpine's /usr/bin/env -> /bin/busybox inside the mounted image instead of
+// resolving them against the initramfs.
+func requireFileInRoot(root, name string) error {
+	dirfd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dirfd)
+	fd, err := unix.Openat2(dirfd, name, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_IN_ROOT,
+	})
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	var info unix.Stat_t
+	if err := unix.Fstat(fd, &info); err != nil {
+		return err
+	}
+	if info.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("%s is not a regular file", name)
+	}
+	if info.Mode&0o111 == 0 {
+		return fmt.Errorf("%s is not executable", name)
+	}
+	return nil
 }
 
 // mountOverlay builds the writable root the guest sees. The lower layer is the
