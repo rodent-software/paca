@@ -7,17 +7,16 @@ head: af83fb12ba33bac8337844f651fa0581f30b1d5c
 head_ref: issue/store-env
 created: 2026-12-07T02:45:34Z
 ---
-Rename the remote store configuration variables before the Vole integration
-depends on them.
+Follow Paca CR #84:
 
-Mapping:
+https://rodent.software/paca/changes/01M9768VYNGPR096YF3PNPGW3T
 
-- `PACA_GITLFS_CONFIG` → `PACA_STORE_CONFIG`
-- `PACA_GITLFS_REMOTE` → `PACA_STORE_URL`
-- `PACA_GITLFS_PREFIX` → `PACA_STORE_PREFIX`
+Runner documentation now uses the renamed Paca remote-store variables:
 
-`PACA_STORE_*` names the artifact store API rather than the current Git LFS
-transport. No compatibility aliases; this is still pre-release.
+- `PACA_STORE_URL`
+- `PACA_STORE_CONFIG`
 
-Updates CLI errors, docs, README and the existing tests. Normal tests and vet
-pass.
+`PACA_STORE_PREFIX` is gone: Paca derives the one-repository reference prefix
+from `PACA_STORE_URL`; `PACA_STORE_CONFIG` handles aliases and multiple
+repositories. Paca Git LFS remains the transport; the variable prefix names the
+artifact store instead of the implementation. Docs only.
