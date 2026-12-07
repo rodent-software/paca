@@ -9,7 +9,7 @@
 #   MACOS_CERTIFICATE_PASSWORD  the .p12 password
 #   MACOS_KEYCHAIN_PASSWORD     optional; generated when unset
 #
-#   Scripts/sign-macos.sh "Developer ID Application: Example (TEAMID)" \
+#   scripts/sign-macos.sh "Developer ID Application: Example (TEAMID)" \
 #       dist/Hello.app dist/Hello.pkg
 #
 # The keychain is unlocked only for this process, added to the user search list,

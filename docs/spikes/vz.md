@@ -1,11 +1,11 @@
 # Go/VZ spike (S2)
 
-> Historical note: the spike harness (`spike/vz` and `Scripts/spike-vz.sh`) was
+> Historical note: the spike harness (`spike/vz` and `scripts/spike-vz.sh`) was
 > removed after its decisions landed. The commands below are reproduction notes
 > for the original measurements; the product path is the `paca` runtime.
 Status: **passes on this Mac** (`MacBookPro18,1`, M1 Pro, macOS 26.6.2).
 
-The spike is `spike/vz`, built and signed by `Scripts/spike-vz.sh`. It boots a
+The spike is `spike/vz`, built and signed by `scripts/spike-vz.sh`. It boots a
 clone of an existing prepared image, connects to the guest agent over
 virtio-vsock, runs a command, and optionally mounts a host directory over
 virtiofs. It is not on the runtime path.
@@ -27,19 +27,19 @@ Representative runs:
 
 ```sh
 # no network, existing agent
-Scripts/spike-vz.sh --network none --json
+scripts/spike-vz.sh --network none --json
 
 # no en0 with network: none
-Scripts/spike-vz.sh --network none --command 'ifconfig -l' --json
+scripts/spike-vz.sh --network none --command 'ifconfig -l' --json
 
 # NAT adds en0
-Scripts/spike-vz.sh --network nat \
+scripts/spike-vz.sh --network nat \
   --command 'ifconfig -l; /sbin/ifconfig en0 | head -3' --json
 
 # virtiofs share
 mkdir -p /tmp/paca-spike-share
 printf 'shared\n' > /tmp/paca-spike-share/marker
-Scripts/spike-vz.sh --network none \
+scripts/spike-vz.sh --network none \
   --share /tmp/paca-spike-share:pacashare:/tmp/paca-spike-mount \
   --command 'cat /tmp/paca-spike-mount/marker' --json
 ```
@@ -71,10 +71,10 @@ Those belong to the S2 runtime, where the spike becomes `internal/hypervisor/vz`
 ## Notes for the real driver
 
 - The bridge needs cgo and a signed binary with
-  `com.apple.security.virtualization`; `Scripts/spike-vz.sh` does both.
+  `com.apple.security.virtualization`; `scripts/spike-vz.sh` does both.
 - The host must be built on macOS; Windows cross-builds must exclude the VZ
   package.
 - The spike uses destructive `Stop` after the command. The real driver should
   ask the agent to shut down, wait, and only then stop the VM.
-- `Scripts/spike-vz.sh` uses a unique temporary binary so concurrent spike runs
+- `scripts/spike-vz.sh` uses a unique temporary binary so concurrent spike runs
   do not race on codesign.

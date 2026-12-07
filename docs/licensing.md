@@ -88,7 +88,7 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
   not the kernel binary. If Paca distributes a kernel, it must provide the
   corresponding source or a written offer.
 - **Historical spike initramfs:** the removed S0 harness used a static
-  busybox (GPL-2.0). The product initramfs (`Scripts/build-linux-initramfs.sh`)
+  busybox (GPL-2.0). The product initramfs (`scripts/build-linux-initramfs.sh`)
   contains `paca-init`, the agent and, in the network variant, `paca-net`;
   neither contains busybox. OCI rootfs images are pulled by the user and are
   not Paca's distribution.

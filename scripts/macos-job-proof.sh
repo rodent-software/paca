@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [ ! -x "$PACA" ]; then
-  echo "build first: ./Scripts/build-agents.sh" >&2
+  echo "build first: ./scripts/build-agents.sh" >&2
   exit 1
 fi
 if [ ! -f "$HOME/.paca/vms/$IMAGE/agent.json" ]; then

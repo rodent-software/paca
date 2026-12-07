@@ -1,9 +1,9 @@
 # S0 spike: the Linux VMM
 
-> Historical note: the spike harness (`spike/`, `Scripts/spike-*` and the TPM
+> Historical note: the spike harness (`spike/`, `scripts/spike-*` and the TPM
 > validation guest) was removed after its decisions landed. The commands below
 > are reproduction notes for the original measurements; the product path is
-> `paca run` and the current build scripts under `Scripts/`.
+> `paca run` and the current build scripts under `scripts/`.
 Status: **S0 is met**. All three engines are measured, Cloud Hypervisor is
 chosen and QEMU is the compatibility fallback, and the CH vTPM and
 snapshot/restore paths have been exercised. This is not the parity claim: it is
@@ -99,7 +99,7 @@ and keeps it across rebuilds.
 ## Build the guest
 
 ```sh
-Scripts/build-linux-guest.sh
+scripts/build-linux-guest.sh
 ```
 
 This produces, in `.build/linux-guest`:
@@ -123,23 +123,23 @@ fail even though the mount itself works.
 
 ```sh
 # Firecracker: no virtio-fs, boots its own vmlinux + the common initramfs
-Scripts/spike-linux.sh firecracker -samples 5 -verbose \
+scripts/spike-linux.sh firecracker -samples 5 -verbose \
   -firecracker .build/bin/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64 \
   -command 'echo ok; uname -r'
 
 # Cloud Hypervisor, boot only (the wrapper's default -share is overridden)
-Scripts/spike-linux.sh cloud-hypervisor -samples 5 -share= -verbose \
+scripts/spike-linux.sh cloud-hypervisor -samples 5 -share= -verbose \
   -cloud-hypervisor .build/bin/cloud-hypervisor \
   -kernel .build/linux-guest/fc-vmlinux \
   -command 'echo ok; uname -r'
 
 # Cloud Hypervisor with the Alpine kernel and virtio-fs (needs virtiofsd)
-Scripts/spike-linux.sh cloud-hypervisor -samples 1 -verbose \
+scripts/spike-linux.sh cloud-hypervisor -samples 1 -verbose \
   -cloud-hypervisor .build/bin/cloud-hypervisor \
   -command 'dd if=/opt/paca/blob of=/dev/null bs=1M 2>&1 | tail -1; find /opt/paca/tree -type f | wc -l'
 
 # QEMU, once installed and vhost_vsock is loaded
-Scripts/spike-linux.sh qemu -samples 5 -verbose
+scripts/spike-linux.sh qemu -samples 5 -verbose
 ```
 
 ### virtiofsd without a host install
@@ -160,7 +160,7 @@ docker run -d --name paca-vf \
       --cache=auto --sandbox=none --socket-group paca"
 
 # wait for /tmp/paca-fs/v.sock, then:
-Scripts/spike-linux.sh cloud-hypervisor -samples 1 -verbose \
+scripts/spike-linux.sh cloud-hypervisor -samples 1 -verbose \
   -cloud-hypervisor .build/bin/cloud-hypervisor \
   -fs-socket /tmp/paca-fs/v.sock
 ```
@@ -236,7 +236,7 @@ These are the two S0 criteria that boot timing cannot answer.
 
 Cloud Hypervisor takes a swtpm control socket with `--tpm socket=<path>`. The
 Alpine virt kernel has `CONFIG_TCG_TPM` unset, so the ordinary guest cannot see
-a TPM. `Scripts/build-linux-tpm-guest.sh` builds a validation guest from the
+a TPM. `scripts/build-linux-tpm-guest.sh` builds a validation guest from the
 running host kernel, which has `TCG_TPM` and `TCG_CRB` built in, plus the host
 vsock and virtiofs modules. The harness has `-tpm` for this check:
 
@@ -251,8 +251,8 @@ swtpm socket --tpm2 --tpmstate dir=/tmp/paca-tpm/state \
   --ctrl type=unixio,path=/tmp/paca-tpm/sock/swtpm-sock,mode=0660,gid="$(id -g)" \
   --flags not-need-init --log level=1
 
-Scripts/build-linux-tpm-guest.sh
-Scripts/spike-linux.sh cloud-hypervisor -tpm /tmp/paca-tpm/sock/swtpm-sock \
+scripts/build-linux-tpm-guest.sh
+scripts/spike-linux.sh cloud-hypervisor -tpm /tmp/paca-tpm/sock/swtpm-sock \
   -kernel .build/linux-tpm-guest/vmlinuz \
   -initrd .build/linux-tpm-guest/initramfs.cpio.gz \
   -command 'ls /sys/class/tpm; cat /sys/class/tpm/tpm0/tpm_version_major; test -c /dev/tpm0 && echo tpm-dev'
@@ -268,7 +268,7 @@ image can be fetched and extracted as the user:
 apt-get download linux-image-"$(uname -r)"
 dpkg-deb -x linux-image-*.deb /tmp/linux-image
 PACA_TPM_KERNEL_IMAGE=/tmp/linux-image/boot/vmlinuz-"$(uname -r)" \
-  Scripts/build-linux-tpm-guest.sh
+  scripts/build-linux-tpm-guest.sh
 ```
 
 ### Snapshot/restore
@@ -305,10 +305,10 @@ rootfs, chroots into it, and execs the agent from
 `/bin/sh`. The host side is the real `internal/guest.Client`.
 
 ```sh
-Scripts/spike-linux.sh cloud-hypervisor -agent -samples 3 \
+scripts/spike-linux.sh cloud-hypervisor -agent -samples 3 \
   -command 'cat /etc/alpine-release; uname -r; id -u'
 
-Scripts/spike-linux.sh cloud-hypervisor -agent -user nobody \
+scripts/spike-linux.sh cloud-hypervisor -agent -user nobody \
   -command 'id -u; id -un; pwd'
 ```
 
@@ -326,9 +326,9 @@ goroutine before the writers close.
 `paca run` now uses the KVM backend end to end:
 
 ```sh
-Scripts/build-agents.sh
-Scripts/build-linux-guest.sh
-Scripts/install-linux-assets.sh
+scripts/build-agents.sh
+scripts/build-linux-guest.sh
+scripts/install-linux-assets.sh
 .build/paca-go run alpine:3.22 --timing -- /bin/sh -c 'id -u; cat /etc/alpine-release'
 ```
 

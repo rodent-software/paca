@@ -5,8 +5,8 @@
 # Xcode into a temporary guest, completes Xcode's first-launch setup, commits
 # the guest as a new prepared image, and saves it to the local Paca store.
 #
-#   Scripts/build-xcode-image.sh
-#   TARGET=paca://local/macos-xcode:26.6 Scripts/build-xcode-image.sh
+#   scripts/build-xcode-image.sh
+#   TARGET=paca://local/macos-xcode:26.6 scripts/build-xcode-image.sh
 #
 # PACA, BASE, NAME and XCODE override the defaults. TARGET is a Paca artifact
 # reference in the local store, not an OCI registry: remote distribution is
@@ -21,7 +21,7 @@ XCODE=${XCODE:-/Applications/Xcode.app}
 TARGET=${TARGET:-}
 
 if [ ! -x "$PACA" ]; then
-  echo "paca: $PACA is not executable; run Scripts/build-agents.sh" >&2
+  echo "paca: $PACA is not executable; run scripts/build-agents.sh" >&2
   exit 1
 fi
 if [ ! -d "$XCODE" ]; then

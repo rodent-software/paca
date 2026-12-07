@@ -258,7 +258,7 @@ func agentCommand(args []string) {
 		}
 		if err := platform.Extract(args[2]); err != nil {
 			if errors.Is(err, agentbin.ErrNotEmbedded) {
-				fail(fmt.Errorf("%w; run Scripts/build-agents.sh and use the tagged binary", err))
+				fail(fmt.Errorf("%w; run scripts/build-agents.sh and use the tagged binary", err))
 			}
 			fail(err)
 		}
