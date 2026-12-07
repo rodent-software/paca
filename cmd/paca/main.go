@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,51 @@ import (
 	"rodent.software/paca/pacafile"
 )
 
+// version is set by a release build with -X main.version=...
+var version string
+
+// buildVersion is what `paca version` prints. A stamped build prints the
+// release tag; a source build prints the commit Go recorded, with .dirty when
+// the tree had uncommitted changes.
+func buildVersion() string {
+	if version != "" {
+		return withoutV(version)
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "devel"
+	}
+	return versionFromBuildInfo(info)
+}
+
+func versionFromBuildInfo(info *debug.BuildInfo) string {
+	revision, dirty := "", false
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			revision = setting.Value
+		case "vcs.modified":
+			dirty = setting.Value == "true"
+		}
+	}
+	revision = strings.TrimSpace(revision)
+	if revision != "" {
+		if len(revision) > 12 {
+			revision = revision[:12]
+		}
+		if dirty {
+			revision += ".dirty"
+		}
+		return revision
+	}
+	if value := strings.TrimSpace(info.Main.Version); value != "" && value != "(devel)" {
+		return withoutV(value)
+	}
+	return "devel"
+}
+
+func withoutV(value string) string { return strings.TrimPrefix(strings.TrimSpace(value), "v") }
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -33,7 +79,7 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "version", "--version", "-v":
-		fmt.Println("paca dev (go)")
+		fmt.Println("paca " + buildVersion())
 	case "image":
 		imageCommand(os.Args[2:])
 	case "build":

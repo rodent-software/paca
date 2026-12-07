@@ -21,7 +21,11 @@ build_agent linux arm64 paca-agent-linux-arm64
 
 go test -tags paca_embedded_agents ./internal/agentbin
 host="${PACA_GO_OUT:-$root/.build/paca-go}"
-go build -tags paca_embedded_agents -o "$host" ./cmd/paca
+host_ldflags="-s -w"
+if [ -n "${PACA_VERSION:-}" ]; then
+  host_ldflags="$host_ldflags -X main.version=$PACA_VERSION"
+fi
+go build -tags paca_embedded_agents -ldflags "$host_ldflags" -o "$host" ./cmd/paca
 if [ "$(uname -s)" = Darwin ]; then
   # Virtualization.framework refuses an unsigned host.
   codesign --force --sign - --entitlements "$root/packaging/macos.entitlements" "$host" >/dev/null

@@ -94,9 +94,8 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
   not Paca's distribution.
 - **QEMU fallback:** invoke a host-installed QEMU, or treat a bundled QEMU as a
   GPL-2.0 distribution with the corresponding source obligations.
-- **Paca itself:** the repository has no top-level `LICENSE` file yet. Choose
-  Paca's license and EULA separately. CH's permissive licenses allow either a
-  proprietary or an open-source Paca.
+- **Paca itself:** source code is licensed under Apache-2.0; see `LICENSE` and
+  `NOTICE`. CH's permissive licenses remain compatible with that choice.
 
 ## Release checklist
 

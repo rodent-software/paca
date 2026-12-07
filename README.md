@@ -292,3 +292,8 @@ another. The Paca artifact contract is images by digest; the runtime-spec verbs
 are a macOS compatibility extra. Linux networking and remote Git + LFS image
 distribution are implemented; the next work is real signed/notarized macOS
 evidence and the Windows/HCS path. The macOS warm pool is implemented.
+
+## License
+
+Paca source code is licensed under [Apache License 2.0](LICENSE).
+Copyright 2026 Rodent Software.
