@@ -1,6 +1,6 @@
 ---
 title: "macOS: close out Pacafile acceptance and migration"
-state: open
+state: merged
 author: keenan
 base: main
 head: 1d716d3f4afff089942e6d81036f749670205c19
@@ -8,6 +8,10 @@ head_ref: issue/68-macos-closeout
 closes:
   - 01M96Y9CEDJ1A70V56NACG2BEK
 created: 2026-12-07T00:55:49Z
+merged_base: e31c0010a05f95f6d1883770ae3f66d43cfcc186
+merged_head: dca223f727a789a1a3afb4a874a28b9de0ef8b1e
+merged_by: keenan
+merged_at: 2026-12-07T00:58:26Z
 ---
 Closes the macOS-only close-out gap for #63.
 

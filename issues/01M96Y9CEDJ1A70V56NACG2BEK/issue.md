@@ -1,6 +1,6 @@
 ---
 title: "macOS: finish the #63 close-out acceptance and migration decision"
-state: open
+state: closed
 author: keenan
 created: 2026-12-07T00:26:03Z
 labels:
