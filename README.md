@@ -201,7 +201,7 @@ paca image save alpine --to paca://forge.example.com/base/alpine:latest
 paca image pull paca://forge.example.com/base/alpine:latest --name alpine
 ```
 
-A Git + LFS `artifact.Store` will implement the same interface for remote
+A Git + LFS `artifact.Store` implements the same interface for remote
 distribution; Vole is the first supported host. OCI registries, Docker/Podman images and Tart media types
 are not supported.
 

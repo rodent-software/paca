@@ -111,6 +111,13 @@ on a branch and blobs are content-addressed LFS objects. Vole is the first
 supported host; host-specific code maps `paca://` names to repositories and
 provides authentication, ACLs, provisioning and quotas.
 
+The LFS transport speaks the pure-SSH `git-lfs-transfer` protocol. It uses
+`PACA_SSH_COMMAND` or `GIT_SSH_COMMAND` for the SSH invocation, checks host keys
+strictly by default, accepts `PACA_KNOWN_HOSTS` for an alternate known-hosts
+file, and requires an explicit `PACA_INSECURE_HOST_KEY=1` to disable host-key
+checking. That protocol has no range requests, so a ranged `Open` downloads the
+object to a temporary file and serves the requested section from it.
+
 Tags are aliases. Pacafile build inputs must be digest-pinned; output tags are
-allowed and the output digest is recorded in `Pacafile.lock`. Remote push is
-deferred until the Git + LFS store is complete.
+allowed and the output digest is recorded in `Pacafile.lock`. The store
+transport works; CLI push/pull wiring is still in progress.

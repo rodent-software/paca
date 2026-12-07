@@ -23,8 +23,8 @@ type GitOptions struct {
 	Branch string
 	// Dir is a local working cache owned by Paca.
 	Dir string
-	// Blobs holds the content-addressed blob layer. The live Git LFS transport
-	// will implement artifact.BlobStore here.
+	// Blobs holds the content-addressed blob layer. Use NewLFSClient for a
+	// remote Git LFS repository or a local store in tests.
 	Blobs artifact.BlobStore
 }
 

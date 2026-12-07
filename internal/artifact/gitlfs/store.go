@@ -1,8 +1,6 @@
 // Package gitlfs implements a repository-scoped Paca artifact store backed by a
-// Git repository using Git LFS for content.
-//
-// This first slice is read-only: it resolves manifests and fetches blobs from an
-// already-seeded repository. Uploads and tag writes follow in a later slice.
+// Git repository using Git LFS for content. The Git metadata branch holds the
+// index and manifests; blobs are content-addressed LFS objects.
 package gitlfs
 
 import (
@@ -19,8 +17,8 @@ import (
 
 // Repository exposes the metadata and blob views of one Git repository.
 //
-// Production will implement ReadFile/WriteFiles over the Paca metadata branch
-// and the blob methods over Git LFS. Tests use a local directory.
+// GitRepository implements the metadata side, and LFSClient implements the blob
+// side over the pure-SSH Git LFS transfer protocol.
 type Repository interface {
 	artifact.BlobStore
 	ReadFile(ctx context.Context, path string) ([]byte, error)
