@@ -1,7 +1,7 @@
 # Paca
 
-Paca runs workloads in microVMs with the ergonomics of a container: one image,
-one command, an exit status, and nothing left behind.
+Paca runs workloads in fast, disposable VMs with the ergonomics of a container:
+one image, one command, an exit status, and nothing left behind.
 
 Containers are a good interface and a weak isolation boundary: every workload
 shares the host kernel. Paca keeps the interface and moves the workload behind a
@@ -25,12 +25,13 @@ manifest
 
 The same contract covers three very different guests:
 
-- **Linux** boots a small kernel and shares a rootfs over virtio-fs. Writes go
-  to a guest overlay or a sparse scratch disk, never the image.
-- **macOS** boots a disk and NVRAM image through Virtualization.framework. A
-  warm pool keeps pre-booted guests ready for jobs that cannot tolerate a cold
-  boot.
-- **Windows** will use the same image and command contract through Hyper-V.
+- **Linux** takes the microVM path: a small kernel, a shared rootfs over
+  virtio-fs, and writes to a guest overlay or sparse scratch disk, never the
+  image.
+- **macOS** is a full-OS VM: a disk and NVRAM image through
+  Virtualization.framework, with a warm pool for jobs that cannot tolerate a
+  cold boot.
+- **Windows** will use the same full-OS VM contract through Hyper-V.
 
 The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 
