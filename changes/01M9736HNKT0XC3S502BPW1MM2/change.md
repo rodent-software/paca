@@ -1,11 +1,15 @@
 ---
 title: "Name the remote store Git LFS rather than Vole"
-state: open
+state: merged
 author: keenan
 base: main
 head: 8e128b45089d4e7fbb729e00ce568f13afa992b7
 head_ref: issue/71-gitlfs-rename
 created: 2026-12-07T01:51:53Z
+merged_base: f32d5331922880c1aa34bd7756184875f9be90bb
+merged_head: 8e128b45089d4e7fbb729e00ce568f13afa992b7
+merged_by: keenan
+merged_at: 2026-12-07T01:53:12Z
 ---
 Resolve the Vole-specific naming now.
 
