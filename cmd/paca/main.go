@@ -382,6 +382,9 @@ func imageInspect(args []string) {
 	if summary.AssembledAt != "" {
 		fmt.Printf("assembled  %s (%d chunks)\n", summary.AssembledAt, summary.Chunks)
 	}
+	if summary.LegacyManifest {
+		fmt.Println("manifest   legacy OCI/Docker manifest ignored; save the image to create a Paca artifact")
+	}
 }
 
 func imageImport(args []string) {

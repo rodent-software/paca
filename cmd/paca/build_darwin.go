@@ -6,8 +6,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"rodent.software/paca/internal/artifact"
 	"rodent.software/paca/internal/cache"
@@ -26,7 +30,8 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	if plan.File.Spec.Platform.OS != "macos" {
 		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.File.Spec.Platform.OS)
 	}
-	ctx := context.Background()
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
 	if err != nil {
 		return err
@@ -40,14 +45,10 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		return fmt.Errorf("resolve base %s: %w", from, err)
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	baseName := "build-base-" + suffix
-	baseDir := home.ImageDir(homeDir, baseName)
-	if _, err := image.Materialize(ctx, manifest, baseName, baseDir, true, store, func(message string) {
-		fmt.Fprintln(os.Stderr, message)
-	}); err != nil {
+	baseName, err := ensureBaseImage(ctx, store, manifest, homeDir)
+	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(baseDir)
 
 	secretTargets := map[string]string{}
 	for _, secret := range plan.File.Spec.Build.Secrets {
@@ -83,6 +84,17 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	}
 
 	runName := "build-" + suffix
+	committedName := "build-committed-" + suffix
+	finished := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = runtime.Remove(homeDir, runName, true)
+			_ = os.RemoveAll(home.ImageDir(homeDir, committedName))
+		case <-finished:
+		}
+	}()
+	defer close(finished)
 	if _, err := runtime.Create(homeDir, baseName, runtime.CreateOptions{
 		Name:      runName,
 		Network:   plan.File.Spec.Build.Network,
@@ -93,10 +105,6 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		return err
 	}
 	defer runtime.Remove(homeDir, runName, true)
-	// The run cloned the base. Keeping the materialized base alive until the end
-	// of the build would pin another copy of the APFS extents during a cache
-	// restore, which matters for multi-tens-of-GiB macOS disks.
-	_ = os.RemoveAll(baseDir)
 
 	build := &macBuild{
 		homeDir:       homeDir,
@@ -106,12 +114,20 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		secretSources: secretSources,
 		cache:         stepCache,
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("build cancelled: %w", err)
+	}
 	for index, step := range plan.File.Spec.Build.Steps {
 		if err := build.runStep(ctx, index, step); err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("build cancelled: %w", err)
+		}
 	}
-	committedName := "build-committed-" + suffix
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("build cancelled: %w", err)
+	}
 	if err := runtime.Commit(homeDir, runName, committedName, true); err != nil {
 		return err
 	}
@@ -144,4 +160,49 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	}
 	fmt.Printf("built %s\n", digest)
 	return nil
+}
+
+// ensureBaseImage materializes a base artifact once and reuses it for later
+// builds. The directory is hidden from `paca image list`; runtime.Create APFS
+// clones it into the per-build run. Reusing the materialized base avoids
+// writing another full macOS disk for every build and keeps cache restores from
+// pinning an extra base copy.
+func ensureBaseImage(ctx context.Context, store artifact.Store, manifest artifact.Manifest, homeDir string) (string, error) {
+	name := ".paca-base-" + manifest.Digest.Hex()
+	directory := home.ImageDir(homeDir, name)
+	valid := func() bool {
+		base, err := image.Load(directory)
+		if err != nil || base.Source == nil || base.Source.Digest != manifest.Digest.String() {
+			return false
+		}
+		if _, err := os.Stat(base.DiskPath()); err != nil {
+			return false
+		}
+		_, err = os.Stat(filepath.Join(directory, "nvram.bin"))
+		return err == nil
+	}
+	if valid() {
+		return name, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(directory), 0o755); err != nil {
+		return "", err
+	}
+	lock, err := os.OpenFile(directory+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return "", err
+	}
+	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+	if valid() {
+		return name, nil
+	}
+	if _, err := image.Materialize(ctx, manifest, name, directory, true, store, func(message string) {
+		fmt.Fprintln(os.Stderr, message)
+	}); err != nil {
+		return "", err
+	}
+	return name, nil
 }

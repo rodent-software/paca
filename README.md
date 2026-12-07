@@ -57,7 +57,7 @@ The scope, host/guest matrix and performance budget are in
 |---|---|---|---|
 | S0 | Linux VMM spike and the budget | Firecracker, Cloud Hypervisor and QEMU scored on guest support and features; one engine chosen; Linux guest boots to an agent command | met: Cloud Hypervisor chosen |
 | S1 | Linux host, Linux guest, rootfs microVM | Paca rootfs image through `paca run`; boot budget met; 8-VM smoke on the current host (50 VMs later) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
-| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm | in progress (VZ path; restore next) |
+| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm | in progress (VZ path; disk/NVRAM restore done, warm pool next) |
 | S3 | Windows host/guest on HCS, then Windows on KVM/VZ | Windows job end to end; no stray VM | planned |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell exercised on its host | planned |
 | S5 | Vole integration and cutover | One runtime per host, no feature flag | planned |
@@ -171,6 +171,17 @@ paca image import base --rootfs ./rootfs --os linux --arch amd64
 paca image import win-base --disk ./disk.vhdx --os windows --arch amd64
 ```
 
+Local prepared images from before the Paca manifest migration still load. A
+stale OCI or Docker `manifest.json` is ignored and `paca image inspect --json`
+reports `legacyManifest: true`; re-save the image to create a Paca artifact:
+
+```sh
+paca image save tahoe-base --to paca://local/tahoe-base:latest
+```
+
+OCI manifests are not interpreted as artifacts. After the save, the old
+manifest can be removed.
+
 The local store lives under `<home>/store`:
 
 ```sh
@@ -181,6 +192,11 @@ paca image pull paca://forge.example.com/base/alpine:latest --name alpine
 A future Vole-backed `artifact.Store` will implement the same interface for
 remote distribution. OCI registries, Docker/Podman images and Tart media types
 are not supported.
+
+Image output digests are content-equivalent, not bit-reproducible: a macOS
+output config carries the run MAC address and the disk/NVRAM contain normal
+boot state, so two identical builds can have different manifest digests. The
+Pacafile lock records the exact base and output digests for each build.
 
 A created run gets a deterministic address derived from its name
 (`192.168.64.200-250`) assigned over the agent, so host-to-guest traffic does
@@ -235,4 +251,5 @@ compatibility. Paca runs macOS, Windows and Linux guests, but it does not run
 macOS guests off Apple hardware and it does not emulate one guest OS inside
 another. The Paca artifact contract is images by digest; the runtime-spec verbs
 are a macOS compatibility extra. Linux networking is implemented; the next work
-is Paca base images, the macOS warm pool and the Windows/HCS path.
+is Paca base images, the macOS warm pool on top of the implemented disk/NVRAM
+restore, and the Windows/HCS path.

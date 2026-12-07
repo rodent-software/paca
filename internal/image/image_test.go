@@ -87,3 +87,29 @@ func write(t *testing.T, path, contents string) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadIgnoresLegacyManifest(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.json"), `{"os":"darwin","arch":"arm64","cpuCount":2,"memorySize":4294967296,"macAddress":"02:00:00:00:00:01","diskFormat":"raw"}`)
+	write(t, filepath.Join(dir, "manifest.json"), `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","size":1},"layers":[]}`)
+	write(t, filepath.Join(dir, "disk.img"), "disk")
+	img, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !img.LegacyManifest || img.Manifest != nil {
+		t.Fatalf("legacy image = %+v", img)
+	}
+	if !img.Summary().LegacyManifest {
+		t.Fatal("summary did not report the legacy manifest")
+	}
+}
+
+func TestLoadRejectsBrokenPacaManifest(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.json"), `{"os":"darwin","arch":"arm64","cpuCount":2,"memorySize":4294967296,"macAddress":"02:00:00:00:00:01","diskFormat":"raw"}`)
+	write(t, filepath.Join(dir, "manifest.json"), `{"schemaVersion":1,"mediaType":"application/vnd.paca.image.v1+json","config":{"mediaType":"application/vnd.paca.config.v1+json","digest":"not-a-digest","size":1}}`)
+	if _, err := Load(dir); err == nil {
+		t.Fatal("broken Paca manifest was accepted")
+	}
+}
