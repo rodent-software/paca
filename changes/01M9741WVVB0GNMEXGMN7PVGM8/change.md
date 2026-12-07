@@ -1,6 +1,6 @@
 ---
 title: "Add an optional live Git LFS integration test"
-state: open
+state: closed
 author: keenan
 base: main
 head: 047bc83caedeec706d8e52056d95a10a25fdb556
