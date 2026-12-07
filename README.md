@@ -156,7 +156,7 @@ compatibility extra and are not extended for Vole.
 
 ## Paca artifacts
 
-Paca images are stored as Paca artifacts, not OCI images. The definition format is [docs/pacafile.md](docs/pacafile.md). Build bases are digest-pinned; tags remain aliases for output and image commands, with `--allow-floating` reserved for development.
+Paca images are stored as Paca artifacts, not OCI images. The definition format is [docs/pacafile.md](docs/pacafile.md). Build bases are digest-pinned; tags remain aliases for output and image commands, with `--allow-floating` reserved for development. Each build records the resolved base, builder version and context digest in `Pacafile.lock` and the output manifest.
 
 `paca image save <image> [--to <reference>]` writes the image's config, rootfs
 layer or disk chunks, NVRAM and agent marker to the local content-addressed

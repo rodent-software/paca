@@ -39,6 +39,10 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	if err != nil {
 		return fmt.Errorf("resolve base %s: %w", from, err)
 	}
+	contextDigest, err := buildContextDigest(plan, lockPath)
+	if err != nil {
+		return err
+	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	baseName := "build-base-" + suffix
 	baseDir := home.ImageDir(homeDir, baseName)
@@ -125,20 +129,22 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		return err
 	}
 	digest, err := image.SaveWithOptions(ctx, built, out, store, image.SaveOptions{
-		Log: func(message string) { fmt.Fprintln(os.Stderr, message) },
-		Annotations: map[string]string{
-			"org.paca.pacafile": plan.File.Digest.String(),
-			"org.paca.builder":  plan.Backend,
-		},
+		Log:         func(message string) { fmt.Fprintln(os.Stderr, message) },
+		Annotations: buildAnnotations(plan, manifest.Digest, contextDigest),
+		Agent:       outputAgent(built),
 	})
 	if err != nil {
 		return err
 	}
+	builder, builderVersion := builderProvenance(plan)
 	if err := pacafile.WriteLock(lockPath, pacafile.Lock{
-		APIVersion: pacafile.APIVersion,
-		Base:       manifest.Digest.String(),
-		Output:     digest.String(),
-		BuiltAt:    time.Now().UTC().Format(time.RFC3339),
+		APIVersion:     pacafile.APIVersion,
+		Base:           manifest.Digest.String(),
+		Output:         digest.String(),
+		Builder:        builder,
+		BuilderVersion: builderVersion,
+		Context:        contextDigest.String(),
+		BuiltAt:        time.Now().UTC().Format(time.RFC3339),
 	}); err != nil {
 		return err
 	}

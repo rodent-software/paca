@@ -26,6 +26,9 @@ type SaveOptions struct {
 	// Config overrides config.json when set. Snapshots use it to remove
 	// run-specific fields such as the MAC address.
 	Config *Config
+	// Agent overrides agent.json when set. Builders clear volatile install
+	// timestamps so unchanged builds keep a stable artifact digest.
+	Agent *AgentMarker
 }
 
 // Save writes a local image as a Paca artifact into store.
@@ -72,7 +75,13 @@ func SaveWithOptions(ctx context.Context, img Image, ref artifact.Reference, sto
 	for key, value := range options.Annotations {
 		manifest.Annotations[key] = value
 	}
-	if agent, err := os.ReadFile(filepath.Join(img.Dir, "agent.json")); err == nil {
+	var agent []byte
+	if options.Agent != nil {
+		agent, err = json.MarshalIndent(options.Agent, "", "  ")
+	} else {
+		agent, err = os.ReadFile(filepath.Join(img.Dir, "agent.json"))
+	}
+	if err == nil {
 		descriptor, err := putBytes(ctx, store, artifact.MediaTypeAgent, agent)
 		if err != nil {
 			return "", err

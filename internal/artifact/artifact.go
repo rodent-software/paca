@@ -93,6 +93,11 @@ const (
 	AnnotationSnapshotKind       = "org.paca.snapshot.kind"
 	AnnotationSnapshotParent     = "org.paca.snapshot.parent"
 	AnnotationSnapshotSnar       = "org.paca.snapshot.snar"
+	AnnotationPacafile           = "org.paca.pacafile"
+	AnnotationBuilder            = "org.paca.builder"
+	AnnotationBuilderVersion     = "org.paca.builder-version"
+	AnnotationBase               = "org.paca.base"
+	AnnotationContext            = "org.paca.context"
 )
 
 const (

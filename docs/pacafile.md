@@ -99,10 +99,25 @@ persistent host directories mounted at their target. `cache: true` steps use
 the local cache; `--no-cache` bypasses it. On Linux the cache uses GNU tar
 incremental layers and a stored tar state file, so only changed rootfs files
 are written after the first layer. On macOS the fast path is an APFS clone of
-`disk.img` and `nvram.bin`, not a chunked artifact. A successful build writes
-`<Pacafile>.lock` with the base and output digests. Linux rootfs output layers
+`disk.img` and `nvram.bin`, not a chunked artifact. Linux rootfs output layers
 normalize file timestamps, so an unchanged build produces a stable artifact
 digest.
+
+## Provenance
+
+A successful build writes `<Pacafile>.lock` with:
+
+- the resolved base digest;
+- the output digest;
+- the builder name and version;
+- the build-context digest when the context can affect the build;
+- the build timestamp.
+
+The output manifest carries the matching `org.paca.pacafile`, `org.paca.base`,
+`org.paca.builder`, `org.paca.builder-version` and `org.paca.context`
+annotations. `org.paca.context` is omitted when no context directory or
+relative copy source is used. The context digest excludes the Pacafile lock
+file, so writing the lock cannot change the next build's digest.
 
 ## Step cache
 

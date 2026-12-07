@@ -120,10 +120,13 @@ spec:
 func TestWriteLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Pacafile.lock")
 	if err := WriteLock(path, Lock{
-		APIVersion: APIVersion,
-		Base:       "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-		Output:     "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-		BuiltAt:    "2026-12-06T00:00:00Z",
+		APIVersion:     APIVersion,
+		Base:           "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+		Output:         "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+		Builder:        "linux-rootfs",
+		BuilderVersion: "linux-v1",
+		Context:        "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+		BuiltAt:        "2026-12-06T00:00:00Z",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +134,10 @@ func TestWriteLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "base:") || !strings.Contains(string(data), "output:") {
-		t.Fatalf("lock = %s", data)
+	for _, field := range []string{"base:", "output:", "builder:", "builderVersion:", "context:"} {
+		if !strings.Contains(string(data), field) {
+			t.Fatalf("lock is missing %s: %s", field, data)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,5 +133,46 @@ func setTreeMtime(t *testing.T, root string, when time.Time) {
 		return os.Chtimes(path, when, when)
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSaveWithAgentOverride(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "source")
+	if err := os.MkdirAll(filepath.Join(dir, "rootfs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`)
+	write(t, filepath.Join(dir, "agent.json"), `{"protocolVersion":1,"port":1024,"user":"root","installedAt":"2026-12-07T00:00:00Z","guestOS":"linux"}`)
+	write(t, filepath.Join(dir, "rootfs", "hello"), "hello")
+	img, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := artifact.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := artifact.ParseReference("paca://example/agent:latest")
+	marker := *img.Agent
+	marker.InstalledAt = ""
+	digest, err := SaveWithOptions(ctx, img, ref, store, SaveOptions{Agent: &marker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := store.GetManifest(ctx, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Materialize(ctx, manifest, "out", out, false, store, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "agent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "2026-12-07T00:00:00Z") {
+		t.Fatalf("agent timestamp was not overridden: %s", data)
 	}
 }

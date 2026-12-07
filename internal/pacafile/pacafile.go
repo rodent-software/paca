@@ -385,10 +385,13 @@ func HostPlatform() (string, string) {
 
 // Lock is the reproducibility record written after a successful build.
 type Lock struct {
-	APIVersion string `yaml:"apiVersion"`
-	Base       string `yaml:"base"`
-	Output     string `yaml:"output"`
-	BuiltAt    string `yaml:"builtAt"`
+	APIVersion     string `yaml:"apiVersion"`
+	Base           string `yaml:"base"`
+	Output         string `yaml:"output"`
+	Builder        string `yaml:"builder,omitempty"`
+	BuilderVersion string `yaml:"builderVersion,omitempty"`
+	Context        string `yaml:"context,omitempty"`
+	BuiltAt        string `yaml:"builtAt"`
 }
 
 // WriteLock writes a Pacafile lock file.

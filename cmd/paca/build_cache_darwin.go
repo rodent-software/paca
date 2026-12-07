@@ -18,7 +18,7 @@ import (
 
 // macBuildCacheBuilder versions the macOS build environment. Bump it when a
 // builder change makes previously cached guest state invalid.
-const macBuildCacheBuilder = "paca-macos-vz-v2"
+const macBuildCacheBuilder = macosBuilderVersion
 
 // macStepCache keeps the step-cache key chain for one macOS build. The parent
 // is the base digest for the first step or the previous snapshot. The snapshot

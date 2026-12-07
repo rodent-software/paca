@@ -250,11 +250,39 @@ func (c StepCache) Restore(ctx context.Context, entry Entry, runDir string) erro
 // TreeDigest is a small helper for build inputs that are files or directories.
 // It hashes relative paths, file modes, symlink targets and file content.
 func TreeDigest(root string) (artifact.Digest, error) {
+	return TreeDigestExcluding(root)
+}
+
+// TreeDigestExcluding hashes a tree while omitting the given absolute paths.
+// It is used for the build context, where Paca's own lockfile must not feed
+// back into the next build's digest.
+func TreeDigestExcluding(root string, exclude ...string) (artifact.Digest, error) {
+	excluded := make(map[string]bool, len(exclude))
+	for _, path := range exclude {
+		if path == "" {
+			continue
+		}
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return "", err
+		}
+		excluded[absolute] = true
+	}
 	hash := sha256.New()
 	entries := make([]string, 0)
 	err := filepath.Walk(root, func(current string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		absolute, err := filepath.Abs(current)
+		if err != nil {
+			return err
+		}
+		if excluded[absolute] {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		relative, err := filepath.Rel(root, current)
 		if err != nil {

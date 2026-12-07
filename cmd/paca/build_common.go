@@ -11,8 +11,17 @@ import (
 	"strings"
 	"time"
 
+	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/internal/cache"
+	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/pacafile"
 	"rodent.software/paca/internal/runtime"
+)
+
+const (
+	linuxBuilderVersion   = "linux-v1"
+	macosBuilderVersion   = "paca-macos-vz-v2"
+	windowsBuilderVersion = "windows-hcs-v1"
 )
 
 func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Step, index int) error {
@@ -211,4 +220,79 @@ func memoryMiB(value string) int {
 		return number
 	}
 	return 0
+}
+
+// builderProvenance returns the builder name and version recorded in the
+// artifact and lockfile.
+func builderProvenance(plan pacafile.Plan) (name, version string) {
+	switch plan.Backend {
+	case "linux-rootfs":
+		return plan.Backend, linuxBuilderVersion
+	case "macos-vz":
+		return plan.Backend, macosBuilderVersion
+	case "windows-hcs":
+		return plan.Backend, windowsBuilderVersion
+	default:
+		return plan.Backend, "unknown"
+	}
+}
+
+// buildContextDigest hashes the declared context when it can affect the build.
+// A build with no context and only absolute copy sources has no context input.
+func buildContextDigest(plan pacafile.Plan, lockPath string) (artifact.Digest, error) {
+	contextDir := plan.File.Spec.Context.Dir
+	used := contextDir != ""
+	if !used {
+		for _, step := range plan.File.Spec.Build.Steps {
+			if step.Copy != nil && !filepath.IsAbs(step.Copy.From) {
+				used = true
+				break
+			}
+		}
+	}
+	if !used {
+		return "", nil
+	}
+	if contextDir == "" {
+		contextDir = "."
+	}
+	info, err := os.Stat(contextDir)
+	if err != nil {
+		return "", fmt.Errorf("build context %s: %w", contextDir, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("build context %s is not a directory", contextDir)
+	}
+	digest, err := cache.TreeDigestExcluding(contextDir, lockPath)
+	if err != nil {
+		return "", fmt.Errorf("digest build context %s: %w", contextDir, err)
+	}
+	return digest, nil
+}
+
+// buildAnnotations returns the provenance annotations written to the output
+// manifest.
+func buildAnnotations(plan pacafile.Plan, base, context artifact.Digest) map[string]string {
+	builder, version := builderProvenance(plan)
+	annotations := map[string]string{
+		artifact.AnnotationPacafile:       plan.File.Digest.String(),
+		artifact.AnnotationBuilder:        builder,
+		artifact.AnnotationBuilderVersion: version,
+		artifact.AnnotationBase:           base.String(),
+	}
+	if context != "" {
+		annotations[artifact.AnnotationContext] = context.String()
+	}
+	return annotations
+}
+
+// outputAgent returns an agent marker without the local install timestamp, so
+// saving an unchanged build produces a stable artifact.
+func outputAgent(img image.Image) *image.AgentMarker {
+	if img.Agent == nil {
+		return nil
+	}
+	marker := *img.Agent
+	marker.InstalledAt = ""
+	return &marker
 }
