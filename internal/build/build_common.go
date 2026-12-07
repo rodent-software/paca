@@ -1,11 +1,11 @@
 //go:build linux || darwin
 
-package cli
+package build
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,7 +25,7 @@ const (
 	windowsBuilderVersion = "windows-hcs-v1"
 )
 
-func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Step, index int) error {
+func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Step, index int, log io.Writer) error {
 	switch {
 	case step.Copy != nil:
 		source := step.Copy.From
@@ -43,12 +43,12 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 			if _, err := strconv.ParseUint(strings.TrimPrefix(step.Copy.Mode, "0o"), 8, 32); err != nil {
 				return fmt.Errorf("step %d copy: invalid mode %q", index, step.Copy.Mode)
 			}
-			if err := execInBuild(homeDir, runName, []string{"chmod", step.Copy.Mode, step.Copy.To}, 0); err != nil {
+			if err := execInBuild(homeDir, runName, []string{"chmod", step.Copy.Mode, step.Copy.To}, 0, log); err != nil {
 				return fmt.Errorf("step %d chmod: %w", index, err)
 			}
 		}
 		if step.Copy.Owner != "" {
-			if err := execInBuild(homeDir, runName, []string{"chown", step.Copy.Owner, step.Copy.To}, 0); err != nil {
+			if err := execInBuild(homeDir, runName, []string{"chown", step.Copy.Owner, step.Copy.To}, 0, log); err != nil {
 				return fmt.Errorf("step %d chown: %w", index, err)
 			}
 		}
@@ -64,8 +64,8 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 			Cwd:     step.Cwd,
 			User:    step.User,
 			Env:     envPairs(plan.File.Spec.Build.Env, step.Env),
-			Stdout:  os.Stdout,
-			Stderr:  os.Stderr,
+			Stdout:  log,
+			Stderr:  log,
 			Timeout: parseTimeout(step.Timeout),
 		}
 		if execOptions.Cwd == "" {
@@ -89,11 +89,11 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 	}
 }
 
-func execInBuild(homeDir, runName string, command []string, timeout time.Duration) error {
+func execInBuild(homeDir, runName string, command []string, timeout time.Duration, log io.Writer) error {
 	status, err := runtime.Exec(homeDir, runName, runtime.ExecOptions{
 		Command: command,
-		Stdout:  os.Stderr,
-		Stderr:  os.Stderr,
+		Stdout:  log,
+		Stderr:  log,
 		Timeout: timeout,
 	})
 	if err != nil {
@@ -105,7 +105,7 @@ func execInBuild(homeDir, runName string, command []string, timeout time.Duratio
 	return nil
 }
 
-func stageSecrets(homeDir, runName string, ids []string, targets, sources map[string]string) (func() error, error) {
+func stageSecrets(homeDir, runName string, ids []string, targets, sources map[string]string, log io.Writer) (func() error, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -114,7 +114,7 @@ func stageSecrets(homeDir, runName string, ids []string, targets, sources map[st
 	cleanup := func() error {
 		var firstErr error
 		for _, target := range mounted {
-			if err := execInBuild(homeDir, runName, []string{"/bin/rm", "-f", target}, 30*time.Second); err != nil && firstErr == nil {
+			if err := execInBuild(homeDir, runName, []string{"/bin/rm", "-f", target}, 30*time.Second, log); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
@@ -221,21 +221,6 @@ func memoryMiB(value string) int {
 		return number
 	}
 	return 0
-}
-
-// pushBuildOutput saves the built image to the configured remote store. The
-// local manifest keeps the user-facing output reference; the remote store
-// indexes it under the repository's image key.
-func pushBuildOutput(ctx context.Context, homeDir string, built image.Image, out artifact.Reference, options image.SaveOptions) (artifact.Digest, error) {
-	if isLocalReference(out) {
-		return "", errors.New("--push needs a remote output.ref, not a local reference")
-	}
-	store, rewritten, err := remoteStoreFor(out, homeDir, "", "")
-	if err != nil {
-		return "", err
-	}
-	options.Reference = &out
-	return image.SaveWithOptions(ctx, built, rewritten, store, options)
 }
 
 // builderProvenance returns the builder name and version recorded in the

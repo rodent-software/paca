@@ -1,6 +1,7 @@
-package cli
+package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/artifact/gitlfs"
+	"rodent.software/paca/internal/image"
 )
 
 const (
@@ -181,4 +183,19 @@ func remoteStoreFor(ref artifact.Reference, homeDir, remoteURL, prefix string) (
 
 func isLocalReference(ref artifact.Reference) bool {
 	return ref.Scheme == "file" || ref.Name == "local" || strings.HasPrefix(ref.Name, "local/")
+}
+
+// pushBuildOutput publishes a built image to the configured remote store. The
+// local manifest keeps the user-facing output reference; the remote store
+// indexes it under the repository's image key.
+func pushBuildOutput(ctx context.Context, homeDir string, built image.Image, out artifact.Reference, options image.SaveOptions) (artifact.Digest, error) {
+	if isLocalReference(out) {
+		return "", errors.New("--push needs a remote output.ref, not a local reference")
+	}
+	store, rewritten, err := remoteStoreFor(out, homeDir, "", "")
+	if err != nil {
+		return "", err
+	}
+	options.Reference = &out
+	return image.SaveWithOptions(ctx, built, rewritten, store, options)
 }

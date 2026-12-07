@@ -1,6 +1,6 @@
 //go:build !linux && !darwin
 
-package cli
+package build
 
 import (
 	"errors"
@@ -8,6 +8,6 @@ import (
 	"rodent.software/paca/pacafile"
 )
 
-func executeBuild(_ pacafile.Plan, _ string, _ map[string]string, _ string, _, _ bool) error {
+func Execute(_ pacafile.Plan, _ string, _ map[string]string, _ string, _, _ bool, _ Options) error {
 	return errors.New("Pacafile build is not implemented on this host yet")
 }

@@ -1,12 +1,14 @@
-package cli
+package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
 	"testing"
 
 	"rodent.software/paca/artifact"
+	"rodent.software/paca/internal/image"
 )
 
 func TestRemoteSpecsFromFile(t *testing.T) {
@@ -93,5 +95,12 @@ func TestDefaultPushReference(t *testing.T) {
 	}
 	if _, err := defaultPushReference(home, "ci-linux", "", ""); err == nil {
 		t.Fatal("multiple remotes chose a default")
+	}
+}
+
+func TestPushBuildOutputRejectsLocalReference(t *testing.T) {
+	ref, _ := artifact.ParseReference("paca://local/base:latest")
+	if _, err := pushBuildOutput(context.Background(), t.TempDir(), image.Image{}, ref, image.SaveOptions{}); err == nil {
+		t.Fatal("push accepted a local reference")
 	}
 }

@@ -1,6 +1,6 @@
 //go:build darwin
 
-package cli
+package build
 
 import (
 	"context"
@@ -23,13 +23,14 @@ import (
 	"rodent.software/paca/pacafile"
 )
 
-// executeBuild builds a macOS Paca image by booting a clone of the base image,
+// Execute builds a macOS Paca image by booting a clone of the base image,
 // provisioning it through the agent, committing the disk/NVRAM, and saving the
 // result as a Paca artifact.
-func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, useCache, push bool) error {
+func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, useCache, push bool, options Options) error {
 	if plan.File.Spec.Platform.OS != "macos" {
 		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.File.Spec.Platform.OS)
 	}
+	log := options.logWriter()
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
@@ -68,7 +69,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 			return err
 		}
 		snapshotter := macossnapshot.New(filepath.Join(homeDir, "cache", "build", "snapshots"), homeDir, func(message string) {
-			fmt.Fprintln(os.Stderr, message)
+			fmt.Fprintln(log, message)
 		})
 		stepCache = newMacStepCache(cacheStore, snapshotter, manifest.Digest,
 			plan.File.Spec.Platform.OS+"/"+plan.File.Spec.Platform.Arch)
@@ -117,6 +118,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		secretTargets: secretTargets,
 		secretSources: secretSources,
 		cache:         stepCache,
+		log:           log,
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("build cancelled: %w", err)
@@ -145,7 +147,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		return err
 	}
 	saveOptions := image.SaveOptions{
-		Log:         func(message string) { fmt.Fprintln(os.Stderr, message) },
+		Log:         func(message string) { fmt.Fprintln(log, message) },
 		Annotations: buildAnnotations(plan, manifest.Digest, contextDigest),
 		Agent:       outputAgent(built),
 	}
@@ -154,14 +156,14 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		return err
 	}
 	if push {
-		pushed, err := pushBuildOutput(ctx, homeDir, built, out, saveOptions)
+		pushed, err := options.push(ctx, built, out, saveOptions)
 		if err != nil {
 			return err
 		}
 		if pushed != digest {
 			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
 		}
-		fmt.Printf("pushed %s\n", pushed)
+		fmt.Fprintf(options.outputWriter(), "pushed %s\n", pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
 	if err := pacafile.WriteLock(lockPath, pacafile.Lock{
@@ -175,7 +177,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	}); err != nil {
 		return err
 	}
-	fmt.Printf("built %s\n", digest)
+	fmt.Fprintf(options.outputWriter(), "built %s\n", digest)
 	return nil
 }
 
@@ -217,7 +219,7 @@ func ensureBaseImage(ctx context.Context, store artifact.Store, manifest artifac
 		return name, nil
 	}
 	if _, err := image.Materialize(ctx, manifest, name, directory, true, store, func(message string) {
-		fmt.Fprintln(os.Stderr, message)
+		fmt.Fprintln(log, message)
 	}); err != nil {
 		return "", err
 	}

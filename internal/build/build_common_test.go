@@ -1,9 +1,8 @@
 //go:build linux || darwin
 
-package cli
+package build
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -130,12 +129,5 @@ func TestOutputAgentClearsInstallTime(t *testing.T) {
 	}
 	if outputAgent(image.Image{}) != nil {
 		t.Fatal("image without an agent got one")
-	}
-}
-
-func TestPushBuildOutputRejectsLocalReference(t *testing.T) {
-	ref, _ := artifact.ParseReference("paca://local/base:latest")
-	if _, err := pushBuildOutput(context.Background(), t.TempDir(), image.Image{}, ref, image.SaveOptions{}); err == nil {
-		t.Fatal("push accepted a local reference")
 	}
 }

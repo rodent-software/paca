@@ -1,10 +1,11 @@
 //go:build darwin
 
-package cli
+package build
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -202,6 +203,14 @@ type macBuild struct {
 	cache         *macStepCache
 	dirty         bool
 	exec          func(index int, step pacafile.Step) error
+	log           io.Writer
+}
+
+func (b *macBuild) logWriter() io.Writer {
+	if b.log != nil {
+		return b.log
+	}
+	return io.Discard
 }
 
 func (b *macBuild) runDir() string { return home.RunDir(b.homeDir, b.runName) }
@@ -212,12 +221,12 @@ func (b *macBuild) runStep(ctx context.Context, index int, step pacafile.Step) e
 	}
 	cacheable := step.Cache && len(step.Secrets) == 0 && len(step.Caches) == 0
 	if step.Cache && !cacheable {
-		fmt.Fprintf(os.Stderr, "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
+		fmt.Fprintf(b.logWriter(), "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
 	}
 	if cacheable && b.dirty {
 		digest, err := b.cache.snapshotChild(ctx, b.runDir())
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "paca: step %d: cannot snapshot before cache lookup: %v\n", index, err)
+			fmt.Fprintf(b.logWriter(), "paca: step %d: cannot snapshot before cache lookup: %v\n", index, err)
 			cacheable = false
 		} else {
 			b.cache.parent = digest
@@ -229,21 +238,21 @@ func (b *macBuild) runStep(ctx context.Context, index int, step pacafile.Step) e
 		var err error
 		key, err = b.key(step)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "paca: step %d: cache key: %v\n", index, err)
+			fmt.Fprintf(b.logWriter(), "paca: step %d: cache key: %v\n", index, err)
 			cacheable = false
 		}
 	}
 	if cacheable {
 		entry, hit, err := b.cache.steps.Lookup(ctx, key)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "paca: step %d: cache lookup: %v\n", index, err)
+			fmt.Fprintf(b.logWriter(), "paca: step %d: cache lookup: %v\n", index, err)
 		} else if hit {
 			if err := b.cache.steps.Restore(ctx, entry, b.runDir()); err != nil {
-				fmt.Fprintf(os.Stderr, "paca: step %d: cache restore: %v\n", index, err)
+				fmt.Fprintf(b.logWriter(), "paca: step %d: cache restore: %v\n", index, err)
 			} else {
 				b.cache.parent = entry.Snapshot
 				b.dirty = false
-				fmt.Fprintf(os.Stderr, "paca: step %d: cache hit %s\n", index, entry.Snapshot)
+				fmt.Fprintf(b.logWriter(), "paca: step %d: cache hit %s\n", index, entry.Snapshot)
 				return nil
 			}
 		}
@@ -262,13 +271,13 @@ func (b *macBuild) runStep(ctx context.Context, index int, step pacafile.Step) e
 		"parent":   parent.String(),
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "paca: step %d: cache save: %v\n", index, err)
+		fmt.Fprintf(b.logWriter(), "paca: step %d: cache save: %v\n", index, err)
 		b.dirty = true
 		return nil
 	}
 	b.cache.parent = entry.Snapshot
 	b.dirty = false
-	fmt.Fprintf(os.Stderr, "paca: step %d: cached %s\n", index, entry.Snapshot)
+	fmt.Fprintf(b.logWriter(), "paca: step %d: cached %s\n", index, entry.Snapshot)
 	return nil
 }
 
@@ -296,11 +305,11 @@ func (b *macBuild) executeStep(index int, step pacafile.Step) error {
 }
 
 func (b *macBuild) execute(index int, step pacafile.Step) error {
-	cleanup, err := stageSecrets(b.homeDir, b.runName, step.Secrets, b.secretTargets, b.secretSources)
+	cleanup, err := stageSecrets(b.homeDir, b.runName, step.Secrets, b.secretTargets, b.secretSources, b.logWriter())
 	if err != nil {
 		return fmt.Errorf("step %d secrets: %w", index, err)
 	}
-	stepErr := runBuildStep(b.homeDir, b.runName, b.plan, step, index)
+	stepErr := runBuildStep(b.homeDir, b.runName, b.plan, step, index, b.logWriter())
 	if cleanup != nil {
 		if cleanupErr := cleanup(); stepErr == nil && cleanupErr != nil {
 			stepErr = fmt.Errorf("step %d secret cleanup: %w", index, cleanupErr)

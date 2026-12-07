@@ -1,6 +1,6 @@
 //go:build linux
 
-package cli
+package build
 
 import (
 	"context"
@@ -19,11 +19,12 @@ import (
 	"rodent.software/paca/pacafile"
 )
 
-// executeBuild builds a Linux Paca image from a Pacafile. It uses a writable
+// Execute builds a Linux Paca image from a Pacafile. It uses a writable
 // rootfs run, executes the steps through the agent, and saves the resulting
 // directory as a new Paca artifact.
-func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool) error {
+func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
 	ctx := context.Background()
+	log := options.logWriter()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
 	if err != nil {
 		return err
@@ -44,7 +45,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	baseName := "build-work-" + suffix
 	baseDir := home.ImageDir(homeDir, baseName)
 	if _, err := image.Materialize(ctx, baseManifest, baseName, baseDir, true, store, func(message string) {
-		fmt.Fprintln(os.Stderr, message)
+		fmt.Fprintln(log, message)
 	}); err != nil {
 		return err
 	}
@@ -120,7 +121,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	snapshotCurrent := func() (artifact.Digest, error) {
 		dir := baseDir
 		if runName != "" {
-			if err := execInBuild(homeDir, runName, []string{"/bin/sync"}, 30*time.Second); err != nil {
+			if err := execInBuild(homeDir, runName, []string{"/bin/sync"}, 30*time.Second, log); err != nil {
 				return "", err
 			}
 			dir = home.RunDir(homeDir, runName)
@@ -131,12 +132,12 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	for index, step := range plan.File.Spec.Build.Steps {
 		cacheable := cacheEnabled && step.Cache && len(step.Secrets) == 0 && len(step.Caches) == 0
 		if cacheEnabled && step.Cache && !cacheable {
-			fmt.Fprintf(os.Stderr, "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
+			fmt.Fprintf(log, "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
 		}
 		if cacheable && dirty {
 			digest, err := snapshotCurrent()
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "paca: step %d: cannot snapshot before cache lookup: %v\n", index, err)
+				fmt.Fprintf(log, "paca: step %d: cannot snapshot before cache lookup: %v\n", index, err)
 			} else {
 				parent = digest
 				dirty = false
@@ -149,7 +150,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		if cacheable {
 			entry, hit, err := stepCache.Lookup(ctx, key)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "paca: step %d: cache lookup: %v\n", index, err)
+				fmt.Fprintf(log, "paca: step %d: cache lookup: %v\n", index, err)
 			} else if hit {
 				if err := discardRun(); err != nil {
 					return err
@@ -159,21 +160,21 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 				}
 				parent = entry.Snapshot
 				dirty = false
-				fmt.Fprintf(os.Stderr, "paca: step %d: cache hit %s\n", index, entry.Snapshot)
+				fmt.Fprintf(log, "paca: step %d: cache hit %s\n", index, entry.Snapshot)
 				continue
 			}
 			if keyErr != nil {
-				fmt.Fprintf(os.Stderr, "paca: step %d: cache key: %v\n", index, keyErr)
+				fmt.Fprintf(log, "paca: step %d: cache key: %v\n", index, keyErr)
 			}
 		}
 		if err := startRun(); err != nil {
 			return err
 		}
-		cleanup, err := stageSecrets(homeDir, runName, step.Secrets, secretTargets, secretSources)
+		cleanup, err := stageSecrets(homeDir, runName, step.Secrets, secretTargets, secretSources, log)
 		if err != nil {
 			return fmt.Errorf("step %d secrets: %w", index, err)
 		}
-		stepErr := runBuildStep(homeDir, runName, plan, step, index)
+		stepErr := runBuildStep(homeDir, runName, plan, step, index, log)
 		if cleanup != nil {
 			if cleanupErr := cleanup(); stepErr == nil && cleanupErr != nil {
 				stepErr = fmt.Errorf("step %d secret cleanup: %w", index, cleanupErr)
@@ -183,16 +184,16 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 			return stepErr
 		}
 		if cacheable {
-			if err := execInBuild(homeDir, runName, []string{"/bin/sync"}, 30*time.Second); err != nil {
-				fmt.Fprintf(os.Stderr, "paca: step %d: sync before cache save: %v\n", index, err)
+			if err := execInBuild(homeDir, runName, []string{"/bin/sync"}, 30*time.Second, log); err != nil {
+				fmt.Fprintf(log, "paca: step %d: sync before cache save: %v\n", index, err)
 				dirty = true
 			} else if entry, err := stepCache.Save(ctx, key, home.RunDir(homeDir, runName), nil); err != nil {
-				fmt.Fprintf(os.Stderr, "paca: step %d: cache save: %v\n", index, err)
+				fmt.Fprintf(log, "paca: step %d: cache save: %v\n", index, err)
 				dirty = true
 			} else {
 				parent = entry.Snapshot
 				dirty = false
-				fmt.Fprintf(os.Stderr, "paca: step %d: cached %s\n", index, entry.Snapshot)
+				fmt.Fprintf(log, "paca: step %d: cached %s\n", index, entry.Snapshot)
 			}
 		} else {
 			dirty = true
@@ -215,7 +216,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		return err
 	}
 	saveOptions := image.SaveOptions{
-		Log:         func(message string) { fmt.Fprintln(os.Stderr, message) },
+		Log:         func(message string) { fmt.Fprintln(log, message) },
 		Annotations: buildAnnotations(plan, baseManifest.Digest, contextDigest),
 		Agent:       outputAgent(built),
 	}
@@ -224,14 +225,14 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 		return err
 	}
 	if push {
-		pushed, err := pushBuildOutput(ctx, homeDir, built, out, saveOptions)
+		pushed, err := options.push(ctx, built, out, saveOptions)
 		if err != nil {
 			return err
 		}
 		if pushed != digest {
 			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
 		}
-		fmt.Printf("pushed %s\n", pushed)
+		fmt.Fprintf(options.outputWriter(), "pushed %s\n", pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
 	if err := pacafile.WriteLock(lockPath, pacafile.Lock{
@@ -245,7 +246,7 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	}); err != nil {
 		return err
 	}
-	fmt.Printf("built %s\n", digest)
+	fmt.Fprintf(options.outputWriter(), "built %s\n", digest)
 	return nil
 }
 

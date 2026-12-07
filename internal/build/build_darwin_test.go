@@ -1,6 +1,6 @@
 //go:build darwin
 
-package cli
+package build
 
 import (
 	"context"
