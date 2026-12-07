@@ -1,11 +1,15 @@
 ---
 title: "Add the repository-scoped Vole store read path"
-state: open
+state: merged
 author: keenan
 base: main
 head: b0613c6cb7711127b50a171644a4df44aaa59dc3
 head_ref: issue/71-vole-store
 created: 2026-12-07T01:35:15Z
+merged_base: dca223f727a789a1a3afb4a874a28b9de0ef8b1e
+merged_head: b0613c6cb7711127b50a171644a4df44aaa59dc3
+merged_by: keenan
+merged_at: 2026-12-07T01:37:51Z
 ---
 First slice for #71.
 
