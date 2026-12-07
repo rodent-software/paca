@@ -7,6 +7,10 @@ labels:
   - tracking
   - v2
 ---
+#63  01M96R3SM43HMGW7EJ5A3JFR7Z  Tracking: Pacafile and Paca-native image artifacts
+state: open   author: keenan   created: 2026-12-06T22:38:08Z
+labels: tracking, v2
+
 Paca can pull, prepare and commit images, but it cannot yet let a user declare an
 image and rebuild it repeatably. This issue tracks Pacafile together with the
 Paca-native artifact and store layer it depends on.
@@ -321,7 +325,6 @@ paca build -f Pacafile
 paca build -f Pacafile --check
 paca build -f Pacafile --print-plan
 paca build -f Pacafile -t paca://forge.example.com/acme/images/macos:latest
-paca build -f Pacafile --push
 paca build -f Pacafile --no-cache
 paca build -f Pacafile --secret id=token,env=TOKEN
 ```
@@ -362,7 +365,8 @@ starts.
   snapshots. No Docker layer-cache semantics.
 - [ ] **P8: Vole store.** Implement the `artifact.Store` interface over Vole's
   content-addressed storage, auth and permissions. Separate from Pacafile, but
-  the interface must not need changing for it.
+  the interface must not need changing for it. `--push` and remote publication
+  are deferred with this work.
 
 ## Acceptance criteria
 
@@ -376,10 +380,17 @@ starts.
 - No Paca image path depends on Docker, Podman, Tart, BuildKit or `internal/oci`.
 - Secrets used during build are absent from the output artifact.
 - Existing local prepared macOS images still load after the manifest migration.
-- `--print-plan`, `--no-cache` and `--push` behave as documented.
+- `--print-plan` and `--no-cache` behave as documented.
 - The repository has a Pacafile reference, working examples, and updated
   `docs/scope.md`, README and #25 plan.
 - Nothing reintroduces the retired Swift runtime or Tart as a build dependency.
+
+## Deferred
+
+- `--push` and remote publication. Builds write to the local artifact store for
+  now. Pushing needs the Vole-backed store plus decisions on target selection,
+  authentication, tag updates, retries and failure semantics. Do not add a
+  local-only `--push` stub or count it as an acceptance criterion here.
 
 ## Open questions
 
