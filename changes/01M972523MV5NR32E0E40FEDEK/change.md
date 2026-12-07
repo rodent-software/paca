@@ -3,7 +3,7 @@ title: "Complete the macOS warm pool and lifecycle close-out"
 state: open
 author: keenan
 base: main
-head: 8aa99cf559f9a4bde66d5cbb197b7a579e78ef22
+head: 0c8e0bcda65fbe2cdb8db3763c80bf40e3d7a5d5
 head_ref: issue/72-74-macos-s2
 closes:
   - 01M970TA2S9PQF1XM1BX4RHG5T
