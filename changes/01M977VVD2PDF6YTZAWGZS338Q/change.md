@@ -1,11 +1,15 @@
 ---
 title: "Expose the artifact and Pacafile packages as libraries"
-state: open
+state: merged
 author: keenan
 base: main
 head: 41b07a5f19e43af4bd505c3c7977f702bea83bc5
 head_ref: public-libraries
 created: 2026-12-07T03:13:25Z
+merged_base: 66770e9381d7815caab824c6e6d75e1ca04ac633
+merged_head: 41b07a5f19e43af4bd505c3c7977f702bea83bc5
+merged_by: keenan
+merged_at: 2026-12-07T03:14:31Z
 ---
 Expose the packages that define the Paca artifact contract.
 
