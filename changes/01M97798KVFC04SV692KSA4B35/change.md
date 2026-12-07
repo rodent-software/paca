@@ -19,6 +19,8 @@ Removed:
 - `spike/vz` (S2 VZ harness)
 - `Scripts/spike-linux.sh`, `Scripts/spike-vz.sh`
 - `Scripts/build-linux-tpm-guest.sh`
+- `Examples/pacafiles` (replaced by tests and docs)
+- `Examples/runc-caller` (runc surface remains documented)
 
 Changed:
 
@@ -27,14 +29,17 @@ Changed:
 - macOS entitlements move to `packaging/macos.entitlements`.
 - `Scripts/install-vole-runner.sh` accepts an installed `paca` on `PATH` and
   only falls back to `.build/paca-go` for a source checkout.
-- `Examples/oci-caller` is renamed to `Examples/runc-caller` to match the
-  runc-compatible surface rather than implying OCI image support.
+- The Xcode workflow fixture moves to `testdata/macos-xcode`; the workflow and
+  docs use the new path.
+- Pacafile examples are real tests and Go example functions in
+  `internal/pacafile/example_test.go`; the user-facing example is inline in
+  `docs/pacafile.md`.
 - Historical spike docs carry a note that the harness was removed.
 
 Kept in the repo, out of the release bundle:
 
 - `Scripts/` for builds and runner install
-- `Examples/` for Pacafiles and the Xcode workflow
+- `testdata/` for the Xcode workflow fixture
 - `bench/` for the checkout probe and measurements
 
 `go test ./...`, `go vet ./...` and shell syntax checks pass.
