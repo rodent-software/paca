@@ -176,7 +176,8 @@ Paca images are stored as Paca artifacts, not OCI images. The definition format 
 `paca image save <image> [--to <reference>]` writes the image's config, rootfs
 layer or disk chunks, NVRAM and agent marker to the local content-addressed
 store. `paca image push <image> [--to <reference>]` writes the same artifact to a
-configured Git + LFS repository. `paca image pull <reference>` resolves the
+configured Git + LFS repository; `paca build --push` does this for the build
+output. `paca image pull <reference>` resolves the
 manifest from the local or remote store, verifies every blob, and materializes a
 local image. `paca image inspect` shows the platform, digest and artifact
 metadata.

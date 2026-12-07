@@ -391,3 +391,17 @@ func TestRemotePrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestPushConflictDetection(t *testing.T) {
+	for _, output := range []string{
+		" ! [rejected]        paca -> paca (non-fast-forward)",
+		"! [rejected] paca -> paca (fetch first)",
+	} {
+		if !pushConflict([]byte(output)) {
+			t.Errorf("did not detect conflict in %q", output)
+		}
+	}
+	if pushConflict([]byte("Permission denied (publickey)")) {
+		t.Error("auth failure was treated as a metadata conflict")
+	}
+}

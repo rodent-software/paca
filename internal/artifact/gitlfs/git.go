@@ -145,7 +145,21 @@ func (g *GitRepository) WriteFiles(ctx context.Context, message string, files ma
 	if err := g.gitErr(ctx, "-c", "user.name=Paca", "-c", "user.email=paca@localhost", "commit", "-m", message); err != nil {
 		return err
 	}
-	return g.gitErr(ctx, "push", "origin", "HEAD:refs/heads/"+g.branch)
+	output, err := g.run(ctx, "push", "origin", "HEAD:refs/heads/"+g.branch)
+	if err == nil {
+		return nil
+	}
+	if pushConflict(output) {
+		return fmt.Errorf("%w: %s", ErrConflict, strings.TrimSpace(string(output)))
+	}
+	return fmt.Errorf("git push: %w: %s", err, strings.TrimSpace(string(output)))
+}
+
+func pushConflict(output []byte) bool {
+	message := strings.ToLower(string(output))
+	return strings.Contains(message, "non-fast-forward") ||
+		strings.Contains(message, "fetch first") ||
+		strings.Contains(message, "[rejected]")
 }
 
 func (g *GitRepository) syncLocked(ctx context.Context) error {

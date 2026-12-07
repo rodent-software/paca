@@ -65,7 +65,7 @@ Usage:
   paca image pull <reference> [--name <name>] [--force] [--remote <url>] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>]
-  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--allow-floating] [-t <reference>] [--home <path>] [--secret id=env:VAR]
+  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--allow-floating] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
@@ -100,6 +100,7 @@ func buildCommand(args []string) {
 		secrets       = map[string]string{}
 		noCache       bool
 		allowFloating bool
+		push          bool
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -117,6 +118,8 @@ func buildCommand(args []string) {
 			noCache = true
 		case args[i] == "--allow-floating":
 			allowFloating = true
+		case args[i] == "--push":
+			push = true
 		case args[i] == "--secret":
 			if i+1 >= len(args) {
 				fail(fmt.Errorf("--secret needs id=source"))
@@ -154,7 +157,7 @@ func buildCommand(args []string) {
 		case strings.HasPrefix(args[i], "-"):
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
-			fail(fmt.Errorf("usage: paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--allow-floating] [-t <reference>] [--home <path>] [--secret id=env:VAR]"))
+			fail(fmt.Errorf("usage: paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--allow-floating] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]"))
 		}
 	}
 	definition, err := pacafile.Load(file)
@@ -197,7 +200,19 @@ func buildCommand(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	if err := executeBuild(plan, dir, secrets, file+".lock", !noCache); err != nil {
+	if push {
+		out, err := artifact.ParseReference(plan.File.Spec.Output.Ref)
+		if err != nil {
+			fail(err)
+		}
+		if isLocalReference(out) {
+			fail(errors.New("--push needs a remote output.ref, not a local reference"))
+		}
+		if _, _, err := remoteStoreFor(out, dir, "", ""); err != nil {
+			fail(err)
+		}
+	}
+	if err := executeBuild(plan, dir, secrets, file+".lock", !noCache, push); err != nil {
 		fail(err)
 	}
 }

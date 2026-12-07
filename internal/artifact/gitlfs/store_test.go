@@ -307,3 +307,49 @@ func TestResolverLongestPrefix(t *testing.T) {
 		t.Fatal("non-paca reference was accepted")
 	}
 }
+
+type conflictRepository struct {
+	dirRepository
+	onConflict func()
+}
+
+func (r *conflictRepository) WriteFiles(ctx context.Context, message string, files map[string][]byte, remove []string) error {
+	if r.onConflict != nil {
+		conflict := r.onConflict
+		r.onConflict = nil
+		conflict()
+		return gitlfs.ErrConflict
+	}
+	return r.dirRepository.WriteFiles(ctx, message, files, remove)
+}
+
+func TestStoreRetriesConcurrentTag(t *testing.T) {
+	root := t.TempDir()
+	objects := t.TempDir()
+	target := artifact.FromBytes([]byte("target"))
+	other := artifact.FromBytes([]byte("other"))
+	repository := &conflictRepository{dirRepository: dirRepository{root: root, objects: objects}}
+	repository.onConflict = func() {
+		writeIndex(t, root, map[string]gitlfs.Image{
+			"images/other": {Tags: map[string]artifact.Digest{"latest": other}},
+		})
+	}
+	store := gitlfs.New(repository)
+	if err := store.Tag(context.Background(), "images/alpha", "latest", target); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index gitlfs.Index
+	if err := json.Unmarshal(data, &index); err != nil {
+		t.Fatal(err)
+	}
+	if got := index.Images["images/alpha"].Tags["latest"]; got != target {
+		t.Fatalf("alpha tag = %s, want %s", got, target)
+	}
+	if got := index.Images["images/other"].Tags["latest"]; got != other {
+		t.Fatalf("other tag = %s, want %s; concurrent update was lost", got, other)
+	}
+}

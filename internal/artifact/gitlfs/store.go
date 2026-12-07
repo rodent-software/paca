@@ -11,6 +11,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"rodent.software/paca/internal/artifact"
 )
@@ -38,7 +39,16 @@ type Image struct {
 	Tags map[string]artifact.Digest `json:"tags,omitempty"`
 }
 
-const indexVersion = 1
+const (
+	indexVersion           = 1
+	metadataWriteAttempts  = 5
+	metadataRetryBaseDelay = 25 * time.Millisecond
+)
+
+// ErrConflict means another writer changed the metadata branch. Store
+// operations reread the index and retry; callers see this only after the
+// retry limit.
+var ErrConflict = errors.New("metadata changed concurrently")
 
 // Store is an artifact.Store scoped to one Git repository.
 type Store struct {
@@ -85,6 +95,40 @@ func marshalIndex(index Index) ([]byte, error) {
 		index.Images = map[string]Image{}
 	}
 	return json.MarshalIndent(index, "", "  ")
+}
+
+func cloneFiles(files map[string][]byte) map[string][]byte {
+	cloned := make(map[string][]byte, len(files))
+	for path, data := range files {
+		cloned[path] = data
+	}
+	return cloned
+}
+
+func (s *Store) updateMetadata(ctx context.Context, message string, update func() (map[string][]byte, []string, error)) error {
+	for attempt := 0; attempt < metadataWriteAttempts; attempt++ {
+		files, remove, err := update()
+		if err != nil {
+			return err
+		}
+		err = s.Repo.WriteFiles(ctx, message, files, remove)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, ErrConflict) {
+			return err
+		}
+		if attempt+1 == metadataWriteAttempts {
+			return err
+		}
+		delay := time.Duration(attempt+1) * metadataRetryBaseDelay
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	return nil
 }
 
 // Stat returns a blob's size.
@@ -207,37 +251,41 @@ func (s *Store) PutManifest(ctx context.Context, ref artifact.Reference, manifes
 	if ref.Digest != "" && ref.Digest != digest {
 		return "", artifact.MismatchError{Expected: ref.Digest, Actual: digest}
 	}
-	files := map[string][]byte{
+	baseFiles := map[string][]byte{
 		manifestPath(digest):               data,
 		objectPath(manifest.Config.Digest): pointer(manifest.Config.Digest, manifest.Config.Size),
 	}
 	for _, blob := range manifest.Blobs {
-		files[objectPath(blob.Digest)] = pointer(blob.Digest, blob.Size)
+		baseFiles[objectPath(blob.Digest)] = pointer(blob.Digest, blob.Size)
 	}
-	if ref.Name != "" && ref.Tag != "" {
-		if err := validateTag(ref.Tag); err != nil {
-			return "", err
-		}
-		index, err := s.loadIndex(ctx)
-		if err != nil {
-			if !errors.Is(err, artifact.ErrNotFound) {
-				return "", err
+	update := func() (map[string][]byte, []string, error) {
+		files := cloneFiles(baseFiles)
+		if ref.Name != "" && ref.Tag != "" {
+			if err := validateTag(ref.Tag); err != nil {
+				return nil, nil, err
 			}
-			index = emptyIndex()
+			index, err := s.loadIndex(ctx)
+			if err != nil {
+				if !errors.Is(err, artifact.ErrNotFound) {
+					return nil, nil, err
+				}
+				index = emptyIndex()
+			}
+			image := index.Images[ref.Name]
+			if image.Tags == nil {
+				image.Tags = map[string]artifact.Digest{}
+			}
+			image.Tags[ref.Tag] = digest
+			index.Images[ref.Name] = image
+			indexData, err := marshalIndex(index)
+			if err != nil {
+				return nil, nil, err
+			}
+			files["index.json"] = indexData
 		}
-		image := index.Images[ref.Name]
-		if image.Tags == nil {
-			image.Tags = map[string]artifact.Digest{}
-		}
-		image.Tags[ref.Tag] = digest
-		index.Images[ref.Name] = image
-		indexData, err := marshalIndex(index)
-		if err != nil {
-			return "", err
-		}
-		files["index.json"] = indexData
+		return files, nil, nil
 	}
-	if err := s.Repo.WriteFiles(ctx, "paca: put manifest "+digest.Hex(), files, nil); err != nil {
+	if err := s.updateMetadata(ctx, "paca: put manifest "+digest.Hex(), update); err != nil {
 		return "", err
 	}
 	return digest, nil
@@ -257,24 +305,27 @@ func (s *Store) Tag(ctx context.Context, name, tag string, digest artifact.Diges
 	if _, err := artifact.ParseDigest(string(digest)); err != nil {
 		return err
 	}
-	index, err := s.loadIndex(ctx)
-	if err != nil {
-		if !errors.Is(err, artifact.ErrNotFound) {
-			return err
+	update := func() (map[string][]byte, []string, error) {
+		index, err := s.loadIndex(ctx)
+		if err != nil {
+			if !errors.Is(err, artifact.ErrNotFound) {
+				return nil, nil, err
+			}
+			index = emptyIndex()
 		}
-		index = emptyIndex()
+		image := index.Images[name]
+		if image.Tags == nil {
+			image.Tags = map[string]artifact.Digest{}
+		}
+		image.Tags[tag] = digest
+		index.Images[name] = image
+		data, err := marshalIndex(index)
+		if err != nil {
+			return nil, nil, err
+		}
+		return map[string][]byte{"index.json": data}, nil, nil
 	}
-	image := index.Images[name]
-	if image.Tags == nil {
-		image.Tags = map[string]artifact.Digest{}
-	}
-	image.Tags[tag] = digest
-	index.Images[name] = image
-	data, err := marshalIndex(index)
-	if err != nil {
-		return err
-	}
-	return s.Repo.WriteFiles(ctx, "paca: tag "+name+":"+tag, map[string][]byte{"index.json": data}, nil)
+	return s.updateMetadata(ctx, "paca: tag "+name+":"+tag, update)
 }
 
 // Tags lists the tags for one image.
@@ -306,38 +357,45 @@ func (s *Store) DeleteManifest(ctx context.Context, ref artifact.Reference) erro
 	if ref.Name == "" && ref.Digest == "" {
 		return errors.New("delete needs an image name or digest")
 	}
-	index, indexErr := s.loadIndex(ctx)
-	if indexErr != nil && !errors.Is(indexErr, artifact.ErrNotFound) {
-		return indexErr
-	}
 	if ref.Digest == "" {
 		tag := ref.TagOrLatest()
-		if indexErr != nil {
-			return fmt.Errorf("%s:%s: %w", ref.Name, tag, artifact.ErrNotFound)
+		update := func() (map[string][]byte, []string, error) {
+			index, err := s.loadIndex(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			image, ok := index.Images[ref.Name]
+			if !ok {
+				return nil, nil, fmt.Errorf("%s:%s: %w", ref.Name, tag, artifact.ErrNotFound)
+			}
+			if _, ok := image.Tags[tag]; !ok {
+				return nil, nil, fmt.Errorf("%s:%s: %w", ref.Name, tag, artifact.ErrNotFound)
+			}
+			delete(image.Tags, tag)
+			index.Images[ref.Name] = image
+			data, err := marshalIndex(index)
+			if err != nil {
+				return nil, nil, err
+			}
+			return map[string][]byte{"index.json": data}, nil, nil
 		}
-		image, ok := index.Images[ref.Name]
-		if !ok {
-			return fmt.Errorf("%s:%s: %w", ref.Name, tag, artifact.ErrNotFound)
-		}
-		if _, ok := image.Tags[tag]; !ok {
-			return fmt.Errorf("%s:%s: %w", ref.Name, tag, artifact.ErrNotFound)
-		}
-		delete(image.Tags, tag)
-		index.Images[ref.Name] = image
-		data, err := marshalIndex(index)
-		if err != nil {
-			return err
-		}
-		return s.Repo.WriteFiles(ctx, "paca: remove tag "+ref.Name+":"+tag, map[string][]byte{"index.json": data}, nil)
+		return s.updateMetadata(ctx, "paca: remove tag "+ref.Name+":"+tag, update)
 	}
-	if indexErr == nil {
-		for name, image := range index.Images {
-			for tag, digest := range image.Tags {
-				if digest == ref.Digest {
-					return fmt.Errorf("manifest %s is still tagged as %s:%s", ref.Digest, name, tag)
+	update := func() (map[string][]byte, []string, error) {
+		index, err := s.loadIndex(ctx)
+		if err != nil && !errors.Is(err, artifact.ErrNotFound) {
+			return nil, nil, err
+		}
+		if err == nil {
+			for name, image := range index.Images {
+				for tag, digest := range image.Tags {
+					if digest == ref.Digest {
+						return nil, nil, fmt.Errorf("manifest %s is still tagged as %s:%s", ref.Digest, name, tag)
+					}
 				}
 			}
 		}
+		return nil, []string{manifestPath(ref.Digest)}, nil
 	}
-	return s.Repo.WriteFiles(ctx, "paca: remove manifest "+ref.Digest.Hex(), nil, []string{manifestPath(ref.Digest)})
+	return s.updateMetadata(ctx, "paca: remove manifest "+ref.Digest.Hex(), update)
 }

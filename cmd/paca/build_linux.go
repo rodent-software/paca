@@ -22,7 +22,7 @@ import (
 // executeBuild builds a Linux Paca image from a Pacafile. It uses a writable
 // rootfs run, executes the steps through the agent, and saves the resulting
 // directory as a new Paca artifact.
-func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled bool) error {
+func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool) error {
 	ctx := context.Background()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
 	if err != nil {
@@ -214,13 +214,24 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	if err != nil {
 		return err
 	}
-	digest, err := image.SaveWithOptions(ctx, built, out, store, image.SaveOptions{
+	saveOptions := image.SaveOptions{
 		Log:         func(message string) { fmt.Fprintln(os.Stderr, message) },
 		Annotations: buildAnnotations(plan, baseManifest.Digest, contextDigest),
 		Agent:       outputAgent(built),
-	})
+	}
+	digest, err := image.SaveWithOptions(ctx, built, out, store, saveOptions)
 	if err != nil {
 		return err
+	}
+	if push {
+		pushed, err := pushBuildOutput(ctx, homeDir, built, out, saveOptions)
+		if err != nil {
+			return err
+		}
+		if pushed != digest {
+			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
+		}
+		fmt.Printf("pushed %s\n", pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
 	if err := pacafile.WriteLock(lockPath, pacafile.Lock{

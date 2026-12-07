@@ -26,7 +26,7 @@ import (
 // executeBuild builds a macOS Paca image by booting a clone of the base image,
 // provisioning it through the agent, committing the disk/NVRAM, and saving the
 // result as a Paca artifact.
-func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, useCache bool) error {
+func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, useCache, push bool) error {
 	if plan.File.Spec.Platform.OS != "macos" {
 		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.File.Spec.Platform.OS)
 	}
@@ -144,13 +144,24 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	if err != nil {
 		return err
 	}
-	digest, err := image.SaveWithOptions(ctx, built, out, store, image.SaveOptions{
+	saveOptions := image.SaveOptions{
 		Log:         func(message string) { fmt.Fprintln(os.Stderr, message) },
 		Annotations: buildAnnotations(plan, manifest.Digest, contextDigest),
 		Agent:       outputAgent(built),
-	})
+	}
+	digest, err := image.SaveWithOptions(ctx, built, out, store, saveOptions)
 	if err != nil {
 		return err
+	}
+	if push {
+		pushed, err := pushBuildOutput(ctx, homeDir, built, out, saveOptions)
+		if err != nil {
+			return err
+		}
+		if pushed != digest {
+			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
+		}
+		fmt.Printf("pushed %s\n", pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
 	if err := pacafile.WriteLock(lockPath, pacafile.Lock{

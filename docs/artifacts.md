@@ -118,8 +118,9 @@ file, and requires an explicit `PACA_INSECURE_HOST_KEY=1` to disable host-key
 checking. That protocol has no range requests, so a ranged `Open` downloads the
 object to a temporary file and serves the requested section from it.
 
-`paca image push` writes to a configured remote and `paca image pull` uses the
-local store for `paca://local/` references and a configured remote otherwise.
+`paca image push` writes to a configured remote, `paca build --push` pushes its
+output, and `paca image pull` uses the local store for `paca://local/`
+references and a configured remote otherwise.
 Set one repository with `PACA_GITLFS_REMOTE` and `PACA_GITLFS_PREFIX`:
 
 ```sh

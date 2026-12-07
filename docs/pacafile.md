@@ -93,6 +93,7 @@ paca build -f Pacafile --check
 paca build -f Pacafile --print-plan
 paca build -f Pacafile -t paca://forge.example.com/images/macos:latest
 paca build -f Pacafile --no-cache
+paca build -f Pacafile --push             # also publish output.ref
 paca build -f Pacafile --allow-floating   # development only
 ```
 
