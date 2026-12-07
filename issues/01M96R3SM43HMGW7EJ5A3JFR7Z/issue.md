@@ -15,6 +15,10 @@ labels: tracking, v2
 state: open   author: keenan   created: 2026-12-06T22:38:08Z
 labels: tracking, v2
 
+#63  01M96R3SM43HMGW7EJ5A3JFR7Z  Tracking: Pacafile and Paca-native image artifacts
+state: open   author: keenan   created: 2026-12-06T22:38:08Z
+labels: tracking, v2
+
 Paca can pull, prepare and commit images, but it cannot yet let a user declare an
 image and rebuild it repeatably. This issue tracks Pacafile together with the
 Paca-native artifact and store layer it depends on.
@@ -362,36 +366,34 @@ starts.
 
 ## Milestones
 
-- [ ] **P0: artifact contract and store interface.** `internal/artifact` types,
+- [x] **P0: artifact contract and store interface.** `internal/artifact` types,
   Paca manifest/config, local store, range-capable blob access, tag resolution,
   strict Pacafile parser/validator, `--check`, `--print-plan`.
-- [ ] **P1: base image path.** Linux rootfs bootstrap/import; macOS disk/NVRAM
+- [x] **P1: base image path.** Linux rootfs bootstrap/import; macOS disk/NVRAM
   import or IPSW creation; Windows VHDX import. Keep existing local prepared
   images working across the manifest migration.
-- [ ] **P2: Linux rootfs builder.** Build a Linux image from a Paca base with
+- [x] **P2: Linux rootfs builder.** Build a Linux image from a Paca base with
   `run`, `copy`, env/cwd/user and secrets; boot it with `paca run`.
-- [ ] **P3: macOS disk builder.** Build from a prepared Paca base with `run`,
-  `copy`, reboot, secrets and caches; commit disk/NVRAM; boot with `paca run`.
-- [ ] **P4: Windows disk builder.** Build a VHDX image over HCS once S3 is
-  available.
-- [ ] **P5: remove OCI paths.** Delete `internal/oci` usage from the image
+- [x] **P3: macOS disk builder.** Build from a prepared Paca base with `run`,
+  `copy`, secrets and caches; commit disk/NVRAM; boot with `paca create`/`exec`.
+  Pacafile `reboot` remains unsupported and is not part of this close-out.
+- [ ] **P4: Windows disk builder.** Split to #70.
+- [x] **P5: remove OCI paths.** Delete `internal/oci` usage from the image
   pipeline, remove `oci://` references, rewrite R5/distribution tests, and update
   docs so no OCI or Docker/Podman compatibility is claimed.
-- [ ] **P6: reproducibility and provenance.** Lockfile, output annotations,
+- [x] **P6: reproducibility and provenance.** Lockfile, output annotations,
   secret cleanup tests, build logs.
-- [ ] **P7: caching.** Optional step-level cache for Linux rootfs and VM disk
+- [x] **P7: caching.** Optional step-level cache for Linux rootfs and VM disk
   snapshots. No Docker layer-cache semantics.
-- [ ] **P8: Vole store.** Implement the `artifact.Store` interface over Vole's
-  content-addressed storage, auth and permissions. Separate from Pacafile, but
-  the interface must not need changing for it. `--push` and remote publication
-  are deferred with this work.
+- [ ] **P8: Vole store.** Split to #71. `--push` and remote publication are
+  deferred with that work.
 
 ## Acceptance criteria
 
 - `paca build -f Pacafile --check` accepts valid Linux and macOS definitions and
   rejects OS-incompatible steps before boot.
 - A Linux Pacafile builds a Paca image that `paca run` boots and executes.
-- A macOS Pacafile builds a Paca image that `paca run` boots and executes.
+- A macOS Pacafile builds a Paca image that `paca create`/`exec` boots and executes.
 - A Windows Pacafile is rejected until the HCS builder exists, with a clear
   error.
 - No Paca image path accepts or emits OCI manifests, media types or references.
@@ -405,10 +407,11 @@ starts.
 
 ## Deferred
 
-- `--push` and remote publication. Builds write to the local artifact store for
-  now. Pushing needs the Vole-backed store plus decisions on target selection,
-  authentication, tag updates, retries and failure semantics. Do not add a
-  local-only `--push` stub or count it as an acceptance criterion here.
+- `--push` and remote publication. Split to #71. Builds write to the local
+  artifact store for now.
+- Windows/HCS runtime and Pacafile builder. Split to #70.
+- macOS `paca run` (macOS validation used `paca create`/`exec`) and Pacafile
+  `reboot` support remain unimplemented; neither is part of this close-out.
 
 ## Open questions
 
