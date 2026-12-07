@@ -18,14 +18,15 @@ Implements #98.
 - Implements `paca run` on macOS for Linux guests and routes `create`/`exec`/`cp`/`stop`/`rm` through the Linux guest path. macOS disk images keep using `create`/`exec`.
 - Rejects unsupported cells before boot: `linux/amd64` on arm64, Linux disk images, Windows images, Linux bridge networking, and macOS disk images on Linux.
 - Build/install scripts extract the uncompressed arm64 `Image` VZ boots, include `virtio_mmio` and `vmw_vsock_virtio_transport`, and work with the macOS toolchain.
-- Adds `Scripts/macos-linux-proof.sh` for end-to-end exercise on Apple silicon.
+- Adds `scripts/macos-linux-proof.sh` for end-to-end exercise on Apple silicon.
 - Updates `README.md`, `docs/scope.md`, `docs/linux-networking.md` and `docs/vole-macos.md`.
+- Passes the build log writer through `ensureBaseImage` so the darwin build compiles after the build-orchestration refactor.
 
 ## Validation
 
 - `go test ./...`
 - Linux amd64/arm64 and Windows cross-builds
-- `Scripts/macos-linux-proof.sh`: run, create/exec, overlay persistence, cp in/out, exit status, NAT and publish
+- `scripts/macos-linux-proof.sh`: run, create/exec, overlay persistence, cp in/out, exit status, NAT and publish
 - Manual timeout and cancellation checks: no stray runs or VMs
 
 The `--rootfs disk` path is wired through VZ as a virtio-blk ext4 upper layer. It was not exercised on the development host because it had neither `mkfs.ext4` nor a running Docker daemon to build the scratch template.
