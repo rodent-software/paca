@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
     paths:
-      - Examples/macos-xcode/**
+      - testdata/macos-xcode/**
       - .vole/workflows/macos-xcode.yaml
 jobs:
   build:
@@ -17,7 +17,7 @@ jobs:
         run: |
           set -eu
           xcodebuild -version
-          cd Examples/macos-xcode
+          cd testdata/macos-xcode
           xcodebuild -scheme Hello -destination 'platform=macOS' \
             -derivedDataPath "$PWD/.xcode" build
           "$PWD/.xcode/Build/Products/Debug/Hello"
@@ -25,6 +25,6 @@ jobs:
         run: |
           set -eu
           mkdir -p dist
-          cp Examples/macos-xcode/.xcode/Build/Products/Debug/Hello dist/Hello
+          cp testdata/macos-xcode/.xcode/Build/Products/Debug/Hello dist/Hello
     artifacts:
       - path: dist/Hello

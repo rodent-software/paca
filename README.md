@@ -163,14 +163,13 @@ On top of the Paca artifact contract, Paca implements a mapping of the runc verb
 `create --bundle`, `start`, `state`, `exec`, `kill`, `delete`, plus `list` and
 `ps <id>` (runc-style `--root` relocates run state; images stay in `--home`). It is a macOS
 translation (rootfs is a virtiofs mount, no namespaces/cgroups), documented in
-[docs/runtime-spec.md](docs/runtime-spec.md) and exercised by
-[Examples/runc-caller/paca-smoke.py](Examples/runc-caller/paca-smoke.py). Vole does
-not use this surface — its seam is `ci/execute.Executor` — so the runc verbs are a
-compatibility extra and are not extended for Vole.
+[docs/runtime-spec.md](docs/runtime-spec.md). Vole does not use this surface —
+its seam is `ci/execute.Executor` — so the runc verbs are a compatibility extra
+and are not extended for Vole.
 
 ## Paca artifacts
 
-Paca images are stored as Paca artifacts, not OCI images. The definition format is [docs/pacafile.md](docs/pacafile.md); the media types and manifest layout are in [docs/artifacts.md](docs/artifacts.md). Working examples are in [Examples/pacafiles](Examples/pacafiles). Build bases are digest-pinned; tags remain aliases for output and image commands, with `--allow-floating` reserved for development. Each build records the resolved base, builder version and context digest in `Pacafile.lock` and the output manifest.
+Paca images are stored as Paca artifacts, not OCI images. The definition format and a complete example are in [docs/pacafile.md](docs/pacafile.md); the media types and manifest layout are in [docs/artifacts.md](docs/artifacts.md). Build bases are digest-pinned; tags remain aliases for output and image commands, with `--allow-floating` reserved for development. Each build records the resolved base, builder version and context digest in `Pacafile.lock` and the output manifest.
 
 `paca image save <image> [--to <reference>]` writes the image's config, rootfs
 layer or disk chunks, NVRAM and agent marker to the local content-addressed

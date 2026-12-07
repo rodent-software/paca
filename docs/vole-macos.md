@@ -154,10 +154,10 @@ The `sync` matters: a stop immediately after `xcode-select` can lose the
 selection during promotion. `Scripts/build-xcode-image.sh` performs these steps
 in a temporary guest and can save the result to the local Paca store with
 `TARGET=paca://local/macos-xcode:26.6`. The resulting image is about 47 GiB; it
-is never committed, and remote distribution is #71.
+is never committed, and remote distribution uses the Git + LFS store.
 
 The smoke workflow uses `tahoe-base`. The Xcode workflow names `tahoe-xcode`
-and builds `Examples/macos-xcode` with `xcodebuild`.
+and builds `testdata/macos-xcode` with `xcodebuild`.
 
 ## Limits, cancellation and pruning
 
@@ -234,7 +234,7 @@ simultaneous dispatches have run in overlapping intervals, confirming the
 two-VM runner budget.
 
 The Xcode workflow runs on manual dispatch and on main-branch pushes touching
-`Examples/macos-xcode` (or the workflow itself). A clean run builds the example
+`testdata/macos-xcode` (or the workflow itself). A clean run builds the example
 with Xcode and publishes the `Hello` artifact; its log ends with
 `** BUILD SUCCEEDED **` and `hello from Xcode`.
 

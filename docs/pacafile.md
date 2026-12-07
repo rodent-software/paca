@@ -76,15 +76,39 @@ multi-target matrix is a later extension.
 - Caches are declared under `build.caches` and referenced by step ID.
 - `output.type` must be `paca`.
 
-## Examples
+## Example
 
-Checked-in examples live in [`Examples/pacafiles`](../Examples/pacafiles):
+A small Linux rootfs image that copies a file in and caches the final step:
 
-- `linux/` builds a rootfs image and demonstrates `copy` and a cached step.
-- `macos/` builds a disk image from a prepared macOS base.
+```yaml
+apiVersion: paca.dev/v1alpha1
+kind: Image
+metadata:
+  name: linux-example
+spec:
+  platform:
+    os: linux
+    arch: amd64
+    boot: rootfs
+  from:
+    image: paca://local/linux-base@sha256:...
+  context:
+    dir: .
+  build:
+    shell: /bin/sh -euc
+    steps:
+      - copy:
+          from: hello.txt
+          to: /hello.txt
+      - run: cat /hello.txt
+      - run: echo built > /built
+        cache: true
+  output:
+    type: paca
+    ref: paca://local/linux-example:latest
+```
 
-Both contain a placeholder base digest; replace it with the digest printed by
-`paca image save`.
+Replace the base digest with the one printed by `paca image save`.
 
 ## Commands
 

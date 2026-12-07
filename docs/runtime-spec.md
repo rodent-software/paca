@@ -92,10 +92,7 @@ The image contract is useful on its own and already works. The runtime-spec
 surface costs little on top of the existing run lifecycle (VM create, agent
 exec, signals, state) and makes Paca drivable by tooling that knows runc's
 verbs. It cannot pretend to provide Linux isolation, so the boundary is stated
-here and tested by an external caller.
-
-Run `Examples/runc-caller/paca-smoke.py` against a prepared image to exercise the
-whole lifecycle. It uses only the CLI contract.
+here.
 
 The agent must be the build that reports a guest pid (this one). Images prepared
 by an older Paca still run processes, but `start` cannot record the pid and
