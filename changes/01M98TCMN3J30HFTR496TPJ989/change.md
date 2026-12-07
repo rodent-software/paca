@@ -1,11 +1,15 @@
 ---
 title: "Fix the Linux guest rootfs userland check"
-state: open
+state: merged
 author: keenan
 base: main
 head: 546b0d19eb84794099d2c7168dda6c1a9b66c3a7
 head_ref: fix/linux-rootfs-shell-check
 created: 2026-12-07T17:56:24Z
+merged_base: 3474e1e087117d4192acdc745527cdeeaa8e9105
+merged_head: 546b0d19eb84794099d2c7168dda6c1a9b66c3a7
+merged_by: keenan
+merged_at: 2026-12-07T17:58:44Z
 ---
 paca-init checked /mnt/bin/sh with os.Stat before chrooting. Alpine and other images store /bin/sh and /usr/bin/env as absolute symlinks to /bin/busybox, so the check resolved the target against the initramfs instead of the mounted rootfs and every Alpine run failed before the agent started:
 
