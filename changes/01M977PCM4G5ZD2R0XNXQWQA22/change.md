@@ -1,11 +1,15 @@
 ---
 title: "Rename Scripts to scripts"
-state: open
+state: merged
 author: keenan
 base: main
 head: de8864ddaac7120b2026ff2bc7b68c5d7ccd303c
 head_ref: lowercase-scripts
 created: 2026-12-07T03:10:26Z
+merged_base: abd5eb97158807743b1313dad379d81dd9979efc
+merged_head: 66770e9381d7815caab824c6e6d75e1ca04ac633
+merged_by: keenan
+merged_at: 2026-12-07T03:10:53Z
 ---
 Rename the top-level `Scripts` directory to `scripts`.
 
