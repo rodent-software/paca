@@ -13,7 +13,7 @@ Containers are a good interface and a weak isolation boundary: every workload
 shares the host kernel. Paca keeps the interface and moves the workload behind a
 hardware boundary. A caller does not manage a hypervisor, an SSH connection, or
 a DHCP lease. It names an image, runs a command, and gets the result. Vole uses
-Paca as the backend for its macOS CI jobs.
+Paca as the backend for its CI workflows.
 
 ## One image contract, three guest models
 
