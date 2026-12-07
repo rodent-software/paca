@@ -4,8 +4,8 @@ state: open
 author: keenan
 created: 2026-12-05T02:12:12Z
 labels:
-  - tracking
-  - v2
+  - macos
+  - vole
 ---
 # Tracking: replace Tart with Paca as Vole's macOS backend
 
