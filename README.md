@@ -39,19 +39,24 @@ The same contract covers three very different guests:
   cold boot.
 - **Windows** will use the same full-OS VM contract through Hyper-V.
 
+The artifact envelope is portable, but the payload follows the guest platform.
+A `linux/arm64` rootfs artifact runs on both an arm64 KVM host and an Apple
+silicon VZ host. A macOS disk payload is VZ-only, a Windows VHDX is for the
+Windows host path, and `linux/amd64` on an arm64 host is refused before boot.
+
 The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 
 ## What works today
 
 | Host | Guests | Status |
 |---|---|---|
-| macOS on Apple silicon | macOS | `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save |
+| macOS on Apple silicon | macOS, `linux/arm64` rootfs | `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish) |
 | Linux with KVM | Linux rootfs | `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push |
 | Windows with Hyper-V | Windows | planned; the runtime is not implemented |
 
-macOS guests run only on Apple hardware. `paca run` is not implemented on macOS
-yet; use `paca create` and `paca exec`. Windows support is not part of the first
-alpha.
+macOS guests run only on Apple hardware. `paca run` works for `linux/arm64`
+rootfs images on macOS; macOS disk images use `paca create` and `paca exec`.
+Windows support is not part of the first alpha.
 
 Linux is the speed proof. On the pinned development host, cold boot to the first
 command measured p50 395 ms and p95 409 ms, with eight VMs in the density smoke.
@@ -108,6 +113,13 @@ PACA_REMOTE=ssh://git@forge.example.com/paca/base.git \
 
 Remote references use `PACA_REMOTE`, `PACA_PREFIX`, and the optional
 `<home>/remotes.json` mapping described in [artifacts](docs/artifacts.md).
+
+The same Linux rootfs assets run on Apple silicon through
+Virtualization.framework. `scripts/build-linux-guest.sh` extracts the
+uncompressed arm64 `Image` VZ boots, and `scripts/install-linux-assets.sh`
+installs it under `$PACA_HOME/assets/linux`. `scripts/macos-linux-proof.sh`
+exercises run/create/exec, overlay persistence, cp, NAT, publish and exit
+status on an Apple silicon host.
 
 ## Go packages
 

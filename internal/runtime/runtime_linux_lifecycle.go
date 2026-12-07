@@ -195,22 +195,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	return state, nil
 }
 
-func copyImageMetadata(source, destination string) error {
-	for _, name := range []string{"config.json", "agent.json", "manifest.json", "source.json"} {
-		data, err := os.ReadFile(filepath.Join(source, name))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(destination, name), data, 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func startDaemon(runDir string, bootTimeout time.Duration) (int32, error) {
 	executable, err := os.Executable()
 	if err != nil {
@@ -354,7 +338,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	}
 	var guestNet *linuxNetwork
 	if network == "nat" {
-		guestNet, err = startLinuxNetwork(runDir, nil)
+		guestNet, err = startLinuxNetwork(ctx, runDir, machine, nil)
 		if err != nil {
 			_ = machine.Stop(ctx)
 			return err
@@ -428,44 +412,6 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		go handleControl(conn, machine, runDir, ctx, shutdown)
 	}
 	return nil
-}
-
-func mountLinuxShares(client *guest.Client, shares []run.Share) error {
-	for _, share := range stateSharesWithoutRoot(shares) {
-		if share.MountPoint == "" {
-			continue
-		}
-		options := ""
-		if share.ReadOnly {
-			options = "-o ro"
-		}
-		script := fmt.Sprintf(`/bin/mkdir -p %s && /bin/mount -t virtiofs %s %s %s`,
-			shellQuote(share.MountPoint), options, shellQuote(share.Tag), shellQuote(share.MountPoint))
-		var output strings.Builder
-		status, err := client.Exec(protocol.ExecRequest{
-			Command:     []string{"/bin/sh", "-c", script},
-			Environment: guestEnvironment(),
-		}, guest.ExecOptions{
-			Timeout:  30 * time.Second,
-			OnStdout: func(data []byte) { output.Write(data) },
-			OnStderr: func(data []byte) { output.Write(data) },
-		})
-		if err != nil || status != 0 {
-			return fmt.Errorf("mount share %s: %v %s", share.Tag, err, output.String())
-		}
-	}
-	return nil
-}
-
-func stateSharesWithoutRoot(shares []run.Share) []run.Share {
-	result := make([]run.Share, 0, len(shares))
-	for _, share := range shares {
-		if share.Tag == "paca-root" {
-			continue
-		}
-		result = append(result, share)
-	}
-	return result
 }
 
 func connectAgent(ctx context.Context, machine hypervisor.Machine, port uint32) (*guest.Client, error) {
@@ -899,14 +845,15 @@ func copyOut(homeDir, name, guestPath, hostPath string, timeout time.Duration) e
 	if !isDir {
 		command = []string{"/bin/sh", "-c", "tar -cf - -C " + shellQuote(parent) + " " + shellQuote(base)}
 	}
-	if err := os.MkdirAll(hostPath, 0o755); err != nil {
+	extractDir, err := copyOutDirectory(hostPath, isDir)
+	if err != nil {
 		return err
 	}
 	tarPath, err := hostTar()
 	if err != nil {
 		return err
 	}
-	tar := exec.Command(tarPath, "-xf", "-", "-C", hostPath)
+	tar := exec.Command(tarPath, "-xf", "-", "-C", extractDir)
 	stdin, err := tar.StdinPipe()
 	if err != nil {
 		return err
@@ -944,24 +891,4 @@ func execStatus(client *control.Client, script string) int32 {
 		return 1
 	}
 	return status
-}
-
-func hostTar() (string, error) {
-	if path, err := exec.LookPath("tar"); err == nil {
-		return path, nil
-	}
-	for _, path := range []string{"/usr/bin/tar", "/bin/tar"} {
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		}
-	}
-	return "", errors.New("tar not found on the host")
-}
-
-func guestEnvironment() map[string]string {
-	return map[string]string{"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

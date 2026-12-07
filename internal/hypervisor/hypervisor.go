@@ -49,3 +49,11 @@ type Machine interface {
 	Stop(ctx context.Context) error
 	Close() error
 }
+
+// GuestNetworkAcceptor is implemented by backends that can accept a
+// guest-initiated virtio-vsock connection directly instead of through a VMM
+// side-channel socket. VZ uses it for Paca's user-mode network; KVM keeps the
+// unix socket Cloud Hypervisor exposes.
+type GuestNetworkAcceptor interface {
+	ListenGuest(ctx context.Context, port uint32) (net.Listener, error)
+}

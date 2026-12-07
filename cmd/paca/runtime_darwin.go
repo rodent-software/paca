@@ -20,7 +20,7 @@ func sessionCommand(command string, args []string) {
 	var err error
 	switch command {
 	case "run":
-		err = errors.New("`paca run` is not implemented in the Go port on macOS yet; use create/exec")
+		err = runCommand(args)
 	case "create":
 		err = createCommand(args)
 	case "exec":
@@ -89,6 +89,8 @@ func capabilitiesCommand(args []string) error {
 func createCommand(args []string) error {
 	var (
 		image, name, network, homePath string
+		kernel, initramfs, agentPath   string
+		rootfs                         string
 		boot                           = 180
 		memory, cpu                    int
 		poolTarget                     int
@@ -205,6 +207,38 @@ func createCommand(args []string) error {
 			publishList = append(publishList, args[i])
 		case strings.HasPrefix(args[i], "--publish="):
 			publishList = append(publishList, strings.TrimPrefix(args[i], "--publish="))
+		case args[i] == "--kernel":
+			if i+1 >= len(args) {
+				return errors.New("--kernel needs a value")
+			}
+			i++
+			kernel = args[i]
+		case strings.HasPrefix(args[i], "--kernel="):
+			kernel = strings.TrimPrefix(args[i], "--kernel=")
+		case args[i] == "--initramfs":
+			if i+1 >= len(args) {
+				return errors.New("--initramfs needs a value")
+			}
+			i++
+			initramfs = args[i]
+		case strings.HasPrefix(args[i], "--initramfs="):
+			initramfs = strings.TrimPrefix(args[i], "--initramfs=")
+		case args[i] == "--agent":
+			if i+1 >= len(args) {
+				return errors.New("--agent needs a value")
+			}
+			i++
+			agentPath = args[i]
+		case strings.HasPrefix(args[i], "--agent="):
+			agentPath = strings.TrimPrefix(args[i], "--agent=")
+		case args[i] == "--rootfs":
+			if i+1 >= len(args) {
+				return errors.New("--rootfs needs a value")
+			}
+			i++
+			rootfs = args[i]
+		case strings.HasPrefix(args[i], "--rootfs="):
+			rootfs = strings.TrimPrefix(args[i], "--rootfs=")
 		case args[i] == "--home":
 			if i+1 >= len(args) {
 				return errors.New("--home needs a value")
@@ -229,12 +263,10 @@ func createCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	if network == "bridge" {
-		network = "nat"
-	}
 	state, err := runtime.Create(dir, image, runtime.CreateOptions{
 		Name: name, Network: network, BootTimeout: time.Duration(boot) * time.Second,
 		MemoryMiB: memory, CPUCount: cpu, Shares: shareList, Publish: publishList,
+		Kernel: kernel, Initramfs: initramfs, AgentPath: agentPath, RootfsMode: rootfs,
 		Pool: pool, PoolTarget: poolTarget,
 	})
 	if err != nil {

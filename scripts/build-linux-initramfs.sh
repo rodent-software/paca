@@ -19,7 +19,7 @@ if [ ! -d "$out/modules" ]; then
 	echo "missing $out/modules; run scripts/build-linux-guest.sh first" >&2
 	exit 2
 fi
-kver=$(find "$out/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | head -n 1)
+kver=$(for d in "$out"/modules/*; do [ -d "$d" ] && basename "$d"; done | head -n 1)
 if [ -z "$kver" ]; then
 	echo "no kernel modules in $out/modules" >&2
 	exit 2
@@ -35,16 +35,16 @@ fi
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
 	-o "$out/paca-net" "$root/cmd/paca-net"
 
-base_modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 crc32c_generic libcrc32c mbcache jbd2 ext4 virtio_blk"
+base_modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 crc32c_generic libcrc32c mbcache jbd2 ext4 virtio_blk virtio_mmio"
 
 add_modules() {
 	dir=$1
 	modules=$2
 	: >"$dir/etc/paca-modules"
 	for name in $modules; do
-		src=$(find "$out/modules/$kver" -name "$name.ko.gz" -print -quit)
+		src=$(find "$out/modules/$kver" -name "$name.ko.gz" | head -n 1)
 		if [ -z "$src" ]; then
-			src=$(find "$out/modules/$kver" -name "$name.ko" -print -quit)
+			src=$(find "$out/modules/$kver" -name "$name.ko" | head -n 1)
 		fi
 		if [ -z "$src" ]; then
 			echo "missing kernel module: $name" >&2

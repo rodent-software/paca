@@ -13,7 +13,7 @@ if [ ! -f "$src/paca-initramfs.cpio.gz" ] || [ ! -f "$src/paca-initramfs-net.cpi
 	"$root/scripts/build-linux-initramfs.sh"
 fi
 if [ ! -s "$src/scratch.ext4" ]; then
-	"$root/scripts/build-linux-scratch.sh"
+	"$root/scripts/build-linux-scratch.sh" || echo "warning: no scratch template; --rootfs disk will not work on this host" >&2
 fi
 if [ ! -f "$src/vmlinuz" ]; then
 	echo "missing $src/vmlinuz; run scripts/build-linux-guest.sh first" >&2
@@ -22,9 +22,18 @@ fi
 
 mkdir -p "$home/assets/linux" "$home/bin"
 cp "$src/vmlinuz" "$home/assets/linux/vmlinuz"
+if [ -f "$src/Image" ]; then
+	cp "$src/Image" "$home/assets/linux/Image"
+fi
 cp "$src/paca-initramfs.cpio.gz" "$home/assets/linux/initramfs.cpio.gz"
 cp "$src/paca-initramfs-net.cpio.gz" "$home/assets/linux/initramfs-net.cpio.gz"
-cp --sparse=always "$src/scratch.ext4" "$home/assets/linux/scratch.ext4"
+if [ -s "$src/scratch.ext4" ]; then
+	if [ "$(uname -s)" = Darwin ]; then
+		cp -c "$src/scratch.ext4" "$home/assets/linux/scratch.ext4"
+	else
+		cp --sparse=always "$src/scratch.ext4" "$home/assets/linux/scratch.ext4"
+	fi
+fi
 if [ -x "$root/.build/bin/cloud-hypervisor" ]; then
 	cp "$root/.build/bin/cloud-hypervisor" "$home/bin/cloud-hypervisor"
 fi

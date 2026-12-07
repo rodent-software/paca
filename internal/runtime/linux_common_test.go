@@ -1,8 +1,9 @@
-//go:build linux
-
 package runtime
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -68,5 +69,60 @@ func TestLinuxCmdlineNetwork(t *testing.T) {
 	}
 	if strings.Contains(linuxCmdline(true, false, "none"), "paca.net=1") {
 		t.Fatal("none cmdline enabled networking")
+	}
+}
+
+func TestValidateLinuxGuestRejectsPlatformMismatch(t *testing.T) {
+	img := image.Image{Name: "other", Config: image.Config{
+		OS: "linux", Arch: "mips64", Boot: "rootfs", DiskFormat: "rootfs",
+	}}
+	err := validateLinuxGuest(img)
+	if err == nil || !strings.Contains(err.Error(), "emulation is not supported") {
+		t.Fatalf("validateLinuxGuest = %v", err)
+	}
+}
+
+func TestValidateLinuxGuestRejectsDiskImage(t *testing.T) {
+	img := image.Image{Name: "disk", Config: image.Config{
+		OS: "linux", Arch: runtime.GOARCH, Boot: "disk", DiskFormat: "raw",
+	}}
+	if err := validateLinuxGuest(img); err == nil || !strings.Contains(err.Error(), "rootfs") {
+		t.Fatalf("validateLinuxGuest = %v", err)
+	}
+}
+
+func TestValidateLinuxGuestAcceptsRootfs(t *testing.T) {
+	img := image.Image{Name: "rootfs", Config: image.Config{
+		OS: "linux", Arch: runtime.GOARCH, Boot: "rootfs", DiskFormat: "rootfs",
+	}}
+	if err := validateLinuxGuest(img); err != nil {
+		t.Fatalf("validateLinuxGuest = %v", err)
+	}
+}
+
+func TestResolveLinuxKernelPrefersImageOnMacOS(t *testing.T) {
+	homeDir := t.TempDir()
+	dir := filepath.Join(homeDir, "assets", "linux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"vmlinuz", "Image"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path, err := resolveLinuxKernel("", homeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "vmlinuz"
+	if runtime.GOOS == "darwin" {
+		want = "Image"
+	}
+	if filepath.Base(path) != want {
+		t.Fatalf("kernel = %s, want %s", path, want)
+	}
+	if _, err := resolveLinuxKernel("", filepath.Join(homeDir, "missing")); err == nil {
+		t.Fatal("missing kernel directory accepted")
 	}
 }

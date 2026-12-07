@@ -1,5 +1,3 @@
-//go:build linux
-
 package runtime
 
 import (
@@ -12,6 +10,9 @@ import (
 
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
 	"github.com/containers/gvisor-tap-vsock/pkg/virtualnetwork"
+	log "github.com/sirupsen/logrus"
+
+	"rodent.software/paca/internal/hypervisor"
 )
 
 const (
@@ -36,7 +37,11 @@ type linuxNetwork struct {
 	wg       sync.WaitGroup
 }
 
-func startLinuxNetwork(runDir string, logf func(string)) (*linuxNetwork, error) {
+func startLinuxNetwork(ctx context.Context, runDir string, machine hypervisor.Machine, logf func(string)) (*linuxNetwork, error) {
+	// The netstack logs a closed-socket error while AcceptStdio unwinds during
+	// normal shutdown. Paca reports real failures through return values, so
+	// keep the library's error-level chatter out of command output.
+	log.SetLevel(log.PanicLevel)
 	configuration := &types.Configuration{
 		MTU:               1500,
 		Subnet:            guestNetworkMask,
@@ -51,16 +56,29 @@ func startLinuxNetwork(runDir string, logf func(string)) (*linuxNetwork, error) 
 	if err != nil {
 		return nil, fmt.Errorf("guest network: %w", err)
 	}
-	socket := filepath.Join(runDir, fmt.Sprintf("ch.vsock_%d", guestNetworkPort))
-	_ = os.Remove(socket)
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		return nil, fmt.Errorf("guest network socket %s: %w", socket, err)
+	socket := ""
+	var listener net.Listener
+	if acceptor, ok := machine.(hypervisor.GuestNetworkAcceptor); ok {
+		listener, err = acceptor.ListenGuest(ctx, guestNetworkPort)
+		if err != nil {
+			return nil, fmt.Errorf("guest network listener: %w", err)
+		}
+	} else {
+		socket = filepath.Join(runDir, fmt.Sprintf("ch.vsock_%d", guestNetworkPort))
+		_ = os.Remove(socket)
+		listener, err = net.Listen("unix", socket)
+		if err != nil {
+			return nil, fmt.Errorf("guest network socket %s: %w", socket, err)
+		}
 	}
 	if logf != nil {
-		logf(fmt.Sprintf("guest network %s via %s", guestNetworkIP, socket))
+		address := socket
+		if address == "" {
+			address = listener.Addr().String()
+		}
+		logf(fmt.Sprintf("guest network %s via %s", guestNetworkIP, address))
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	n := &linuxNetwork{listener: listener, socket: socket, cancel: cancel, network: network}
 	n.wg.Add(1)
 	go func() {
@@ -101,6 +119,8 @@ func (n *linuxNetwork) Close() error {
 	n.cancel()
 	_ = n.listener.Close()
 	n.wg.Wait()
-	_ = os.Remove(n.socket)
+	if n.socket != "" {
+		_ = os.Remove(n.socket)
+	}
 	return nil
 }

@@ -41,6 +41,11 @@ type CreateOptions struct {
 	CPUCount    int
 	Shares      []run.Share
 	Publish     []string
+	// Linux guest overrides. Empty values use installed assets.
+	Kernel     string
+	Initramfs  string
+	AgentPath  string
+	RootfsMode string // memory (tmpfs overlay), disk (ext4 upper) or copy
 	// Pool tries to adopt an idle pre-booted slot and replenishes the pool in
 	// the background. A missing or incompatible slot falls back to a cold boot.
 	Pool bool
@@ -67,22 +72,40 @@ type ExecOptions struct {
 // Create clones a prepared image, starts its VM host daemon and waits for the
 // guest agent to become reachable.
 func Create(homeDir, imageName string, options CreateOptions) (run.State, error) {
-	if options.Network == "" {
-		options.Network = "nat"
-	}
-	if options.Network != "none" && options.Network != "nat" && options.Network != "bridge" {
-		return run.State{}, fmt.Errorf("network must be none or bridge")
-	}
-	if options.BootTimeout <= 0 {
-		options.BootTimeout = 180 * time.Second
-	}
 	imageDir := home.ImageDir(homeDir, imageName)
 	img, err := image.Load(imageDir)
 	if err != nil {
 		return run.State{}, fmt.Errorf("%s is not an image: %w", imageName, err)
 	}
-	if img.Config.OS != "darwin" || img.Config.Arch != "arm64" {
-		return run.State{}, fmt.Errorf("image is %s/%s, want darwin/arm64", img.Config.OS, img.Config.Arch)
+	if img.Config.OS == "linux" {
+		if options.Network == "" {
+			options.Network = "none"
+		}
+		if options.Network != "none" && options.Network != "nat" {
+			return run.State{}, fmt.Errorf("network %q is not supported for Linux guests; use none or nat", options.Network)
+		}
+		return createLinux(homeDir, imageName, options)
+	}
+	if img.Config.OS != "darwin" {
+		return run.State{}, fmt.Errorf("image %s is %s/%s; this macOS host runs darwin/arm64 disk images and linux/arm64 rootfs images",
+			img.Name, img.Config.OS, img.Config.Arch)
+	}
+	if img.Config.Arch != "arm64" {
+		return run.State{}, fmt.Errorf("image is darwin/%s; this host runs darwin/arm64 disk images", img.Config.Arch)
+	}
+	if options.Network == "bridge" {
+		// Keep the historical bridge alias for macOS disk images. Linux
+		// guests reject it above because the VZ path has no bridge network.
+		options.Network = "nat"
+	}
+	if options.Network == "" {
+		options.Network = "nat"
+	}
+	if options.Network != "none" && options.Network != "nat" {
+		return run.State{}, fmt.Errorf("network must be none or nat")
+	}
+	if options.BootTimeout <= 0 {
+		options.BootTimeout = 180 * time.Second
 	}
 	if err := validateLimits(options.CPUCount, options.MemoryMiB); err != nil {
 		return run.State{}, err
@@ -264,10 +287,6 @@ func stableMAC(seed string) string {
 	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", sum[0], sum[1], sum[2], sum[3], sum[4], sum[5])
 }
 
-func randomSuffix() string {
-	return fmt.Sprintf("%06x", time.Now().UnixNano()&0xffffff)
-}
-
 // Daemon is the long-lived process that owns one run's VM.
 func Daemon(runDir string, bootTimeout time.Duration) error {
 	state, err := run.Load(runDir)
@@ -277,6 +296,9 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	img, err := image.Load(runDir)
 	if err != nil {
 		return err
+	}
+	if img.Config.OS == "linux" {
+		return daemonLinux(runDir, state, img, bootTimeout)
 	}
 	network := "none"
 	if state.UsesNetwork() {
@@ -469,6 +491,15 @@ func handleControl(conn net.Conn, machine hypervisor.Machine, runDir string, ctx
 			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
 			return
 		}
+		if state, err := run.Load(runDir); err == nil {
+			if img, err := image.Load(state.ImageDirectory); err == nil && img.Config.OS == "linux" {
+				if input.Environment == nil {
+					input.Environment = guestEnvironment()
+				} else if _, ok := input.Environment["PATH"]; !ok {
+					input.Environment["PATH"] = guestEnvironment()["PATH"]
+				}
+			}
+		}
 		agentConn, err := machine.AgentConn(ctx, statePort(runDir), 60*time.Second)
 		if err != nil {
 			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
@@ -654,10 +685,6 @@ func mountShares(client *guest.Client, shares []run.Share) error {
 		return fmt.Errorf("could not mount shares: %v %s", err, output.String())
 	}
 	return nil
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 func signalNotify(ch chan<- os.Signal) {
@@ -985,7 +1012,13 @@ func Copy(homeDir, source, destination string, timeout time.Duration) error {
 		return errors.New("copy needs one host path and one <run>:<guest-path>")
 	}
 	if sourceGuest {
+		if linuxRun(homeDir, sourceRun) {
+			return copyOutLinuxGuest(homeDir, sourceRun, sourcePath, destination, timeout)
+		}
 		return copyOut(homeDir, sourceRun, sourcePath, destination, timeout)
+	}
+	if linuxRun(homeDir, destRun) {
+		return copyInLinuxGuest(homeDir, destRun, destPath, source, timeout)
 	}
 	return copyIn(homeDir, destRun, destPath, source, timeout)
 }
@@ -1181,6 +1214,9 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 	state, err := Find(homeDir, runName)
 	if err != nil {
 		return err
+	}
+	if img, err := image.Load(state.ImageDirectory); err == nil && img.Config.OS == "linux" {
+		return fmt.Errorf("image commit is not supported for Linux rootfs runs on macOS; the overlay is discarded with the VM")
 	}
 	if state.IsAlive() {
 		if err := Shutdown(homeDir, runName); err != nil {

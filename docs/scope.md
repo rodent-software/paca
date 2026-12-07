@@ -40,6 +40,7 @@ latency is machine-dependent.
 | Linux guest, KVM | virtio-fs sequential throughput | ≥ 90% of host |
 | Linux guest, KVM | virtio-fs metadata on a 50k-file tree | within 2× of host |
 | macOS guest, VZ | cold boot to first command | tracked (≈6.8 s today) |
+| Linux guest, VZ (arm64) | cold boot to first command | tracked (≈0.42 s in the current S4 proof) |
 | macOS guest, VZ | from snapshot or warm pool | p95 ≤ 1 s |
 | Windows guest, HCS | cold boot to first command | tracked (tens of seconds) |
 | Windows guest, HCS | from snapshot or warm pool | p95 ≤ 2 s |
@@ -78,13 +79,16 @@ Guest support, and the order it is being built:
 | Host \ Guest | Linux | Windows | macOS |
 |---|---|---|---|
 | Linux (KVM) | **next** — the speed proof | later: KVM with UEFI and vTPM | not supported |
-| macOS (VZ) | next (arm64) | later (Windows 11 arm64) | **implemented** (Go/VZ; disk/NVRAM restore and pre-booted warm pool) |
+| macOS (VZ) | **implemented** (linux/arm64 rootfs; VZLinuxBootLoader, virtio-fs, vsock NAT) | later (Windows 11 arm64) | **implemented** (Go/VZ; disk/NVRAM restore and pre-booted warm pool) |
 | Windows (HCS) | later (Linux VM) | **next** (S3+) | not supported |
 
 macOS guests run only on Apple hardware. That is both a licence term and a
 Virtualization.framework requirement, so no Linux or Windows host can offer
-one. Everything else in the matrix is a scheduling and engineering problem, not
-a platform limit.
+one. Linux guests on macOS are arm64 only and use the same rootfs image model
+as KVM: a Paca kernel and initramfs boot through `VZLinuxBootLoader`, the image
+rootfs is shared over virtio-fs, and the agent, overlay and networking paths
+stay the same. Everything else in the matrix is a scheduling and engineering
+problem, not a platform limit.
 
 Hosts refuse a guest whose platform does not match a supported cell before a
 VM starts. A refused job is a clear error, not a silently degraded run.
@@ -146,7 +150,9 @@ This is the Kata model and the reason Linux can be container-fast:
   ordinary images.
 
 There is no disk image and no job-tree copy in this path. Copy-in remains
-available for isolated or non-shared workloads.
+available for isolated or non-shared workloads. VZ implements the same path for
+`linux/arm64` images on Apple silicon; the hypervisor changes, the guest
+artifact shape does not.
 
 ### 2. Disk VM (macOS and Windows)
 
@@ -162,7 +168,9 @@ firmware, kernel and userland, so the fast path is:
 - copy-in/copy-out over the agent, or opt-in shares, for the job tree.
 
 `image prepare` and `image commit` stay backend-specific. The Paca artifact
-envelope is portable; the disk payload is platform-specific.
+envelope is portable; the disk payload is platform-specific. A `linux/arm64`
+rootfs payload runs on arm64 KVM and VZ hosts, a macOS disk payload is VZ-only,
+and an architecture mismatch or a Windows image is refused before boot.
 
 ## Architecture consequences
 
@@ -220,7 +228,7 @@ microVM track is additive.
 | S1 | Linux host, Linux guest, rootfs microVM | A Paca rootfs image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core, measured before the Paca-artifact migration): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
 | S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | met for the runtime and pool: one-job warm claim+first exec p95 273 ms, two concurrent 185 ms; real signing remains #74 |
 | S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | planned |
-| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | planned |
+| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | Linux on macOS met: `linux/arm64` rootfs runs through `paca run` and create/exec/cp with NAT and publish (`scripts/macos-linux-proof.sh`); Windows cells planned |
 | S5 | Vole integration and cutover | One runtime per host, Vole points at it with no feature flag | planned |
 
 S0 decided the VMM and validated the budget before the portable core hardens

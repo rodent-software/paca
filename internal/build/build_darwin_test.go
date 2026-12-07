@@ -5,6 +5,7 @@ package build
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,7 +59,7 @@ func TestEnsureBaseImageReusesMaterializedBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, err := ensureBaseImage(ctx, store, manifest, homeDir)
+	name, err := ensureBaseImage(ctx, store, manifest, homeDir, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestEnsureBaseImageReusesMaterializedBase(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	again, err := ensureBaseImage(ctx, store, manifest, homeDir)
+	again, err := ensureBaseImage(ctx, store, manifest, homeDir, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestEnsureBaseImageReusesMaterializedBase(t *testing.T) {
 	if err := os.Remove(filepath.Join(directory, "source.json")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ensureBaseImage(ctx, store, manifest, homeDir); err != nil {
+	if _, err := ensureBaseImage(ctx, store, manifest, homeDir, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {

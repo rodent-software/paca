@@ -88,6 +88,17 @@ host. The host netstack and guest TAP add a few milliseconds on an idle host,
 but absolute boot numbers move with host load; the isolated default path uses
 the base initramfs and does not start the netstack.
 
+### The same stack on VZ
+
+macOS Linux guests reuse the N2 stack. VZ does not expose Cloud Hypervisor's
+unix-socket side channel, so the bridge registers a
+`VZVirtioSocketListener` for host port 1025 and wraps accepted guest
+connections in a `net.Listener`. `startLinuxNetwork` uses that listener instead
+of `<ch.vsock>_1025`; the guest still runs `paca-net` with the fixed
+`192.168.127.0/24` addresses, and `--publish` still takes the agent path. The
+base module set includes `vmw_vsock_virtio_transport` and `virtio_mmio` so the
+same initramfs boots on VZ and KVM.
+
 ## Implementation order
 
 1. **Done:** N1 (`--publish` over the agent) works independently of the full

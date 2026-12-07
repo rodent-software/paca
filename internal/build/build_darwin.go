@@ -5,6 +5,7 @@ package build
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -50,7 +51,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	baseName, err := ensureBaseImage(ctx, store, manifest, homeDir)
+	baseName, err := ensureBaseImage(ctx, store, manifest, homeDir, log)
 	if err != nil {
 		return err
 	}
@@ -186,7 +187,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 // clones it into the per-build run. Reusing the materialized base avoids
 // writing another full macOS disk for every build and keeps cache restores from
 // pinning an extra base copy.
-func ensureBaseImage(ctx context.Context, store artifact.Store, manifest artifact.Manifest, homeDir string) (string, error) {
+func ensureBaseImage(ctx context.Context, store artifact.Store, manifest artifact.Manifest, homeDir string, log io.Writer) (string, error) {
 	name := ".paca-base-" + manifest.Digest.Hex()
 	directory := home.ImageDir(homeDir, name)
 	valid := func() bool {

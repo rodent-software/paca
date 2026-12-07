@@ -125,6 +125,7 @@ Usage:
   paca create <image> [--name <name>] [--network none|nat|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]...
               [--share <host>[:<tag>][:<guest-path>][:ro]]...
+              [--kernel <path>] [--initramfs <path>] [--agent <path>]
               [--pool] [--pool-target <n>]
   paca pool status [--json] | paca pool drain | paca pool fill --image <image> [--slots <n>]
   paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... [--stdin] -- <command>
@@ -133,8 +134,8 @@ Usage:
   paca capabilities [--json]
 
 This Go binary implements the Paca image model, the macOS VZ lifecycle and warm
-pool, the Linux rootfs microVM (paca run on a KVM host), and the embedded guest
-agents. Windows/HCS commands are still being ported.`)
+pool, the Linux rootfs microVM (KVM, and arm64 VZ on macOS), and the embedded
+guest agents. Windows/HCS commands are still being ported.`)
 }
 
 func buildCommand(args []string) {

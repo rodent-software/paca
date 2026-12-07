@@ -22,6 +22,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -79,6 +80,13 @@ type Config struct {
 	Network       string // "none" or "nat"
 	MACAddress    string
 	Shares        []Share
+
+	// Linux guest fields. A non-empty KernelPath selects VZLinuxBootLoader
+	// instead of VZMacOSBootLoader; DiskPath is then an optional scratch disk.
+	KernelPath    string
+	InitramfsPath string
+	KernelCmdline string
+	SerialLog     string
 }
 
 // Share is one host directory exported over virtiofs.
@@ -94,8 +102,11 @@ type VM struct {
 	ptr *C.PacaVZ
 }
 
-// New builds and validates a VM configuration.
+// New builds and validates a macOS VM configuration.
 func New(config Config) (*VM, error) {
+	if config.KernelPath != "" {
+		return NewLinux(config)
+	}
 	if config.DiskPath == "" || config.NVRAMPath == "" {
 		return nil, errors.New("disk and NVRAM paths are required")
 	}
@@ -111,6 +122,9 @@ func New(config Config) (*VM, error) {
 	ecid := C.CString(config.ECID)
 	network := C.CString(config.Network)
 	mac := C.CString(config.MACAddress)
+	if config.Shares == nil {
+		config.Shares = []Share{}
+	}
 	shares, err := json.Marshal(config.Shares)
 	if err != nil {
 		return nil, err
@@ -126,6 +140,59 @@ func New(config Config) (*VM, error) {
 
 	var cErr *C.char
 	ptr := C.paca_vz_create(disk, nvram, hardware, ecid,
+		C.uint(config.CPUCount), C.ulonglong(config.MemoryBytes),
+		network, mac, sharesJSON, &cErr)
+	if ptr == nil {
+		return nil, takeError(cErr)
+	}
+	return &VM{ptr: ptr}, nil
+}
+
+// NewLinux builds a Virtualization.framework VM booting a Linux kernel. It is
+// the Linux-guest counterpart to New, which boots a macOS disk image.
+func NewLinux(config Config) (*VM, error) {
+	if config.KernelPath == "" {
+		return nil, errors.New("kernel path is required for a Linux guest")
+	}
+	if config.Network == "" {
+		config.Network = "none"
+	}
+	if config.Network != "none" && config.Network != "nat" {
+		return nil, fmt.Errorf("network must be none or nat, got %q", config.Network)
+	}
+	if config.SerialLog != "" {
+		file, err := os.OpenFile(config.SerialLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return nil, fmt.Errorf("serial log: %w", err)
+		}
+		file.Close()
+	}
+	kernel := C.CString(config.KernelPath)
+	initramfs := C.CString(config.InitramfsPath)
+	cmdline := C.CString(config.KernelCmdline)
+	serial := C.CString(config.SerialLog)
+	disk := C.CString(config.DiskPath)
+	network := C.CString(config.Network)
+	mac := C.CString(config.MACAddress)
+	if config.Shares == nil {
+		config.Shares = []Share{}
+	}
+	shares, err := json.Marshal(config.Shares)
+	if err != nil {
+		return nil, err
+	}
+	sharesJSON := C.CString(string(shares))
+	defer C.free(unsafe.Pointer(kernel))
+	defer C.free(unsafe.Pointer(initramfs))
+	defer C.free(unsafe.Pointer(cmdline))
+	defer C.free(unsafe.Pointer(serial))
+	defer C.free(unsafe.Pointer(disk))
+	defer C.free(unsafe.Pointer(network))
+	defer C.free(unsafe.Pointer(mac))
+	defer C.free(unsafe.Pointer(sharesJSON))
+
+	var cErr *C.char
+	ptr := C.paca_vz_create_linux(kernel, initramfs, cmdline, disk, serial,
 		C.uint(config.CPUCount), C.ulonglong(config.MemoryBytes),
 		network, mac, sharesJSON, &cErr)
 	if ptr == nil {
@@ -187,6 +254,10 @@ func (v *VM) Connect(ctx context.Context, port uint32) (net.Conn, error) {
 	if C.paca_vz_connect(ptr, C.uint(port), &fd, &cErr) != 0 {
 		return nil, takeError(cErr)
 	}
+	return connFromFD(fd)
+}
+
+func connFromFD(fd C.int) (net.Conn, error) {
 	file := os.NewFile(uintptr(fd), "paca-vsock")
 	if file == nil {
 		return nil, errors.New("vsock connection has no file descriptor")
@@ -198,6 +269,81 @@ func (v *VM) Connect(ctx context.Context, port uint32) (net.Conn, error) {
 	}
 	return conn, nil
 }
+
+// ListenGuest registers a listener for a guest-initiated virtio-vsock port.
+// Apple's framework reports each connection to an Objective-C delegate; this
+// wraps those connections in a net.Listener so the rest of Paca can use the
+// same user-mode network code on KVM and VZ.
+func (v *VM) ListenGuest(ctx context.Context, port uint32) (net.Listener, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	v.mu.Lock()
+	ptr := v.ptr
+	v.mu.Unlock()
+	if ptr == nil {
+		return nil, errors.New("virtual machine is closed")
+	}
+	var cErr *C.char
+	if C.paca_vz_listen(ptr, C.uint(port), &cErr) != 0 {
+		return nil, takeError(cErr)
+	}
+	return &guestListener{vm: v, port: port}, nil
+}
+
+type guestListener struct {
+	vm     *VM
+	port   uint32
+	closed atomic.Bool
+}
+
+func (l *guestListener) Accept() (net.Conn, error) {
+	for {
+		if l.closed.Load() {
+			return nil, net.ErrClosed
+		}
+		l.vm.mu.Lock()
+		ptr := l.vm.ptr
+		l.vm.mu.Unlock()
+		if ptr == nil {
+			return nil, net.ErrClosed
+		}
+		var fd C.int
+		var cErr *C.char
+		result := C.paca_vz_accept(ptr, &fd, 200, &cErr)
+		switch result {
+		case 0:
+			return connFromFD(fd)
+		case 1:
+			continue
+		default:
+			if cErr != nil {
+				return nil, takeError(cErr)
+			}
+			return nil, net.ErrClosed
+		}
+	}
+}
+
+func (l *guestListener) Close() error {
+	if l.closed.Swap(true) {
+		return nil
+	}
+	l.vm.mu.Lock()
+	ptr := l.vm.ptr
+	l.vm.mu.Unlock()
+	if ptr != nil {
+		C.paca_vz_close_listener(ptr)
+	}
+	return nil
+}
+
+func (l *guestListener) Addr() net.Addr { return vsockAddr{port: l.port} }
+
+type vsockAddr struct{ port uint32 }
+
+func (a vsockAddr) Network() string { return "vsock" }
+func (a vsockAddr) String() string  { return fmt.Sprintf("vsock://guest:%d", a.port) }
 
 // State returns the current VZ state.
 func (v *VM) State() State {

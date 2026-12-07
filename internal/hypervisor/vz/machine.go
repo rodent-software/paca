@@ -31,6 +31,10 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 		Network:       spec.Network,
 		MACAddress:    spec.MACAddress,
 		Shares:        shares,
+		KernelPath:    spec.KernelPath,
+		InitramfsPath: spec.InitramfsPath,
+		KernelCmdline: spec.KernelCmdline,
+		SerialLog:     spec.SerialLog,
 	})
 	if err != nil {
 		return nil, err
@@ -41,6 +45,8 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 type machineAdapter struct {
 	*VM
 }
+
+var _ hypervisor.GuestNetworkAcceptor = (*machineAdapter)(nil)
 
 func (m *machineAdapter) AgentConn(ctx context.Context, port uint32, timeout time.Duration) (net.Conn, error) {
 	deadline := time.Now().Add(timeout)
@@ -64,6 +70,11 @@ func (m *machineAdapter) AgentConn(ctx context.Context, port uint32, timeout tim
 }
 
 func (m *machineAdapter) State() string { return m.VM.State().String() }
+
+// ListenGuest exposes guest-initiated vsock connections to the runtime.
+func (m *machineAdapter) ListenGuest(ctx context.Context, port uint32) (net.Listener, error) {
+	return m.VM.ListenGuest(ctx, port)
+}
 
 func (m *machineAdapter) Close() error {
 	m.VM.Close()

@@ -61,6 +61,24 @@ func Prepare(homeDir, imageName string, options PrepareOptions) error {
 	if img.Agent != nil && !options.Force {
 		return fmt.Errorf("%s is already prepared; use --force", imageName)
 	}
+	if img.Config.OS == "linux" {
+		if err := validateLinuxGuest(img); err != nil {
+			return err
+		}
+		var agent []byte
+		if options.Agent != "" {
+			agent, err = os.ReadFile(options.Agent)
+			if err != nil {
+				return err
+			}
+		} else {
+			agent, err = agentbin.Linux().Binary()
+			if err != nil {
+				return fmt.Errorf("no embedded Linux agent: %w; pass --agent", err)
+			}
+		}
+		return image.InstallLinuxAgent(img.Dir, agent, image.LinuxAgentPort)
+	}
 	if img.Config.OS != "darwin" || img.Config.Arch != "arm64" {
 		return fmt.Errorf("image is %s/%s, want darwin/arm64", img.Config.OS, img.Config.Arch)
 	}

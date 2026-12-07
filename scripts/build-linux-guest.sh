@@ -47,6 +47,34 @@ esac
 
 docker cp "$build_container:/boot/vmlinuz-virt" "$out/vmlinuz"
 docker cp "$build_container:/boot/config-$kver" "$out/config-$kver"
+
+# Virtualization.framework on Apple silicon boots an uncompressed arm64 Image,
+# while the Alpine package ships an EFI zboot PE with a gzip payload. Extract
+# the payload once so a macOS host can use the same built assets as KVM.
+if [ "$arch" = arm64 ] && command -v perl >/dev/null 2>&1; then
+	offset=$(perl -0777 -ne 'my $i = index($_, "\x1f\x8b"); print $i < 0 ? "" : $i' "$out/vmlinuz")
+	if [ -n "$offset" ]; then
+		set +e
+		tail -c +$((offset + 1)) "$out/vmlinuz" | gzip -dc >"$out/Image" 2>/dev/null
+		status=$?
+		set -e
+		if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
+			rm -f "$out/Image"
+			echo "could not extract an uncompressed arm64 Image from vmlinuz" >&2
+			exit 1
+		fi
+		if [ ! -s "$out/Image" ]; then
+			rm -f "$out/Image"
+			echo "extracted arm64 Image is empty" >&2
+			exit 1
+		fi
+		echo "  arm64 Image:      $out/Image (uncompressed, for VZ)"
+	else
+		echo "warning: no gzip payload found in $out/vmlinuz; VZ needs an uncompressed Image" >&2
+	fi
+elif [ "$arch" = arm64 ]; then
+	echo "warning: perl is required to extract the uncompressed Image for VZ" >&2
+fi
 mkdir -p "$out/modules"
 docker cp "$build_container:/lib/modules/$kver" "$out/modules/$kver"
 
@@ -57,6 +85,9 @@ docker cp "$build_container:/lib/modules/$kver" "$out/modules/$kver"
 echo
 echo "guest assets:"
 echo "  kernel:         $out/vmlinuz ($kver)"
+if [ -f "$out/Image" ]; then
+	echo "  VZ kernel:      $out/Image"
+fi
 echo "  base initramfs: $out/paca-initramfs.cpio.gz"
 echo "  net initramfs:  $out/paca-initramfs-net.cpio.gz"
 echo "  scratch disk:   $out/scratch.ext4"

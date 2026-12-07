@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"time"
 
@@ -194,7 +195,14 @@ func Driver(osName string) string {
 	case "windows":
 		return "hyperv"
 	case "linux":
-		return "kvm"
+		switch runtime.GOOS {
+		case "darwin":
+			return "vz"
+		case "windows":
+			return "hcs"
+		default:
+			return "kvm"
+		}
 	default:
 		return "vz"
 	}
