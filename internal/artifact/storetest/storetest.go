@@ -72,6 +72,26 @@ func Run(t *testing.T, factory Factory) {
 		Blob:           artifact.Descriptor{MediaType: artifact.MediaTypeRootfsLayer, Digest: layerDigest, Size: int64(len(layer))},
 		ImageName:      ref.Name,
 	})
+
+	if tagger, ok := store.(artifact.Tagger); ok {
+		if err := tagger.Tag(ctx, ref.Name, "old", digest); err != nil {
+			t.Fatalf("Tag old: %v", err)
+		}
+		if deleter, ok := store.(artifact.Deleter); ok {
+			if err := deleter.DeleteManifest(ctx, artifact.Reference{Name: ref.Name, Tag: "old"}); err != nil {
+				t.Fatalf("DeleteManifest old: %v", err)
+			}
+			if lister, ok := store.(artifact.Lister); ok {
+				tags, err := lister.Tags(ctx, ref.Name)
+				if err != nil {
+					t.Fatalf("Tags after delete: %v", err)
+				}
+				if contains(tags, "old") {
+					t.Fatalf("old tag survived delete: %v", tags)
+				}
+			}
+		}
+	}
 }
 
 // ReadFixture describes one seeded image in a store.
