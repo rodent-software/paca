@@ -11,12 +11,11 @@ Follow Paca CR #84:
 
 https://rodent.software/paca/changes/01M9768VYNGPR096YF3PNPGW3T
 
-Runner documentation now uses the renamed Paca remote-store variables:
+Runner documentation now matches Paca's short CLI flags:
 
-- `PACA_STORE_URL`
-- `PACA_STORE_CONFIG`
+- `PACA_REMOTE` → `--remote`
+- `PACA_PREFIX` → `--prefix`
+- `PACA_HOME` → `--home`
 
-`PACA_STORE_PREFIX` is gone: Paca derives the one-repository reference prefix
-from `PACA_STORE_URL`; `PACA_STORE_CONFIG` handles aliases and multiple
-repositories. Paca Git LFS remains the transport; the variable prefix names the
-artifact store instead of the implementation. Docs only.
+The multi-repository mapping is `<PACA_HOME>/remotes.json`; there is no separate
+config-path variable. Docs only.
