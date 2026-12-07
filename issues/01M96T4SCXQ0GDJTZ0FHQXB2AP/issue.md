@@ -1,6 +1,6 @@
 ---
 title: "macOS: validate Pacafile builds and wire the step cache"
-state: open
+state: closed
 author: keenan
 created: 2026-12-06T23:13:38Z
 labels:

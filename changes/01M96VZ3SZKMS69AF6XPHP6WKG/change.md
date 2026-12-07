@@ -1,6 +1,6 @@
 ---
 title: "macOS: wire the Pacafile step cache and test snapshots"
-state: open
+state: merged
 author: keenan
 base: main
 head: 57b79f2943f847de06565102a0606ec1ce5f7a57
@@ -8,6 +8,10 @@ head_ref: issue/64-macos-step-cache
 closes:
   - 01M96T4SCXQ0GDJTZ0FHQXB2AP
 created: 2026-12-06T23:45:29Z
+merged_base: 6619b0553520710a62ffe9261370652b37832554
+merged_head: 57b79f2943f847de06565102a0606ec1ce5f7a57
+merged_by: keenan
+merged_at: 2026-12-07T00:09:03Z
 ---
 Implements the macOS half of #64.
 
