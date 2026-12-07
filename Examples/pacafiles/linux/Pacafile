@@ -1,0 +1,26 @@
+apiVersion: paca.dev/v1alpha1
+kind: Image
+metadata:
+  name: linux-example
+spec:
+  platform:
+    os: linux
+    arch: amd64
+    boot: rootfs
+  from:
+    # Replace with the digest printed by `paca image save`.
+    image: paca://local/linux-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  context:
+    dir: .
+  build:
+    shell: /bin/sh -euc
+    steps:
+      - copy:
+          from: hello.txt
+          to: /hello.txt
+      - run: cat /hello.txt
+      - run: echo built > /built
+        cache: true
+  output:
+    type: paca
+    ref: paca://local/linux-example:latest
