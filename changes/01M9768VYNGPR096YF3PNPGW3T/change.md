@@ -1,11 +1,15 @@
 ---
 title: "Align remote environment variables with the CLI flags"
-state: open
+state: merged
 author: keenan
 base: main
 head: 01f6aa6fefc41eccd90966bf6b58286e22f89a40
 head_ref: issue/store-env
 created: 2026-12-07T02:45:34Z
+merged_base: 1ebd5bf4fee92ca8fad99d253623372a826b124f
+merged_head: 01f6aa6fefc41eccd90966bf6b58286e22f89a40
+merged_by: keenan
+merged_at: 2026-12-07T02:56:41Z
 ---
 Follow Paca CR #84:
 
