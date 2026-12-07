@@ -24,7 +24,7 @@ host="${PACA_GO_OUT:-$root/.build/paca-go}"
 go build -tags paca_embedded_agents -o "$host" ./cmd/paca
 if [ "$(uname -s)" = Darwin ]; then
   # Virtualization.framework refuses an unsigned host.
-  codesign --force --sign - --entitlements "$root/bench/paca.entitlements" "$host" >/dev/null
+  codesign --force --sign - --entitlements "$root/packaging/macos.entitlements" "$host" >/dev/null
 fi
 echo "built the darwin, windows, and linux guest agents in $out"
 echo "host binary: $host"

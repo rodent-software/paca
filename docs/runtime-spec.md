@@ -94,7 +94,7 @@ exec, signals, state) and makes Paca drivable by tooling that knows runc's
 verbs. It cannot pretend to provide Linux isolation, so the boundary is stated
 here and tested by an external caller.
 
-Run `Examples/oci-caller/paca-smoke.py` against a prepared image to exercise the
+Run `Examples/runc-caller/paca-smoke.py` against a prepared image to exercise the
 whole lifecycle. It uses only the CLI contract.
 
 The agent must be the build that reports a guest pid (this one). Images prepared
