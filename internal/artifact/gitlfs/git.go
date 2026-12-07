@@ -1,4 +1,4 @@
-package vole
+package gitlfs
 
 import (
 	"context"
@@ -23,13 +23,13 @@ type GitOptions struct {
 	Branch string
 	// Dir is a local working cache owned by Paca.
 	Dir string
-	// Blobs holds the content-addressed blob layer. The live Vole LFS transport
+	// Blobs holds the content-addressed blob layer. The live Git LFS transport
 	// will implement artifact.BlobStore here.
 	Blobs artifact.BlobStore
 }
 
 // GitRepository implements Repository over a Git metadata branch and a
-// separate blob store. It is the live transport seam for the Vole store: the
+// separate blob store. It is the Git metadata transport for the Git LFS store: the
 // metadata is ordinary Git files, while blobs are content-addressed elsewhere.
 type GitRepository struct {
 	remote string

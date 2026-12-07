@@ -1,4 +1,4 @@
-package vole_test
+package gitlfs_test
 
 import (
 	"bytes"
@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/internal/artifact/gitlfs"
 	"rodent.software/paca/internal/artifact/storetest"
-	"rodent.software/paca/internal/artifact/vole"
 )
 
 type dirRepository struct {
@@ -126,18 +126,18 @@ type sectionReadCloser struct {
 func (s *sectionReadCloser) Read(p []byte) (int, error) { return s.reader.Read(p) }
 func (s *sectionReadCloser) Close() error               { return s.file.Close() }
 
-func TestRepoStoreReadsMultipleImages(t *testing.T) {
+func TestStoreReadsMultipleImages(t *testing.T) {
 	root := t.TempDir()
 	objects := t.TempDir()
 	config := []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`)
 	alpha := seedImage(t, root, objects, "images/alpha", "latest", config, []byte("0123456789"))
 	beta := seedImage(t, root, objects, "images/beta", "latest", config, []byte("abcdefghij"))
-	writeIndex(t, root, map[string]vole.Image{
+	writeIndex(t, root, map[string]gitlfs.Image{
 		"images/alpha": {Tags: map[string]artifact.Digest{"latest": alpha.digest}},
 		"images/beta":  {Tags: map[string]artifact.Digest{"latest": beta.digest}},
 	})
 
-	store := vole.New(dirRepository{root: root, objects: objects})
+	store := gitlfs.New(dirRepository{root: root, objects: objects})
 	for _, fixture := range []storetest.ReadFixture{alpha.fixture(store, "234"), beta.fixture(store, "cde")} {
 		storetest.RunRead(t, fixture)
 	}
@@ -156,20 +156,20 @@ func TestRepoStoreReadsMultipleImages(t *testing.T) {
 	}
 }
 
-func TestRepoStoreConformance(t *testing.T) {
+func TestStoreConformance(t *testing.T) {
 	root := t.TempDir()
 	objects := t.TempDir()
 	storetest.Run(t, func(t *testing.T) artifact.Store {
-		return vole.New(dirRepository{root: root, objects: objects})
+		return gitlfs.New(dirRepository{root: root, objects: objects})
 	})
 }
 
-func TestRepoStoreRejectsManifestMismatch(t *testing.T) {
+func TestStoreRejectsManifestMismatch(t *testing.T) {
 	root := t.TempDir()
 	objects := t.TempDir()
 	config := []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`)
 	image := seedImage(t, root, objects, "images/alpha", "latest", config, []byte("0123456789"))
-	writeIndex(t, root, map[string]vole.Image{
+	writeIndex(t, root, map[string]gitlfs.Image{
 		"images/alpha": {Tags: map[string]artifact.Digest{"latest": image.digest}},
 	})
 	path := filepath.Join(root, "manifests/sha256", image.digest.Hex()+".json")
@@ -181,7 +181,7 @@ func TestRepoStoreRejectsManifestMismatch(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store := vole.New(dirRepository{root: root, objects: objects})
+	store := gitlfs.New(dirRepository{root: root, objects: objects})
 	if _, err := store.GetManifest(context.Background(), image.digest); err == nil {
 		t.Fatal("tampered manifest was accepted")
 	}
@@ -240,9 +240,9 @@ func seedImage(t *testing.T, root, objects, name, tag string, config, content []
 	}
 }
 
-func writeIndex(t *testing.T, root string, images map[string]vole.Image) {
+func writeIndex(t *testing.T, root string, images map[string]gitlfs.Image) {
 	t.Helper()
-	index := vole.Index{SchemaVersion: 1, Images: images}
+	index := gitlfs.Index{SchemaVersion: 1, Images: images}
 	data, err := json.MarshalIndent(index, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +268,7 @@ func TestResolverLongestPrefix(t *testing.T) {
 	root := t.TempDir()
 	base := dirRepository{root: root}
 	team := dirRepository{root: filepath.Join(root, "team")}
-	resolver := vole.Resolver{Prefixes: map[string]vole.Repository{
+	resolver := gitlfs.Resolver{Prefixes: map[string]gitlfs.Repository{
 		"forge.example.com/paca/acme":      base,
 		"forge.example.com/paca/acme/team": team,
 	}}

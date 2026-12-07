@@ -212,6 +212,7 @@ paca image pull paca://forge.example.com/images/ci-macos:latest --name ci-macos
 ```
 
 Tags remain useful for `output.ref`, `paca image save`, `paca image pull` and
-`paca run`; they are aliases, not reproducible build inputs. A Vole-backed
-store will implement the same interface. There is no OCI registry,
-Docker/Podman image compatibility or Tart media type support.
+`paca run`; they are aliases, not reproducible build inputs. Remote
+distribution uses a Git + LFS store with Vole as the first supported host.
+There is no OCI registry, Docker/Podman image compatibility or Tart media type
+support.

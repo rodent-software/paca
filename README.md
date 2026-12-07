@@ -4,8 +4,8 @@ MicroVMs at container speed for macOS, Windows, and Linux guests.
 
 **Status: alpha, image format in transition.** Paca images are now Paca
 artifacts, not OCI images. OCI import and export have been removed. The local
-artifact store supports `paca image save` and `paca image pull`; a Vole-backed
-store is the next distribution step. A macOS guest still runs through
+artifact store supports `paca image save` and `paca image pull`; a Git + LFS
+store, with Vole as the first supported host, is the next distribution step. A macOS guest still runs through
 `paca create|exec|cp|rm`, and the Linux rootfs microVM runs through `paca run`
 on KVM. The Go runtime is the implementation path for macOS, Linux and Windows:
 the macOS/VZ path and its pre-booted warm pool work, and the Windows/HCS path is
@@ -201,8 +201,8 @@ paca image save alpine --to paca://forge.example.com/base/alpine:latest
 paca image pull paca://forge.example.com/base/alpine:latest --name alpine
 ```
 
-A future Vole-backed `artifact.Store` will implement the same interface for
-remote distribution. OCI registries, Docker/Podman images and Tart media types
+A Git + LFS `artifact.Store` will implement the same interface for remote
+distribution; Vole is the first supported host. OCI registries, Docker/Podman images and Tart media types
 are not supported.
 
 Image output digests are content-equivalent, not bit-reproducible: a macOS
@@ -263,5 +263,5 @@ compatibility. Paca runs macOS, Windows and Linux guests, but it does not run
 macOS guests off Apple hardware and it does not emulate one guest OS inside
 another. The Paca artifact contract is images by digest; the runtime-spec verbs
 are a macOS compatibility extra. Linux networking is implemented; the next work
-is remote image distribution through the Vole store, real signed/notarized
+is remote image distribution through the Git + LFS store, real signed/notarized
 macOS evidence, and the Windows/HCS path. The macOS warm pool is implemented.

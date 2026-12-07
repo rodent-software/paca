@@ -55,7 +55,7 @@ runc verbs are a compatibility extra and are not extended for Vole.
 
 | Vole needs | Today | Target |
 |---|---|---|
-| Load and save Paca artifacts by digest | local store works; remote store pending | Vole-backed store |
+| Load and save Paca artifacts by digest | local store works; Git + LFS store pending | Git + LFS, Vole first host |
 | Prepared base image, clone and boot per job | yes | keep |
 | Headless boot, agent over vsock (no SSH, no DHCP) | yes | keep |
 | Exec: env, cwd, user, stdin, stdout/stderr, exit status, timeout, signals | yes: R2 | keep |
@@ -66,7 +66,7 @@ runc verbs are a compatibility extra and are not extended for Vole.
 | Artifacts from the host checkout after steps | yes, via the workspace share | copy-out, so the share can go |
 | Secrets in a step | yes, sourced by Vole in the guest | keep |
 | `network: none` really has no network | yes: no network device | keep |
-| `image:` as a Paca reference in `Prepare` | local Paca references and image-file recipes work; remote pull is #71 | resolve from the Vole store |
+| `image:` as a Paca reference in `Prepare` | local Paca references and image-file recipes work; remote pull is #71 | resolve from the Git + LFS store |
 | `image-file:` for a VM job | yes: `from`/`env`/`run` builds a VM snapshot | keep |
 | Memory and CPU as an advertised bound | yes: VM settings, validated against the host, `Limits` true | keep |
 | Keychain and signing identities | partial: temporary-keychain helper and secret contract; no real identity on this host | finish with a Developer ID and notarization evidence (#74) |

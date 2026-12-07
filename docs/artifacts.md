@@ -104,8 +104,13 @@ Cache snapshot manifests additionally use:
 
 The local store is the current implementation of `artifact.Store`. It keeps
 blobs under `blobs/sha256`, manifests under `manifests/sha256`, and mutable tags
-under `tags`. A Vole-backed store will implement the same interface.
+under `tags`.
+
+Remote distribution uses a Git repository plus Git LFS: the Paca metadata lives
+on a branch and blobs are content-addressed LFS objects. Vole is the first
+supported host; host-specific code maps `paca://` names to repositories and
+provides authentication, ACLs, provisioning and quotas.
 
 Tags are aliases. Pacafile build inputs must be digest-pinned; output tags are
 allowed and the output digest is recorded in `Pacafile.lock`. Remote push is
-deferred until the Vole-backed store exists.
+deferred until the Git + LFS store is complete.

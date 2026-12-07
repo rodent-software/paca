@@ -1,9 +1,9 @@
-// Package vole implements a repository-scoped Paca artifact store backed by a
-// Vole repository.
+// Package gitlfs implements a repository-scoped Paca artifact store backed by a
+// Git repository using Git LFS for content.
 //
 // This first slice is read-only: it resolves manifests and fetches blobs from an
 // already-seeded repository. Uploads and tag writes follow in a later slice.
-package vole
+package gitlfs
 
 import (
 	"context"
@@ -17,17 +17,17 @@ import (
 	"rodent.software/paca/internal/artifact"
 )
 
-// Repository exposes the metadata and blob views of one Vole repository.
+// Repository exposes the metadata and blob views of one Git repository.
 //
 // Production will implement ReadFile/WriteFiles over the Paca metadata branch
-// and the blob methods over Vole's LFS transfer. Tests use a local directory.
+// and the blob methods over Git LFS. Tests use a local directory.
 type Repository interface {
 	artifact.BlobStore
 	ReadFile(ctx context.Context, path string) ([]byte, error)
 	WriteFiles(ctx context.Context, message string, files map[string][]byte, remove []string) error
 }
 
-// Index is the Paca metadata index stored at index.json in a Vole repository.
+// Index is the Paca metadata index stored at index.json in a Git repository.
 // Images are keyed by their path inside the repository so one project-scoped
 // repository can hold multiple independently named images.
 type Index struct {
@@ -42,21 +42,21 @@ type Image struct {
 
 const indexVersion = 1
 
-// RepoStore is an artifact.Store scoped to one Vole repository.
-type RepoStore struct {
+// Store is an artifact.Store scoped to one Git repository.
+type Store struct {
 	Repo Repository
 }
 
-// New returns a store scoped to one Vole repository.
-func New(repo Repository) *RepoStore {
-	return &RepoStore{Repo: repo}
+// New returns a store scoped to one Git repository.
+func New(repo Repository) *Store {
+	return &Store{Repo: repo}
 }
 
 var (
-	_ artifact.Store   = (*RepoStore)(nil)
-	_ artifact.Tagger  = (*RepoStore)(nil)
-	_ artifact.Lister  = (*RepoStore)(nil)
-	_ artifact.Deleter = (*RepoStore)(nil)
+	_ artifact.Store   = (*Store)(nil)
+	_ artifact.Tagger  = (*Store)(nil)
+	_ artifact.Lister  = (*Store)(nil)
+	_ artifact.Deleter = (*Store)(nil)
 )
 
 func manifestPath(digest artifact.Digest) string {
@@ -90,32 +90,32 @@ func marshalIndex(index Index) ([]byte, error) {
 }
 
 // Stat returns a blob's size.
-func (s *RepoStore) Stat(ctx context.Context, digest artifact.Digest) (artifact.BlobInfo, error) {
+func (s *Store) Stat(ctx context.Context, digest artifact.Digest) (artifact.BlobInfo, error) {
 	if s.Repo == nil {
-		return artifact.BlobInfo{}, errors.New("vole store has no repository")
+		return artifact.BlobInfo{}, errors.New("Git LFS store has no repository")
 	}
 	return s.Repo.Stat(ctx, digest)
 }
 
 // Open opens a blob range.
-func (s *RepoStore) Open(ctx context.Context, digest artifact.Digest, offset, length int64) (io.ReadCloser, error) {
+func (s *Store) Open(ctx context.Context, digest artifact.Digest, offset, length int64) (io.ReadCloser, error) {
 	if s.Repo == nil {
-		return nil, errors.New("vole store has no repository")
+		return nil, errors.New("Git LFS store has no repository")
 	}
 	return s.Repo.Open(ctx, digest, offset, length)
 }
 
 // Put uploads one content-addressed blob to the repository.
-func (s *RepoStore) Put(ctx context.Context, digest artifact.Digest, size int64, r io.Reader) (bool, error) {
+func (s *Store) Put(ctx context.Context, digest artifact.Digest, size int64, r io.Reader) (bool, error) {
 	if s.Repo == nil {
-		return false, errors.New("vole store has no repository")
+		return false, errors.New("Git LFS store has no repository")
 	}
 	return s.Repo.Put(ctx, digest, size, r)
 }
 
-func (s *RepoStore) loadIndex(ctx context.Context) (Index, error) {
+func (s *Store) loadIndex(ctx context.Context) (Index, error) {
 	if s.Repo == nil {
-		return Index{}, errors.New("vole store has no repository")
+		return Index{}, errors.New("Git LFS store has no repository")
 	}
 	data, err := s.Repo.ReadFile(ctx, "index.json")
 	if err != nil {
@@ -123,10 +123,10 @@ func (s *RepoStore) loadIndex(ctx context.Context) (Index, error) {
 	}
 	var index Index
 	if err := json.Unmarshal(data, &index); err != nil {
-		return Index{}, fmt.Errorf("decode vole index: %w", err)
+		return Index{}, fmt.Errorf("decode Git LFS index: %w", err)
 	}
 	if index.SchemaVersion != indexVersion {
-		return Index{}, fmt.Errorf("unsupported vole index schema %d", index.SchemaVersion)
+		return Index{}, fmt.Errorf("unsupported Git LFS index schema %d", index.SchemaVersion)
 	}
 	if index.Images == nil {
 		index.Images = map[string]Image{}
@@ -134,7 +134,7 @@ func (s *RepoStore) loadIndex(ctx context.Context) (Index, error) {
 	return index, nil
 }
 
-func (s *RepoStore) tagDigest(ctx context.Context, name, tag string) (artifact.Digest, error) {
+func (s *Store) tagDigest(ctx context.Context, name, tag string) (artifact.Digest, error) {
 	index, err := s.loadIndex(ctx)
 	if err != nil {
 		if errors.Is(err, artifact.ErrNotFound) {
@@ -154,9 +154,9 @@ func (s *RepoStore) tagDigest(ctx context.Context, name, tag string) (artifact.D
 }
 
 // Resolve resolves a digest or a per-image tag.
-func (s *RepoStore) Resolve(ctx context.Context, ref artifact.Reference) (artifact.Manifest, error) {
+func (s *Store) Resolve(ctx context.Context, ref artifact.Reference) (artifact.Manifest, error) {
 	if s.Repo == nil {
-		return artifact.Manifest{}, errors.New("vole store has no repository")
+		return artifact.Manifest{}, errors.New("Git LFS store has no repository")
 	}
 	if ref.Digest != "" {
 		return s.GetManifest(ctx, ref.Digest)
@@ -172,9 +172,9 @@ func (s *RepoStore) Resolve(ctx context.Context, ref artifact.Reference) (artifa
 }
 
 // GetManifest reads and verifies a manifest by digest.
-func (s *RepoStore) GetManifest(ctx context.Context, digest artifact.Digest) (artifact.Manifest, error) {
+func (s *Store) GetManifest(ctx context.Context, digest artifact.Digest) (artifact.Manifest, error) {
 	if s.Repo == nil {
-		return artifact.Manifest{}, errors.New("vole store has no repository")
+		return artifact.Manifest{}, errors.New("Git LFS store has no repository")
 	}
 	if _, err := artifact.ParseDigest(string(digest)); err != nil {
 		return artifact.Manifest{}, err
@@ -197,9 +197,9 @@ func (s *RepoStore) GetManifest(ctx context.Context, digest artifact.Digest) (ar
 }
 
 // PutManifest stores a manifest, its object pointers and any requested tag.
-func (s *RepoStore) PutManifest(ctx context.Context, ref artifact.Reference, manifest artifact.Manifest) (artifact.Digest, error) {
+func (s *Store) PutManifest(ctx context.Context, ref artifact.Reference, manifest artifact.Manifest) (artifact.Digest, error) {
 	if s.Repo == nil {
-		return "", errors.New("vole store has no repository")
+		return "", errors.New("Git LFS store has no repository")
 	}
 	data, err := artifact.MarshalManifest(manifest)
 	if err != nil {
@@ -246,9 +246,9 @@ func (s *RepoStore) PutManifest(ctx context.Context, ref artifact.Reference, man
 }
 
 // Tag points a mutable tag at a manifest digest.
-func (s *RepoStore) Tag(ctx context.Context, name, tag string, digest artifact.Digest) error {
+func (s *Store) Tag(ctx context.Context, name, tag string, digest artifact.Digest) error {
 	if s.Repo == nil {
-		return errors.New("vole store has no repository")
+		return errors.New("Git LFS store has no repository")
 	}
 	if name == "" {
 		return errors.New("tag needs an image name")
@@ -280,7 +280,7 @@ func (s *RepoStore) Tag(ctx context.Context, name, tag string, digest artifact.D
 }
 
 // Tags lists the tags for one image.
-func (s *RepoStore) Tags(ctx context.Context, name string) ([]string, error) {
+func (s *Store) Tags(ctx context.Context, name string) ([]string, error) {
 	index, err := s.loadIndex(ctx)
 	if err != nil {
 		if errors.Is(err, artifact.ErrNotFound) {
@@ -301,9 +301,9 @@ func (s *RepoStore) Tags(ctx context.Context, name string) ([]string, error) {
 }
 
 // DeleteManifest removes a tag, or a manifest that no tag references.
-func (s *RepoStore) DeleteManifest(ctx context.Context, ref artifact.Reference) error {
+func (s *Store) DeleteManifest(ctx context.Context, ref artifact.Reference) error {
 	if s.Repo == nil {
-		return errors.New("vole store has no repository")
+		return errors.New("Git LFS store has no repository")
 	}
 	if ref.Name == "" && ref.Digest == "" {
 		return errors.New("delete needs an image name or digest")

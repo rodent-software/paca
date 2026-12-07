@@ -1,4 +1,4 @@
-package vole_test
+package gitlfs_test
 
 import (
 	"bytes"
@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/internal/artifact/gitlfs"
 	"rodent.software/paca/internal/artifact/storetest"
-	"rodent.software/paca/internal/artifact/vole"
 )
 
 func TestGitRepositoryConformance(t *testing.T) {
@@ -19,7 +19,7 @@ func TestGitRepositoryConformance(t *testing.T) {
 	remote := initBareRepo(t)
 	blobs := newBlobStore(t)
 	dir := t.TempDir()
-	repository, err := vole.NewGitRepository(vole.GitOptions{
+	repository, err := gitlfs.NewGitRepository(gitlfs.GitOptions{
 		Remote: remote,
 		Branch: "paca",
 		Dir:    filepath.Join(dir, "work"),
@@ -29,7 +29,7 @@ func TestGitRepositoryConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	storetest.Run(t, func(t *testing.T) artifact.Store {
-		return vole.New(repository)
+		return gitlfs.New(repository)
 	})
 }
 
@@ -40,7 +40,7 @@ func TestGitRepositoryPersistsMetadata(t *testing.T) {
 	remote := initBareRepo(t)
 	blobs := newBlobStore(t)
 	dir := t.TempDir()
-	first, err := vole.NewGitRepository(vole.GitOptions{
+	first, err := gitlfs.NewGitRepository(gitlfs.GitOptions{
 		Remote: remote,
 		Dir:    filepath.Join(dir, "first"),
 		Blobs:  blobs,
@@ -48,7 +48,7 @@ func TestGitRepositoryPersistsMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := vole.New(first)
+	store := gitlfs.New(first)
 	ctx := context.Background()
 	config := []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`)
 	layer := []byte("0123456789")
@@ -74,7 +74,7 @@ func TestGitRepositoryPersistsMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second, err := vole.NewGitRepository(vole.GitOptions{
+	second, err := gitlfs.NewGitRepository(gitlfs.GitOptions{
 		Remote: remote,
 		Dir:    filepath.Join(dir, "second"),
 		Blobs:  blobs,
@@ -82,7 +82,7 @@ func TestGitRepositoryPersistsMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := vole.New(second)
+	other := gitlfs.New(second)
 	resolved, err := other.Resolve(ctx, ref)
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestGitRepositoryMissingFile(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	repository, err := vole.NewGitRepository(vole.GitOptions{
+	repository, err := gitlfs.NewGitRepository(gitlfs.GitOptions{
 		Remote: initBareRepo(t),
 		Dir:    filepath.Join(t.TempDir(), "work"),
 		Blobs:  newBlobStore(t),

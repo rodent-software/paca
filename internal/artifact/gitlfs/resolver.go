@@ -1,4 +1,4 @@
-package vole
+package gitlfs
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"rodent.software/paca/internal/artifact"
 )
 
-// Resolver maps Paca reference names to repository-scoped Vole stores.
+// Resolver maps Paca reference names to repository-scoped Git LFS stores.
 //
 // Prefixes are Paca reference names such as "forge.example.com/paca/acme".
 // The longest matching prefix wins, so nested repositories do not depend on
@@ -25,16 +25,16 @@ type Resolver struct {
 //
 // becomes repository "forge.example.com/paca/acme" and image key
 // "images/alpha".
-func (r Resolver) StoreFor(ref artifact.Reference) (*RepoStore, artifact.Reference, error) {
+func (r Resolver) StoreFor(ref artifact.Reference) (*Store, artifact.Reference, error) {
 	if ref.Scheme != "paca" {
-		return nil, artifact.Reference{}, fmt.Errorf("vole store requires a paca:// reference, got %s://", ref.Scheme)
+		return nil, artifact.Reference{}, fmt.Errorf("Git LFS store requires a paca:// reference, got %s://", ref.Scheme)
 	}
 	if ref.Name == "" {
 		return nil, artifact.Reference{}, fmt.Errorf("reference has no name")
 	}
 	prefix, repository, ok := r.match(ref.Name)
 	if !ok {
-		return nil, artifact.Reference{}, fmt.Errorf("no Vole repository configured for %q", ref.Name)
+		return nil, artifact.Reference{}, fmt.Errorf("no Git LFS repository configured for %q", ref.Name)
 	}
 	image := strings.TrimPrefix(ref.Name, prefix)
 	image = strings.TrimPrefix(image, "/")
