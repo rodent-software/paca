@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"rodent.software/paca/internal/artifact"
 )
@@ -190,6 +191,11 @@ func putDiskChunks(ctx context.Context, store artifact.Store, path string, size 
 	return descriptors, nil
 }
 
+// reproducibleMtime is used for every rootfs entry in a saved layer. Guest
+// step output naturally carries the time it ran; normalizing it makes an
+// unchanged input produce an unchanged artifact digest.
+var reproducibleMtime = time.Unix(0, 0).UTC()
+
 func archiveRootfs(root string) (string, int64, error) {
 	tmp, err := os.CreateTemp("", "paca-rootfs-*.tar.gz")
 	if err != nil {
@@ -197,6 +203,8 @@ func archiveRootfs(root string) (string, int64, error) {
 	}
 	path := tmp.Name()
 	gz := gzip.NewWriter(tmp)
+	gz.Header.ModTime = time.Time{}
+	gz.Header.OS = 255
 	tw := tar.NewWriter(gz)
 	err = filepath.Walk(root, func(current string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
@@ -224,6 +232,9 @@ func archiveRootfs(root string) (string, int64, error) {
 		if info.IsDir() {
 			header.Name += "/"
 		}
+		header.ModTime = reproducibleMtime
+		header.AccessTime = time.Time{}
+		header.ChangeTime = time.Time{}
 		if err := tw.WriteHeader(header); err != nil {
 			return err
 		}

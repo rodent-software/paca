@@ -93,7 +93,9 @@ the local cache; `--no-cache` bypasses it. On Linux the cache uses GNU tar
 incremental layers and a stored tar state file, so only changed rootfs files
 are written after the first layer. On macOS the fast path is an APFS clone of
 `disk.img` and `nvram.bin`, not a chunked artifact. A successful build writes
-`<Pacafile>.lock` with the base and output digests.
+`<Pacafile>.lock` with the base and output digests. Linux rootfs output layers
+normalize file timestamps, so an unchanged build produces a stable artifact
+digest.
 
 ## Step cache
 

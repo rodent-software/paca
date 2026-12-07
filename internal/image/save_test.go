@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"rodent.software/paca/internal/artifact"
 )
@@ -88,5 +89,48 @@ func TestSaveAndMaterializeDisk(t *testing.T) {
 	agent, err := os.ReadFile(filepath.Join(out, "agent.json"))
 	if err != nil || string(agent) != `{"protocolVersion":1,"port":1024,"guestOS":"darwin"}` {
 		t.Fatalf("agent = %q, %v", agent, err)
+	}
+}
+
+func TestSaveRootfsIgnoresMtime(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "source")
+	if err := os.MkdirAll(filepath.Join(dir, "rootfs", "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs","cpuCount":2,"memorySize":536870912,"macAddress":"02:00:00:00:00:01"}`)
+	write(t, filepath.Join(dir, "rootfs", "etc", "os-release"), "Paca")
+	img, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := artifact.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := artifact.ParseReference("paca://example/test:latest")
+	first, err := Save(ctx, img, ref, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setTreeMtime(t, filepath.Join(dir, "rootfs"), time.Unix(1_600_000_000, 0))
+	second, err := Save(ctx, img, ref, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Fatalf("rootfs mtimes changed the artifact: first %s, second %s", first, second)
+	}
+}
+
+func setTreeMtime(t *testing.T, root string, when time.Time) {
+	t.Helper()
+	if err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(path, when, when)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
