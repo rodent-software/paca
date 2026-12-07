@@ -94,6 +94,9 @@ paca pool drain
   It sees no job tree and no secrets until it is leased; after the job removes
   the run, the slot's disk and NVRAM are deleted, so a slot is never reused for
   a second job.
+- A pre-booted guest cannot gain the job's virtiofs devices at checkout, so the
+  Vole executor copies `/cache` and `/run/vole` in and back out with `paca cp`
+  while the pool is enabled. `PACA_POOL=0` restores the live-share path.
 - Idle slots are hidden from `paca ps`; their records live in
   `<home>/pool/slots` and the fill log in `<home>/pool/fill.log`. `paca pool
   drain` stops and removes idle slots. A killed fill is reconciled by the next
