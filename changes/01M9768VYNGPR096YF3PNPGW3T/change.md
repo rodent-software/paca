@@ -1,5 +1,5 @@
 ---
-title: "Rename the remote store environment variables"
+title: "Align remote environment variables with the CLI flags"
 state: open
 author: keenan
 base: main
