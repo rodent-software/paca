@@ -2,7 +2,7 @@
 title: "macOS: use APFS clone snapshots for the step cache"
 state: open
 author: keenan
-base: issue/64-macos-step-cache
+base: main
 head: bda4b02411829537f1228a2360f5fbe253aa39a3
 head_ref: issue/65-macos-incremental-snapshots
 closes:
