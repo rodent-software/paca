@@ -1,6 +1,6 @@
 ---
 title: "Tracking: Pacafile and Paca-native image artifacts"
-state: open
+state: closed
 author: keenan
 created: 2026-12-06T22:38:08Z
 labels:
