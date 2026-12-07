@@ -4,7 +4,10 @@ state: open
 author: keenan
 created: 2026-12-07T00:59:43Z
 labels:
+  - artifact
   - git-lfs
+  - v2
+  - vole
 ---
 #71  01M97071WPGYMRD8TBBBYDE2WW  Vole-backed artifact.Store and remote image distribution
 state: open   author: keenan   created: 2026-12-07T00:59:43Z
