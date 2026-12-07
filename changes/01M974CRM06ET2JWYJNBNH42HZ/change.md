@@ -1,11 +1,15 @@
 ---
 title: "Wire Git LFS push and pull into the image CLI"
-state: open
+state: merged
 author: keenan
 base: main
 head: 451965ef4764dd8ca81f3ca9b65d0b9abefaa09b
 head_ref: issue/71-cli-push-pull
 created: 2026-12-07T02:12:45Z
+merged_base: 4859345beb6d501ebef7832ccea7bff08786e18e
+merged_head: 451965ef4764dd8ca81f3ca9b65d0b9abefaa09b
+merged_by: keenan
+merged_at: 2026-12-07T02:16:43Z
 ---
 Wire the Git + LFS transport into the image commands.
 
