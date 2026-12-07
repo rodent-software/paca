@@ -11,6 +11,10 @@ labels:
 state: open   author: keenan   created: 2026-12-06T22:38:08Z
 labels: tracking, v2
 
+#63  01M96R3SM43HMGW7EJ5A3JFR7Z  Tracking: Pacafile and Paca-native image artifacts
+state: open   author: keenan   created: 2026-12-06T22:38:08Z
+labels: tracking, v2
+
 Paca can pull, prepare and commit images, but it cannot yet let a user declare an
 image and rebuild it repeatably. This issue tracks Pacafile together with the
 Paca-native artifact and store layer it depends on.
@@ -61,16 +65,30 @@ This prerequisite is part of the issue, not an external assumption.
 
 ## Paca artifact model
 
-Canonical media types:
+Canonical image media types:
 
 ```text
 application/vnd.paca.image.v1+json
 application/vnd.paca.config.v1+json
-application/vnd.paca.rootfs.layer.v1.tar+zstd
+application/vnd.paca.rootfs.layer.v1.tar+gzip
 application/vnd.paca.disk.chunk.v1
 application/vnd.paca.nvram.v1
 application/vnd.paca.vhdx.chunk.v1
+application/vnd.paca.agent.v1+json
 ```
+
+The current writer emits gzip-compressed rootfs layers. A zstd layer would be a
+distinct media type, not a silent replacement for the gzip name. The shared
+contract and annotations are documented in `docs/artifacts.md`.
+
+Local build-cache blobs use separate media types:
+
+```text
+application/vnd.paca.rootfs.incremental.v1.tar+gzip
+application/vnd.paca.cache.snar
+```
+
+These are not valid output image media types.
 
 A manifest describes the guest directly:
 
