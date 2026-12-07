@@ -1,6 +1,6 @@
 ---
 title: "Tracking: replace Tart with Paca as Vole's macOS backend"
-state: open
+state: closed
 author: keenan
 created: 2026-12-05T02:12:12Z
 labels:
