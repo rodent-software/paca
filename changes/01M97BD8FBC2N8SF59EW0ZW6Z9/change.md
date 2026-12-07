@@ -1,11 +1,15 @@
 ---
 title: "Add a paca header illustration"
-state: open
+state: merged
 author: keenan
 base: main
 head: 63f1e400b1419b86f04b180689236b16cfd9dd31
 head_ref: docs/paca-header
 created: 2026-12-07T04:15:21Z
+merged_base: 408cbc60d10072a9c4c8e3ad5ace98a9ba75c9d3
+merged_head: 63f1e400b1419b86f04b180689236b16cfd9dd31
+merged_by: keenan
+merged_at: 2026-12-07T04:15:54Z
 ---
 Add the Buffon "Le Paca" plate to the top of the README, matching the header
 treatment Vole already uses.
