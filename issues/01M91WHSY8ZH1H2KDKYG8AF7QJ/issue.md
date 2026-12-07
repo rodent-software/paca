@@ -1,6 +1,6 @@
 ---
 title: "v1 polish: prepare over agent, credential helpers, distribution leftovers"
-state: open
+state: closed
 author: keenan
 created: 2026-12-05T01:19:29Z
 labels:
