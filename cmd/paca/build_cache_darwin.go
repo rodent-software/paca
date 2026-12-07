@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,29 +18,24 @@ import (
 
 // macBuildCacheBuilder versions the macOS build environment. Bump it when a
 // builder change makes previously cached guest state invalid.
-const macBuildCacheBuilder = "paca-macos-vz-v1"
+const macBuildCacheBuilder = "paca-macos-vz-v2"
 
 // macStepCache keeps the step-cache key chain for one macOS build. The parent
-// is the base digest for the first step, a cached snapshot after a cacheable
-// step, or a deterministic layer digest after a copy step. A run that is not
-// cached breaks the chain because its result cannot be identified.
+// is the base digest for the first step or the previous snapshot. The snapshot
+// itself is a host-local APFS clone, indexed by a synthetic cache ID.
 type macStepCache struct {
-	steps       cache.StepCache
-	platform    string
-	builder     string
-	parent      artifact.Digest
-	parentKnown bool
-	enabled     bool
+	steps    cache.StepCache
+	platform string
+	builder  string
+	parent   artifact.Digest
 }
 
-func newMacStepCache(store cache.Store, snapshots cache.Snapshotter, base artifact.Digest, platform string) *macStepCache {
+func newMacStepCache(index cache.Store, snapshots cache.Snapshotter, parent artifact.Digest, platform string) *macStepCache {
 	return &macStepCache{
-		steps:       cache.StepCache{Store: store, Snapshots: snapshots},
-		platform:    platform,
-		builder:     macBuildCacheBuilder,
-		parent:      base,
-		parentKnown: true,
-		enabled:     true,
+		steps:    cache.StepCache{Store: index, Snapshots: snapshots},
+		platform: platform,
+		builder:  macBuildCacheBuilder,
+		parent:   parent,
 	}
 }
 
@@ -55,42 +49,11 @@ func (c *macStepCache) key(step artifact.Digest, inputs []artifact.Digest) cache
 	}
 }
 
-func (c *macStepCache) lookup(ctx context.Context, step artifact.Digest, inputs []artifact.Digest) (cache.Entry, bool, error) {
-	if !c.enabled || !c.parentKnown {
-		return cache.Entry{}, false, nil
+func (c *macStepCache) snapshotChild(ctx context.Context, runDir string) (artifact.Digest, error) {
+	if snapshotter, ok := c.steps.Snapshots.(cache.ParentSnapshotter); ok {
+		return snapshotter.SnapshotChild(ctx, runDir, c.parent)
 	}
-	return c.steps.Lookup(ctx, c.key(step, inputs))
-}
-
-func (c *macStepCache) save(ctx context.Context, step artifact.Digest, inputs []artifact.Digest, runDir string, metadata map[string]string) (cache.Entry, error) {
-	if !c.enabled || !c.parentKnown {
-		return cache.Entry{}, errors.New("step cache chain is not usable")
-	}
-	entry, err := c.steps.Save(ctx, c.key(step, inputs), runDir, metadata)
-	if err != nil {
-		return cache.Entry{}, err
-	}
-	c.parent = entry.Snapshot
-	c.parentKnown = true
-	return entry, nil
-}
-
-// advance records a deterministic step that produced no snapshot. Copy steps
-// qualify because their result is fully described by the copied input digest.
-func (c *macStepCache) advance(step artifact.Digest, inputs []artifact.Digest) {
-	if !c.enabled || !c.parentKnown {
-		return
-	}
-	next, err := c.key(step, inputs).Digest()
-	if err != nil {
-		c.parentKnown = false
-		return
-	}
-	c.parent = next
-}
-
-func (c *macStepCache) breakChain() {
-	c.parentKnown = false
+	return c.steps.Snapshots.Snapshot(ctx, runDir)
 }
 
 // normalizedBuildStep is the stable part of a cache key. It deliberately omits
@@ -229,7 +192,7 @@ func fileFingerprint(path string) (artifact.Digest, error) {
 }
 
 // macBuild runs the steps for one macOS build and wires cache hits into the
-// loop.
+// loop. dirty means the run has changes that are not represented by parent.
 type macBuild struct {
 	homeDir       string
 	runName       string
@@ -237,6 +200,7 @@ type macBuild struct {
 	secretTargets map[string]string
 	secretSources map[string]string
 	cache         *macStepCache
+	dirty         bool
 	exec          func(index int, step pacafile.Step) error
 }
 
@@ -246,61 +210,82 @@ func (b *macBuild) runStep(ctx context.Context, index int, step pacafile.Step) e
 	if b.cache == nil {
 		return b.executeStep(index, step)
 	}
-	normalized, err := normalizeBuildStep(b.plan, step)
-	if err != nil {
-		return err
+	cacheable := step.Cache && len(step.Secrets) == 0 && len(step.Caches) == 0
+	if step.Cache && !cacheable {
+		fmt.Fprintf(os.Stderr, "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
 	}
-	stepDigest, err := cache.DigestJSON(normalized)
-	if err != nil {
-		return fmt.Errorf("step %d digest: %w", index, err)
-	}
-	inputs, err := stepInputs(b.plan, step, b.secretSources)
-	if err != nil {
-		return fmt.Errorf("step %d inputs: %w", index, err)
-	}
-	cacheable := b.cache != nil && b.cache.enabled && b.cache.parentKnown && step.Cache
-	if cacheable {
-		entry, ok, err := b.cache.lookup(ctx, stepDigest, inputs)
+	if cacheable && b.dirty {
+		digest, err := b.cache.snapshotChild(ctx, b.runDir())
 		if err != nil {
-			return fmt.Errorf("step %d cache lookup: %w", index, err)
+			fmt.Fprintf(os.Stderr, "paca: step %d: cannot snapshot before cache lookup: %v\n", index, err)
+			cacheable = false
+		} else {
+			b.cache.parent = digest
+			b.dirty = false
 		}
-		if ok {
+	}
+	var key cache.Key
+	if cacheable {
+		var err error
+		key, err = b.key(step)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "paca: step %d: cache key: %v\n", index, err)
+			cacheable = false
+		}
+	}
+	if cacheable {
+		entry, hit, err := b.cache.steps.Lookup(ctx, key)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "paca: step %d: cache lookup: %v\n", index, err)
+		} else if hit {
 			if err := b.cache.steps.Restore(ctx, entry, b.runDir()); err != nil {
-				return fmt.Errorf("step %d cache restore: %w", index, err)
+				fmt.Fprintf(os.Stderr, "paca: step %d: cache restore: %v\n", index, err)
+			} else {
+				b.cache.parent = entry.Snapshot
+				b.dirty = false
+				fmt.Fprintf(os.Stderr, "paca: step %d: cache hit %s\n", index, entry.Snapshot)
+				return nil
 			}
-			b.cache.parent = entry.Snapshot
-			b.cache.parentKnown = true
-			fmt.Fprintf(os.Stderr, "step %d cache hit\n", index)
-			return nil
 		}
 	}
-
-	parent := artifact.Digest("")
-	if b.cache.parentKnown {
-		parent = b.cache.parent
-	}
+	parent := b.cache.parent
 	if err := b.executeStep(index, step); err != nil {
 		return err
 	}
-
-	if cacheable {
-		entry, err := b.cache.save(ctx, stepDigest, inputs, b.runDir(), map[string]string{
-			"pacafile": b.plan.File.Digest.String(),
-			"step":     strconv.Itoa(index),
-			"parent":   string(parent),
-		})
-		if err != nil {
-			return fmt.Errorf("step %d cache save: %w", index, err)
-		}
-		fmt.Fprintf(os.Stderr, "step %d cache miss; saved %s\n", index, entry.Snapshot)
+	if !cacheable {
+		b.dirty = true
 		return nil
 	}
-	if step.Copy != nil {
-		b.cache.advance(stepDigest, inputs)
-	} else {
-		b.cache.breakChain()
+	entry, err := b.cache.steps.Save(ctx, key, b.runDir(), map[string]string{
+		"pacafile": b.plan.File.Digest.String(),
+		"step":     strconv.Itoa(index),
+		"parent":   parent.String(),
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "paca: step %d: cache save: %v\n", index, err)
+		b.dirty = true
+		return nil
 	}
+	b.cache.parent = entry.Snapshot
+	b.dirty = false
+	fmt.Fprintf(os.Stderr, "paca: step %d: cached %s\n", index, entry.Snapshot)
 	return nil
+}
+
+func (b *macBuild) key(step pacafile.Step) (cache.Key, error) {
+	normalized, err := normalizeBuildStep(b.plan, step)
+	if err != nil {
+		return cache.Key{}, err
+	}
+	stepDigest, err := cache.DigestJSON(normalized)
+	if err != nil {
+		return cache.Key{}, err
+	}
+	inputs, err := stepInputs(b.plan, step, b.secretSources)
+	if err != nil {
+		return cache.Key{}, err
+	}
+	return b.cache.key(stepDigest, inputs), nil
 }
 
 func (b *macBuild) executeStep(index int, step pacafile.Step) error {

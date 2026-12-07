@@ -58,11 +58,11 @@ func executeBuild(plan pacafile.Plan, homeDir string, secretSources map[string]s
 	}
 	var stepCache *macStepCache
 	if useCache {
-		cacheStore, err := cache.NewLocalStore(filepath.Join(homeDir, "cache", "steps"))
+		cacheStore, err := cache.NewLocalStore(filepath.Join(homeDir, "cache", "build", "index"))
 		if err != nil {
 			return err
 		}
-		snapshotter := macossnapshot.New(store, homeDir, func(message string) {
+		snapshotter := macossnapshot.New(filepath.Join(homeDir, "cache", "build", "snapshots"), homeDir, func(message string) {
 			fmt.Fprintln(os.Stderr, message)
 		})
 		stepCache = newMacStepCache(cacheStore, snapshotter, manifest.Digest,

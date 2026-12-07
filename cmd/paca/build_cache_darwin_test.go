@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"rodent.software/paca/internal/artifact"
@@ -92,17 +93,31 @@ func TestNormalizedStepOmitsCacheFlag(t *testing.T) {
 }
 
 type testSnapshotter struct {
-	snapshot artifact.Digest
-	restored []string
+	snapshot      artifact.Digest
+	snapshotCalls int
+	restored      []string
 }
 
 func (s *testSnapshotter) Snapshot(_ context.Context, _ string) (artifact.Digest, error) {
+	s.snapshotCalls++
 	return s.snapshot, nil
 }
 
 func (s *testSnapshotter) Restore(_ context.Context, _ artifact.Digest, runDir string) error {
 	s.restored = append(s.restored, runDir)
 	return nil
+}
+
+type testParentSnapshotter struct {
+	testSnapshotter
+	childCalls int
+	parents    []artifact.Digest
+}
+
+func (s *testParentSnapshotter) SnapshotChild(_ context.Context, _ string, parent artifact.Digest) (artifact.Digest, error) {
+	s.childCalls++
+	s.parents = append(s.parents, parent)
+	return artifact.FromBytes([]byte("child-snapshot-" + strconv.Itoa(s.childCalls))), nil
 }
 
 func TestMacStepCacheMissThenHit(t *testing.T) {
@@ -118,19 +133,21 @@ func TestMacStepCacheMissThenHit(t *testing.T) {
 	runDir := t.TempDir()
 
 	first := newMacStepCache(store, snapshot, base, "macos/arm64")
-	if _, ok, err := first.lookup(ctx, step, []artifact.Digest{input}); err != nil || ok {
+	key := first.key(step, []artifact.Digest{input})
+	if _, ok, err := first.steps.Lookup(ctx, key); err != nil || ok {
 		t.Fatalf("initial lookup = %v, %v", ok, err)
 	}
-	entry, err := first.save(ctx, step, []artifact.Digest{input}, runDir, nil)
+	entry, err := first.steps.Save(ctx, key, runDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	first.parent = entry.Snapshot
 	if entry.Snapshot != snapshot.snapshot || first.parent != snapshot.snapshot {
 		t.Fatalf("saved entry = %+v, parent = %s", entry, first.parent)
 	}
 
 	second := newMacStepCache(store, snapshot, base, "macos/arm64")
-	hit, ok, err := second.lookup(ctx, step, []artifact.Digest{input})
+	hit, ok, err := second.steps.Lookup(ctx, second.key(step, []artifact.Digest{input}))
 	if err != nil || !ok {
 		t.Fatalf("second lookup = %v, %v", ok, err)
 	}
@@ -145,31 +162,77 @@ func TestMacStepCacheMissThenHit(t *testing.T) {
 	}
 
 	third := newMacStepCache(store, snapshot, base, "macos/arm64")
-	if _, ok, err := third.lookup(ctx, step, []artifact.Digest{artifact.FromBytes([]byte("changed"))}); err != nil || ok {
+	changed := []artifact.Digest{artifact.FromBytes([]byte("changed"))}
+	if _, ok, err := third.steps.Lookup(ctx, third.key(step, changed)); err != nil || ok {
 		t.Fatalf("changed input lookup = %v, %v", ok, err)
 	}
 }
 
-func TestMacStepCacheChain(t *testing.T) {
+func TestMacBuildSnapshotsDirtyStateBeforeLookup(t *testing.T) {
+	ctx := context.Background()
 	store, err := cache.NewLocalStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	base := artifact.FromBytes([]byte("base"))
-	chain := newMacStepCache(store, &testSnapshotter{}, base, "macos/arm64")
-	copyStep := artifact.FromBytes([]byte("copy"))
-	chain.advance(copyStep, nil)
-	if !chain.parentKnown || chain.parent == base {
-		t.Fatalf("copy did not advance the parent: %s", chain.parent)
+	snapshot := &testParentSnapshotter{}
+	plan := testBuildPlan(t.TempDir())
+	command := "/usr/bin/true"
+	step := pacafile.Step{Run: &command, Cache: true}
+	build := &macBuild{
+		homeDir: t.TempDir(),
+		runName: "build-run",
+		plan:    plan,
+		cache:   newMacStepCache(store, snapshot, base, "macos/arm64"),
+		dirty:   true,
+		exec:    func(int, pacafile.Step) error { return nil },
 	}
-	chain.breakChain()
-	if chain.parentKnown {
-		t.Fatal("non-cacheable run left the chain usable")
+	if err := build.runStep(ctx, 0, step); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok, err := chain.lookup(context.Background(), copyStep, nil); err != nil || ok {
-		t.Fatalf("broken chain lookup = %v, %v", ok, err)
+	if snapshot.childCalls != 2 {
+		t.Fatalf("snapshot calls = %d, want a pre-lookup and post-step snapshot", snapshot.childCalls)
+	}
+	if len(snapshot.parents) != 2 || snapshot.parents[0] != base {
+		t.Fatalf("snapshot parents = %v", snapshot.parents)
+	}
+	if build.dirty || build.cache.parent == base {
+		t.Fatalf("build state = dirty %v, parent %s", build.dirty, build.cache.parent)
 	}
 }
+
+func TestMacBuildDoesNotCacheSecretsOrCacheMounts(t *testing.T) {
+	for name, step := range map[string]pacafile.Step{
+		"secret": {Run: stringPointer("true"), Cache: true, Secrets: []string{"token"}},
+		"cache":  {Run: stringPointer("true"), Cache: true, Caches: []string{"deps"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, err := cache.NewLocalStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot := &testSnapshotter{snapshot: artifact.FromBytes([]byte("snapshot"))}
+			build := &macBuild{
+				homeDir: t.TempDir(),
+				runName: "build-run",
+				plan:    testBuildPlan(t.TempDir()),
+				cache:   newMacStepCache(store, snapshot, artifact.FromBytes([]byte("base")), "macos/arm64"),
+				exec:    func(int, pacafile.Step) error { return nil },
+			}
+			if err := build.runStep(context.Background(), 0, step); err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.snapshotCalls != 0 {
+				t.Fatalf("non-cacheable step took %d snapshots", snapshot.snapshotCalls)
+			}
+			if !build.dirty {
+				t.Fatal("non-cacheable step did not mark the build dirty")
+			}
+		})
+	}
+}
+
+func stringPointer(value string) *string { return &value }
 
 func TestMacBuildCacheMissThenHitSkipsStep(t *testing.T) {
 	ctx := context.Background()
@@ -221,5 +284,61 @@ func TestMacBuildCacheMissThenHitSkipsStep(t *testing.T) {
 	}
 	if len(snapshot.restored) != 1 || snapshot.restored[0] != runDir {
 		t.Fatalf("restored runs = %v, want %s", snapshot.restored, runDir)
+	}
+}
+
+type sequenceSnapshotter struct {
+	testSnapshotter
+	next int
+}
+
+func (s *sequenceSnapshotter) SnapshotChild(_ context.Context, _ string, _ artifact.Digest) (artifact.Digest, error) {
+	s.next++
+	return artifact.FromBytes([]byte("sequence-snapshot-" + strconv.Itoa(s.next))), nil
+}
+
+func TestMacBuildChangedStepInvalidatesLaterParent(t *testing.T) {
+	ctx := context.Background()
+	store, err := cache.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := artifact.FromBytes([]byte("base"))
+	plan := testBuildPlan(t.TempDir())
+	snapshot := &sequenceSnapshotter{}
+	homeDir := t.TempDir()
+	first := pacafile.Step{Run: stringPointer("/bin/echo one"), Cache: true}
+	second := pacafile.Step{Run: stringPointer("/bin/echo two"), Cache: true}
+	changed := pacafile.Step{Run: stringPointer("/bin/echo one-changed"), Cache: true}
+
+	runBuild := func(firstStep pacafile.Step) int {
+		executions := 0
+		build := &macBuild{
+			homeDir: homeDir,
+			runName: "build-run",
+			plan:    plan,
+			cache:   newMacStepCache(store, snapshot, base, "macos/arm64"),
+			exec: func(int, pacafile.Step) error {
+				executions++
+				return nil
+			},
+		}
+		if err := build.runStep(ctx, 0, firstStep); err != nil {
+			t.Fatal(err)
+		}
+		if err := build.runStep(ctx, 1, second); err != nil {
+			t.Fatal(err)
+		}
+		return executions
+	}
+
+	if got := runBuild(first); got != 2 {
+		t.Fatalf("first build executions = %d, want 2", got)
+	}
+	if got := runBuild(first); got != 0 {
+		t.Fatalf("unchanged build executions = %d, want a hit for both steps", got)
+	}
+	if got := runBuild(changed); got != 2 {
+		t.Fatalf("changed step0 build executions = %d, want both steps to miss", got)
 	}
 }
