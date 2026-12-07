@@ -1,11 +1,15 @@
 ---
 title: "Add the Git LFS SSH blob transport"
-state: open
+state: merged
 author: keenan
 base: main
 head: 4859345beb6d501ebef7832ccea7bff08786e18e
 head_ref: issue/71-lfs-transport
 created: 2026-12-07T01:57:05Z
+merged_base: 8e128b45089d4e7fbb729e00ce568f13afa992b7
+merged_head: 4859345beb6d501ebef7832ccea7bff08786e18e
+merged_by: keenan
+merged_at: 2026-12-07T02:03:34Z
 ---
 Fourth slice for #71.
 
