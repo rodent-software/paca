@@ -1,3 +1,9 @@
+![Two pacas in a landscape, after Jacques de Sève, from Buffon's Histoire naturelle](docs/assets/paca-buffon-header.webp)
+
+*After J. de Sève, "Le Paca", Plate XLIII of Buffon's* Histoire naturelle,
+*engraved by C. F. Fritzsch. Public domain, via the Iconographia Zoologica,
+University of Amsterdam.*
+
 # Paca
 
 Paca runs workloads in fast, disposable VMs with the ergonomics of a container:
