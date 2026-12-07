@@ -1,6 +1,6 @@
 ---
 title: "Add the Apache-2.0 licence and stamp the CLI version"
-state: open
+state: merged
 author: keenan
 base: main
 head: 248c4c8608eed897cb21f0101ff894a5a6e510eb
@@ -8,6 +8,10 @@ head_ref: license-version
 closes:
   - 01M93F4CGJJBEY0CW7VB45R42B
 created: 2026-12-07T03:38:27Z
+merged_base: b37eda8a67ecbac66c307221b0d1f0cd332c6582
+merged_head: 248c4c8608eed897cb21f0101ff894a5a6e510eb
+merged_by: keenan
+merged_at: 2026-12-07T03:38:54Z
 ---
 Closes #41.
 

@@ -1,6 +1,6 @@
 ---
 title: "Add an explicit licence (Apache-2.0)"
-state: open
+state: closed
 author: keenan
 created: 2026-12-05T16:03:27Z
 labels:
