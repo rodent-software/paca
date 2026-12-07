@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
-	"rodent.software/paca/internal/artifact/gitlfs"
-	"rodent.software/paca/internal/artifact/storetest"
+	"rodent.software/paca/artifact"
+	"rodent.software/paca/artifact/gitlfs"
+	"rodent.software/paca/artifact/storetest"
 )
 
 func TestGitRepositoryConformance(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 func tarGzForTest(t *testing.T, name, body string) []byte {

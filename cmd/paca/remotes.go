@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"rodent.software/paca/internal/artifact"
-	"rodent.software/paca/internal/artifact/gitlfs"
+	"rodent.software/paca/artifact"
+	"rodent.software/paca/artifact/gitlfs"
 )
 
 const (

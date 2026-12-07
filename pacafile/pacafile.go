@@ -12,7 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // APIVersion is the only Pacafile schema Paca accepts.

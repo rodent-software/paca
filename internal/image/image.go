@@ -10,7 +10,7 @@ import (
 	"sort"
 	"time"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // Config is the Paca VM configuration stored as config.json.

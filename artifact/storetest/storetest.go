@@ -9,7 +9,7 @@ import (
 	"io"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // Factory returns an empty store for one test.

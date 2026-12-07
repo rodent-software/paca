@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 func writeRun(t *testing.T, runDir string, disk, nvram []byte) {

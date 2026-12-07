@@ -5,7 +5,7 @@ package main
 import (
 	"errors"
 
-	"rodent.software/paca/internal/pacafile"
+	"rodent.software/paca/pacafile"
 )
 
 func executeBuild(_ pacafile.Plan, _ string, _ map[string]string, _ string, _, _ bool) error {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // GitOptions configure the Git-backed metadata repository.

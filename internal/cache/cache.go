@@ -15,7 +15,7 @@ import (
 	"sort"
 	"sync"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // Key identifies one cacheable step. Inputs are content digests that affect

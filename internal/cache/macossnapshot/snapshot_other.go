@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 )
 

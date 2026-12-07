@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // Resolver maps Paca reference names to repository-scoped Git LFS stores.

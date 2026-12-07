@@ -3,8 +3,8 @@ package storetest_test
 import (
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
-	"rodent.software/paca/internal/artifact/storetest"
+	"rodent.software/paca/artifact"
+	"rodent.software/paca/artifact/storetest"
 )
 
 func TestLocalStoreConformance(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 func TestRemoteSpecsFromFile(t *testing.T) {

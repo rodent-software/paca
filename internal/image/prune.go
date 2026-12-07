@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/run"
 )
 

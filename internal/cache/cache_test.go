@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 func digest(value string) artifact.Digest { return artifact.FromBytes([]byte(value)) }

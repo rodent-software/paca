@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/image"
-	"rodent.software/paca/internal/pacafile"
+	"rodent.software/paca/pacafile"
 )
 
 func TestBuildContextDigest(t *testing.T) {

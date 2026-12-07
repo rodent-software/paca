@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 func TestSaveAndMaterializeRootfs(t *testing.T) {

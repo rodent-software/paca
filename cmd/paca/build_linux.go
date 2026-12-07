@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
-	"rodent.software/paca/internal/pacafile"
 	"rodent.software/paca/internal/run"
 	"rodent.software/paca/internal/runtime"
+	"rodent.software/paca/pacafile"
 )
 
 // executeBuild builds a Linux Paca image from a Pacafile. It uses a writable

@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/agentbin"
-	"rodent.software/paca/internal/artifact"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
-	"rodent.software/paca/internal/pacafile"
+	"rodent.software/paca/pacafile"
 )
 
 func main() {

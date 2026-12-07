@@ -12,7 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/image"
 )
 

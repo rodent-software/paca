@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // LFSOptions configure a Git LFS blob transport.

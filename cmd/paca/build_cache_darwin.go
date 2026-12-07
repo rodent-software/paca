@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/home"
-	"rodent.software/paca/internal/pacafile"
+	"rodent.software/paca/pacafile"
 )
 
 // macBuildCacheBuilder versions the macOS build environment. Bump it when a

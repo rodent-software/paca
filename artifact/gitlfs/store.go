@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // Repository exposes the metadata and blob views of one Git repository.

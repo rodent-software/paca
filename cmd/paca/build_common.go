@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/image"
-	"rodent.software/paca/internal/pacafile"
 	"rodent.software/paca/internal/runtime"
+	"rodent.software/paca/pacafile"
 )
 
 const (

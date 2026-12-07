@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 const diskChunkSize = 64 << 20

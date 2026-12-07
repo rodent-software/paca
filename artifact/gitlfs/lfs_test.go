@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
-	"rodent.software/paca/internal/artifact/storetest"
+	"rodent.software/paca/artifact"
+	"rodent.software/paca/artifact/storetest"
 )
 
 func TestLFSClientRoundTrip(t *testing.T) {

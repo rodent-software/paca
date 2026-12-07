@@ -13,14 +13,14 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/cache/macossnapshot"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
-	"rodent.software/paca/internal/pacafile"
 	"rodent.software/paca/internal/run"
 	"rodent.software/paca/internal/runtime"
+	"rodent.software/paca/pacafile"
 )
 
 // executeBuild builds a macOS Paca image by booting a clone of the base image,

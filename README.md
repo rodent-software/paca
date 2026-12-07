@@ -221,6 +221,17 @@ paca image pull paca://forge.example.com/paca/base/images/alpine:latest --name a
 References under `paca://local/` stay on the local store. OCI registries,
 Docker/Podman images and Tart media types are not supported.
 
+### Go packages
+
+The artifact format and Pacafile parser are importable as libraries:
+
+- `rodent.software/paca/artifact` — manifests, references, blobs and `LocalStore`
+- `rodent.software/paca/artifact/gitlfs` — Git + LFS remote store, metadata transport and blob client
+- `rodent.software/paca/artifact/storetest` — reusable `artifact.Store` conformance checks
+- `rodent.software/paca/pacafile` — Pacafile parsing, validation and planning
+
+Runtime, image materialization and build-cache packages remain internal for now.
+
 Image output digests are content-equivalent, not bit-reproducible: a macOS
 output config carries the run MAC address and the disk/NVRAM contain normal
 boot state, so two identical builds can have different manifest digests. The

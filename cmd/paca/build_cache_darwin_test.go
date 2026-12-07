@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"testing"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
-	"rodent.software/paca/internal/pacafile"
+	"rodent.software/paca/pacafile"
 )
 
 func testBuildPlan(contextDir string) pacafile.Plan {

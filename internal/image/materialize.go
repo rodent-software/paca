@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 )
 
 // Materialize turns a Paca manifest and its blobs into a local image directory.

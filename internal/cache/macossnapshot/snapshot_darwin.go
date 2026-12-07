@@ -19,7 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"rodent.software/paca/internal/artifact"
+	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/runtime"
 )
