@@ -29,6 +29,10 @@ type SaveOptions struct {
 	// Agent overrides agent.json when set. Builders clear volatile install
 	// timestamps so unchanged builds keep a stable artifact digest.
 	Agent *AgentMarker
+	// Reference overrides the reference recorded in the manifest. Remote
+	// stores rewrite a reference to its in-repository image key, while the
+	// manifest should keep the user-facing reference.
+	Reference *artifact.Reference
 }
 
 // Save writes a local image as a Paca artifact into store.
@@ -58,12 +62,16 @@ func SaveWithOptions(ctx context.Context, img Image, ref artifact.Reference, sto
 	if err != nil {
 		return "", err
 	}
+	manifestRef := ref
+	if options.Reference != nil {
+		manifestRef = *options.Reference
+	}
 	manifest := artifact.Manifest{
 		SchemaVersion: 1,
 		MediaType:     artifact.MediaTypeManifest,
 		Config:        configDescriptor,
 		Annotations: map[string]string{
-			"org.paca.reference":   ref.String(),
+			"org.paca.reference":   manifestRef.String(),
 			"org.paca.guest.os":    config.OS,
 			"org.paca.guest.arch":  config.Arch,
 			"org.paca.disk-format": config.DiskFormat,

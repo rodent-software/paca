@@ -118,6 +118,30 @@ file, and requires an explicit `PACA_INSECURE_HOST_KEY=1` to disable host-key
 checking. That protocol has no range requests, so a ranged `Open` downloads the
 object to a temporary file and serves the requested section from it.
 
+`paca image push` writes to a configured remote and `paca image pull` uses the
+local store for `paca://local/` references and a configured remote otherwise.
+Set one repository with `PACA_GITLFS_REMOTE` and `PACA_GITLFS_PREFIX`:
+
+```sh
+export PACA_GITLFS_REMOTE=ssh://git@forge.example.com/paca/acme.git
+export PACA_GITLFS_PREFIX=forge.example.com/paca/acme
+paca image push alpine --to paca://forge.example.com/paca/acme/images/alpine:latest
+```
+
+For more than one repository, map reference prefixes in `<home>/remotes.json` or
+the file named by `PACA_GITLFS_CONFIG`:
+
+```json
+{
+  "remotes": {
+    "forge.example.com/paca/base": "ssh://git@forge.example.com/paca/base.git",
+    "forge.example.com/paca/acme": "ssh://git@forge.example.com/paca/acme.git"
+  }
+}
+```
+
+The longest matching prefix selects the repository; the remainder is the image
+key inside it. `--remote` and `--prefix` override configuration for one command.
+
 Tags are aliases. Pacafile build inputs must be digest-pinned; output tags are
-allowed and the output digest is recorded in `Pacafile.lock`. The store
-transport works; CLI push/pull wiring is still in progress.
+allowed and the output digest is recorded in `Pacafile.lock`.

@@ -4,8 +4,9 @@ MicroVMs at container speed for macOS, Windows, and Linux guests.
 
 **Status: alpha, image format in transition.** Paca images are now Paca
 artifacts, not OCI images. OCI import and export have been removed. The local
-artifact store supports `paca image save` and `paca image pull`; a Git + LFS
-store, with Vole as the first supported host, is the next distribution step. A macOS guest still runs through
+artifact store supports local `paca image save` and `paca image pull`, and the
+Git + LFS store supports remote `paca image push` and `paca image pull`; Vole is
+the first supported host. A macOS guest still runs through
 `paca create|exec|cp|rm`, and the Linux rootfs microVM runs through `paca run`
 on KVM. The Go runtime is the implementation path for macOS, Linux and Windows:
 the macOS/VZ path and its pre-booted warm pool work, and the Windows/HCS path is
@@ -49,7 +50,7 @@ The scope, host/guest matrix and performance budget are in
 | R2 | Lifecycle: ephemeral runs, `exec`, env, signals, cleanup | Start/exec/kill/delete leaves nothing behind | met |
 | R3 | I/O and networking: copy-in default, opt-in shares, ports | Working tree in, build, results out | met |
 | R4 | runc-compatible surface | Documented runtime-spec mapping used outside the repo | met |
-| R5 | Paca artifact distribution | `image save`/`pull` by digest locally; remote store pending | partial |
+| R5 | Paca artifact distribution | `image save`/`pull` by digest locally; Git + LFS push/pull | met |
 
 ### MicroVM track
 
@@ -57,7 +58,7 @@ The scope, host/guest matrix and performance budget are in
 |---|---|---|---|
 | S0 | Linux VMM spike and the budget | Firecracker, Cloud Hypervisor and QEMU scored on guest support and features; one engine chosen; Linux guest boots to an agent command | met: Cloud Hypervisor chosen |
 | S1 | Linux host, Linux guest, rootfs microVM | Paca rootfs image through `paca run`; boot budget met; 8-VM smoke on the current host (50 VMs later) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
-| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm | met for the runtime and pool (273 ms one-job p95, 185 ms two concurrent); remote image distribution and real signing are #71/#74 |
+| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm | met for the runtime and pool (273 ms one-job p95, 185 ms two concurrent); real signing remains #74 |
 | S3 | Windows host/guest on HCS, then Windows on KVM/VZ | Windows job end to end; no stray VM | planned |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell exercised on its host | planned |
 | S5 | Vole integration and cutover | One runtime per host, no feature flag | planned |
@@ -73,7 +74,9 @@ Scripts/build-agents.sh              # host binary with the guest agents
 Scripts/build-linux-guest.sh         # kernel, modules, base/network initramfs
 Scripts/install-linux-assets.sh      # assets under $PACA_HOME
 
-paca image pull paca://forge.example.com/base/alpine:latest
+PACA_GITLFS_REMOTE=ssh://git@forge.example.com/paca/base.git \
+PACA_GITLFS_PREFIX=forge.example.com/paca/base \
+  paca image pull paca://forge.example.com/paca/base/images/alpine:latest
 
 .build/paca-go run alpine --timing -- \
   /bin/sh -c 'cat /etc/alpine-release; id -u'
@@ -172,9 +175,11 @@ Paca images are stored as Paca artifacts, not OCI images. The definition format 
 
 `paca image save <image> [--to <reference>]` writes the image's config, rootfs
 layer or disk chunks, NVRAM and agent marker to the local content-addressed
-store. `paca image pull <reference>` resolves the manifest, verifies every blob,
-and materializes a local image. `paca image inspect` shows the platform, digest
-and artifact metadata.
+store. `paca image push <image> [--to <reference>]` writes the same artifact to a
+configured Git + LFS repository. `paca image pull <reference>` resolves the
+manifest from the local or remote store, verifies every blob, and materializes a
+local image. `paca image inspect` shows the platform, digest and artifact
+metadata.
 
 Local base images are created from existing content:
 
@@ -194,16 +199,27 @@ paca image save tahoe-base --to paca://local/tahoe-base:latest
 OCI manifests are not interpreted as artifacts. After the save, the old
 manifest can be removed.
 
-The local store lives under `<home>/store`:
+The local store lives under `<home>/store`. Remote distribution uses a Git + LFS
+store; Vole is the first supported host. Configure one repository with
+`PACA_GITLFS_REMOTE` and optionally `PACA_GITLFS_PREFIX` (derived from the SSH
+URL when omitted), or map several prefixes in `<home>/remotes.json`:
 
-```sh
-paca image save alpine --to paca://forge.example.com/base/alpine:latest
-paca image pull paca://forge.example.com/base/alpine:latest --name alpine
+```json
+{
+  "remotes": {
+    "forge.example.com/paca/base": "ssh://git@forge.example.com/paca/base.git",
+    "forge.example.com/paca/acme": "ssh://git@forge.example.com/paca/acme.git"
+  }
+}
 ```
 
-A Git + LFS `artifact.Store` implements the same interface for remote
-distribution; Vole is the first supported host. OCI registries, Docker/Podman images and Tart media types
-are not supported.
+```sh
+paca image push alpine --to paca://forge.example.com/paca/acme/images/alpine:latest
+paca image pull paca://forge.example.com/paca/base/images/alpine:latest --name alpine
+```
+
+References under `paca://local/` stay on the local store. OCI registries,
+Docker/Podman images and Tart media types are not supported.
 
 Image output digests are content-equivalent, not bit-reproducible: a macOS
 output config carries the run MAC address and the disk/NVRAM contain normal
@@ -262,6 +278,6 @@ images, Dockerfile/Containerfile build semantics, and Docker/Podman
 compatibility. Paca runs macOS, Windows and Linux guests, but it does not run
 macOS guests off Apple hardware and it does not emulate one guest OS inside
 another. The Paca artifact contract is images by digest; the runtime-spec verbs
-are a macOS compatibility extra. Linux networking is implemented; the next work
-is remote image distribution through the Git + LFS store, real signed/notarized
-macOS evidence, and the Windows/HCS path. The macOS warm pool is implemented.
+are a macOS compatibility extra. Linux networking and remote Git + LFS image
+distribution are implemented; the next work is real signed/notarized macOS
+evidence and the Windows/HCS path. The macOS warm pool is implemented.

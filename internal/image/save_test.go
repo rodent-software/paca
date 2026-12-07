@@ -176,3 +176,34 @@ func TestSaveWithAgentOverride(t *testing.T) {
 		t.Fatalf("agent timestamp was not overridden: %s", data)
 	}
 }
+
+func TestSaveWithReferenceOverride(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "source")
+	if err := os.MkdirAll(filepath.Join(dir, "rootfs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`)
+	write(t, filepath.Join(dir, "rootfs", "hello"), "hello")
+	img, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := artifact.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeRef, _ := artifact.ParseReference("paca://images/hello:latest")
+	manifestRef, _ := artifact.ParseReference("paca://forge.example.com/paca/acme/images/hello:latest")
+	digest, err := SaveWithOptions(ctx, img, storeRef, store, SaveOptions{Reference: &manifestRef})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := store.GetManifest(ctx, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := manifest.Annotations["org.paca.reference"]; got != manifestRef.String() {
+		t.Fatalf("reference annotation = %q, want %q", got, manifestRef.String())
+	}
+}

@@ -61,7 +61,8 @@ Usage:
   paca image prepare <image> [--agent <path>] [--password <password>] [--force]
   paca image store [--home <path>]
   paca image save <image> [--to <reference>] [--home <path>]
-  paca image pull <reference> [--name <name>] [--force] [--home <path>]
+  paca image push <image> [--to <reference>] [--remote <url>] [--prefix <prefix>] [--home <path>]
+  paca image pull <reference> [--name <name>] [--force] [--remote <url>] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>]
   paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--allow-floating] [-t <reference>] [--home <path>] [--secret id=env:VAR]
@@ -255,7 +256,7 @@ func agentCommand(args []string) {
 
 func imageCommand(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store|save|pull|prune|commit|prepare>")
+		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store|save|push|pull|prune|commit|prepare>")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -267,8 +268,10 @@ func imageCommand(args []string) {
 		imageStore(args[1:])
 	case "save":
 		imageSave(args[1:])
+	case "push":
+		imagePush(args[1:])
 	case "pull":
-		imagePullLocal(args[1:])
+		imagePull(args[1:])
 	case "prune":
 		imagePrune(args[1:])
 	case "import":
@@ -638,9 +641,10 @@ func imageSave(args []string) {
 	fmt.Printf("saved %s as %s\n", img.Name, digest)
 }
 
-func imagePullLocal(args []string) {
+func imagePull(args []string) {
 	var (
 		reference, name, flagHome string
+		remoteURL, prefix         string
 		force                     bool
 	)
 	for i := 0; i < len(args); i++ {
@@ -653,6 +657,22 @@ func imagePullLocal(args []string) {
 			name = args[i]
 		case strings.HasPrefix(args[i], "--name="):
 			name = strings.TrimPrefix(args[i], "--name=")
+		case args[i] == "--remote":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--remote needs a URL"))
+			}
+			i++
+			remoteURL = args[i]
+		case strings.HasPrefix(args[i], "--remote="):
+			remoteURL = strings.TrimPrefix(args[i], "--remote=")
+		case args[i] == "--prefix":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--prefix needs a value"))
+			}
+			i++
+			prefix = args[i]
+		case strings.HasPrefix(args[i], "--prefix="):
+			prefix = strings.TrimPrefix(args[i], "--prefix=")
 		case args[i] == "--home":
 			if i+1 >= len(args) {
 				fail(fmt.Errorf("--home needs a value"))
@@ -673,7 +693,7 @@ func imagePullLocal(args []string) {
 		}
 	}
 	if reference == "" {
-		fail(fmt.Errorf("usage: paca image pull <reference> [--name <name>] [--force]"))
+		fail(fmt.Errorf("usage: paca image pull <reference> [--name <name>] [--force] [--remote <url>] [--prefix <prefix>]"))
 	}
 	ref, err := artifact.ParseReference(reference)
 	if err != nil {
@@ -689,22 +709,123 @@ func imagePullLocal(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	store, err := artifact.NewLocalStore(home.Store(dir))
-	if err != nil {
-		fail(err)
+	ctx := context.Background()
+	var (
+		store      artifact.Store
+		resolvedAt = ref
+	)
+	if isLocalReference(ref) {
+		local, err := artifact.NewLocalStore(home.Store(dir))
+		if err != nil {
+			fail(err)
+		}
+		store = local
+	} else {
+		remote, rewritten, err := remoteStoreFor(ref, dir, remoteURL, prefix)
+		if err != nil {
+			fail(fmt.Errorf("%w; configure a remote with --remote, PACA_GITLFS_REMOTE, or <home>/remotes.json", err))
+		}
+		store = remote
+		resolvedAt = rewritten
 	}
-	manifest, err := store.Resolve(context.Background(), ref)
+	manifest, err := store.Resolve(ctx, resolvedAt)
 	if err != nil {
 		fail(err)
 	}
 	target := home.ImageDir(dir, name)
-	source, err := image.Materialize(context.Background(), manifest, name, target, force, store, func(message string) {
+	source, err := image.Materialize(ctx, manifest, name, target, force, store, func(message string) {
 		fmt.Fprintln(os.Stderr, message)
 	})
 	if err != nil {
 		fail(err)
 	}
 	fmt.Printf("pulled %s as %s (%s)\n", source.Digest, name, source.Directory)
+}
+
+func imagePush(args []string) {
+	var (
+		imageName, to, flagHome string
+		remoteURL, prefix       string
+	)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--to":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--to needs a reference"))
+			}
+			i++
+			to = args[i]
+		case strings.HasPrefix(args[i], "--to="):
+			to = strings.TrimPrefix(args[i], "--to=")
+		case args[i] == "--remote":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--remote needs a URL"))
+			}
+			i++
+			remoteURL = args[i]
+		case strings.HasPrefix(args[i], "--remote="):
+			remoteURL = strings.TrimPrefix(args[i], "--remote=")
+		case args[i] == "--prefix":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--prefix needs a value"))
+			}
+			i++
+			prefix = args[i]
+		case strings.HasPrefix(args[i], "--prefix="):
+			prefix = strings.TrimPrefix(args[i], "--prefix=")
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--home needs a path"))
+			}
+			i++
+			flagHome = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			if imageName != "" {
+				fail(fmt.Errorf("usage: paca image push <image> [--to <reference>] [--remote <url>] [--prefix <prefix>]"))
+			}
+			imageName = args[i]
+		}
+	}
+	if imageName == "" {
+		fail(fmt.Errorf("usage: paca image push <image> [--to <reference>] [--remote <url>] [--prefix <prefix>]"))
+	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	if to == "" {
+		to, err = defaultPushReference(dir, imageName, remoteURL, prefix)
+		if err != nil {
+			fail(err)
+		}
+	}
+	ref, err := artifact.ParseReference(to)
+	if err != nil {
+		fail(err)
+	}
+	if isLocalReference(ref) {
+		fail(fmt.Errorf("paca image push needs a remote paca:// reference, not %s", to))
+	}
+	img, err := image.Load(home.ImageDir(dir, imageName))
+	if err != nil {
+		fail(err)
+	}
+	store, rewritten, err := remoteStoreFor(ref, dir, remoteURL, prefix)
+	if err != nil {
+		fail(err)
+	}
+	digest, err := image.SaveWithOptions(context.Background(), img, rewritten, store, image.SaveOptions{
+		Log:       func(message string) { fmt.Fprintln(os.Stderr, message) },
+		Reference: &ref,
+	})
+	if err != nil {
+		fail(err)
+	}
+	fmt.Printf("pushed %s as %s\n", imageName, digest)
 }
 
 func imagePrune(args []string) {

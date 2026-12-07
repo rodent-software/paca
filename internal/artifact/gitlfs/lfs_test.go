@@ -371,3 +371,23 @@ func TestGitLFSStoreConformance(t *testing.T) {
 		return New(repository)
 	})
 }
+
+func TestRemotePrefix(t *testing.T) {
+	cases := []struct {
+		remote, want string
+	}{
+		{remote: "ssh://git@forge.example.com/paca/acme.git", want: "forge.example.com/paca/acme"},
+		{remote: "ssh://git@forge.example.com:2299/paca/acme", want: "forge.example.com/paca/acme"},
+		{remote: "git@forge.example.com:paca/acme.git", want: "forge.example.com/paca/acme"},
+	}
+	for _, c := range cases {
+		got, err := RemotePrefix(c.remote)
+		if err != nil {
+			t.Errorf("%q: %v", c.remote, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%q -> %q, want %q", c.remote, got, c.want)
+		}
+	}
+}

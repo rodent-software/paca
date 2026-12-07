@@ -220,6 +220,24 @@ func (t *tempReadCloser) Close() error {
 	return removeErr
 }
 
+// RemotePrefix returns the Paca reference prefix for a Git remote. For
+// example, ssh://git@forge.example.com/paca/acme.git maps to
+// "forge.example.com/paca/acme".
+func RemotePrefix(remote string) (string, error) {
+	host, _, path, err := parseSSHRemote(remote)
+	if err != nil {
+		return "", err
+	}
+	if index := strings.LastIndex(host, "@"); index >= 0 {
+		host = host[index+1:]
+	}
+	path = strings.TrimSuffix(strings.TrimPrefix(path, "/"), ".git")
+	if host == "" || path == "" {
+		return "", fmt.Errorf("%q does not name a repository", remote)
+	}
+	return host + "/" + path, nil
+}
+
 // --- SSH transport --------------------------------------------------------
 
 // parseSSHRemote turns a git remote URL into the pieces ssh needs. It accepts

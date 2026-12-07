@@ -203,16 +203,20 @@ artifacts.
 
 ## Distribution
 
-Paca artifacts are stored through `artifact.Store`. The current CLI uses the
-local content-addressed store:
+Paca artifacts are stored through `artifact.Store`. The CLI uses the local
+content-addressed store for `paca://local/` references and a configured
+Git + LFS repository for remote references:
 
 ```sh
-paca image save ci-macos --to paca://forge.example.com/images/ci-macos:latest
-paca image pull paca://forge.example.com/images/ci-macos:latest --name ci-macos
+export PACA_GITLFS_REMOTE=ssh://git@forge.example.com/paca/acme.git
+export PACA_GITLFS_PREFIX=forge.example.com/paca/acme
+
+paca image push ci-macos --to paca://forge.example.com/paca/acme/images/ci-macos:latest
+paca image pull paca://forge.example.com/paca/acme/images/ci-macos:latest --name ci-macos
 ```
 
-Tags remain useful for `output.ref`, `paca image save`, `paca image pull` and
-`paca run`; they are aliases, not reproducible build inputs. Remote
-distribution uses a Git + LFS store with Vole as the first supported host.
-There is no OCI registry, Docker/Podman image compatibility or Tart media type
-support.
+`<home>/remotes.json` or `PACA_GITLFS_CONFIG` can map several reference prefixes
+to repositories. Vole is the first supported host. Tags remain useful for
+`output.ref`, `paca image save`, `paca image push`, `paca image pull` and
+`paca run`; they are aliases, not reproducible build inputs. There is no OCI
+registry, Docker/Podman image compatibility or Tart media type support.

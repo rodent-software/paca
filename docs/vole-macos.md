@@ -29,9 +29,10 @@ requirement is [tart-parity.md](tart-parity.md).
 - `network: none` omits the device, CPU/memory limits are VM settings and are
   validated against the host, a booting or wedged run can be cancelled, and
   `paca image prune` reclaims unreferenced blobs and old pulled images.
-- Still blocked on other tracks: `image:` as a remote Paca reference and Xcode
-  image distribution (#71), and real signed/notarized evidence that needs an
-  Apple identity (#74). Services remain refused.
+- Paca's CLI supports remote `image:` pulls and pushes through Git + LFS; Vole's
+  executor still needs to call them. Xcode image distribution and real
+  signed/notarized evidence need an Apple identity (#74). Services remain
+  refused.
 
 ## Job contract
 
@@ -41,7 +42,8 @@ fields onto one prepared macOS VM:
 
 1. `Prepare` resolves `image:` to a prepared local Paca image, pulling it from
    the local Paca store when it is not present. The image must contain
-   `agent.json`; a remote store pull is #71.
+   `agent.json`. Paca's CLI can pull remote Git + LFS references; wiring that
+   into the Vole executor is still pending.
 2. `Start` asks Paca for a VM. With the warm pool enabled it adopts a matching
    pre-booted guest; otherwise it cold boots from a clone of the image.
 3. Each step runs through `paca exec` with the requested user, cwd and
@@ -238,9 +240,9 @@ with Xcode and publishes the `Hello` artifact; its log ends with
 
 ## Remaining S2 work
 
-- Remote `image:` resolution and Xcode image distribution through the Vole
-  store (#71). Local `image:` references, image-file recipes and local pulls
-  already work.
+- Wiring remote `image:` resolution into the Vole executor. Paca CLI remote
+  pulls work; Xcode image distribution through the Vole store still needs the
+  image pipeline.
 - A real signed and notarized Xcode artifact (#74). The temporary-keychain
   helper and its secret contract are in [signing.md](signing.md); this host has
   no Apple identity, so the evidence is still blocked.
