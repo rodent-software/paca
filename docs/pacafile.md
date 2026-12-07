@@ -166,6 +166,17 @@ On a hit Paca restores the snapshot and skips the step. On a miss it runs the
 step, snapshots, stores the entry, and continues. `--no-cache` executes every
 step and writes no entries.
 
+macOS keeps one hidden materialized copy of each base artifact under
+`<home>/vms/.paca-base-<digest>`, then APFS-clones it for each run. This avoids
+materializing another full disk for every build and keeps cache restores from
+pinning an extra base copy.
+
+Image output digests are not bit-reproducible across builds. A macOS output
+config carries the run's MAC address and the disk/NVRAM contain normal boot
+state, so two otherwise identical builds are content-equivalent but have
+different manifest digests. The Pacafile lock records the exact base and output
+digests used for one build.
+
 ## Base images
 
 There is no OCI import. Create a local base from content you already have:
@@ -178,6 +189,17 @@ paca image import win-base --disk ./disk.vhdx --os windows --arch amd64
 
 `--rootfs-tar` accepts a tar (optionally gzip-compressed) instead of a
 directory. Disk imports accept raw or VHDX images; macOS also takes NVRAM.
+
+Local prepared images with an old OCI or Docker `manifest.json` still load:
+Paca ignores the legacy manifest and `paca image inspect --json` reports
+`legacyManifest: true`. Re-save the image to create a Paca artifact:
+
+```sh
+paca image save tahoe-base --to paca://local/tahoe-base:latest
+```
+
+The old manifest can then be removed. Paca does not interpret OCI manifests as
+artifacts.
 
 ## Distribution
 

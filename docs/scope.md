@@ -78,7 +78,7 @@ Guest support, and the order it is being built:
 | Host \ Guest | Linux | Windows | macOS |
 |---|---|---|---|
 | Linux (KVM) | **next** — the speed proof | later: KVM with UEFI and vTPM | not supported |
-| macOS (VZ) | next (arm64) | later (Windows 11 arm64) | **implemented** (Go/VZ; restore next) |
+| macOS (VZ) | next (arm64) | later (Windows 11 arm64) | **implemented** (Go/VZ; disk/NVRAM restore, warm pool next) |
 | Windows (HCS) | later (Linux VM) | **next** (S3+) | not supported |
 
 macOS guests run only on Apple hardware. That is both a licence term and a
@@ -218,7 +218,7 @@ microVM track is additive.
 |---|---|---|---|
 | S0 | Accept this scope; spike the Linux VMM ([runbook](spikes/linux-kvm.md)) | Firecracker, Cloud Hypervisor and QEMU scored on guest coverage, virtio-fs, firmware/vTPM and snapshot; one engine chosen; Linux guest boots to an agent command on KVM | met: CH chosen |
 | S1 | Linux host, Linux guest, rootfs microVM | A Paca rootfs image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core, measured before the Paca-artifact migration): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
-| S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | in progress: Go/VZ path, restore next |
+| S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | in progress: Go/VZ path and APFS disk/NVRAM restore; warm pool next |
 | S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | planned |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | planned |
 | S5 | Vole integration and cutover | One runtime per host, Vole points at it with no feature flag | planned |

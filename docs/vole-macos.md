@@ -23,9 +23,10 @@ requirement is [tart-parity.md](tart-parity.md).
   repository allowlist `paca`, and the labels `macos, arm64`.
 - The macOS host cap is two concurrent macOS guests. That is an Apple licence
   and Virtualization.framework limit, not a Paca scheduling choice.
-- S2 work still open: snapshot restore and the warm pool, `image:` as a Paca
-  reference in `Prepare`, the Xcode image pipeline, signing-identity injection,
-  cancellation of a wedged VM, and memory/CPU limits in `Capabilities`.
+- S2 work still open: the warm pool, `image:` as a Paca reference in
+  `Prepare`, the Xcode image pipeline, signing-identity injection, cancellation
+  of a wedged VM, and memory/CPU limits in `Capabilities`. APFS disk/NVRAM
+  snapshot restore for the step cache is implemented.
 
 ## Job contract
 
@@ -153,8 +154,8 @@ with Xcode and publishes the `Hello` artifact; its log ends with
 
 ## Remaining S2 work
 
-- Snapshot restore and a warm pool, so macOS reaches the interactive path in
-  p95 ≤ 1 s.
+- A warm pool on top of the implemented APFS disk/NVRAM snapshot restore, so
+  macOS reaches the interactive path in p95 ≤ 1 s.
 - Paca-store `image:` references and `image-file:` recipes in `Prepare`.
 - Build, push and pull the Xcode image pipeline by digest.
 - Keychain and signing-identity injection and cleanup for Xcode jobs.

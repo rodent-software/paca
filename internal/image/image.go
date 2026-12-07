@@ -53,6 +53,9 @@ type Image struct {
 	Source        *Source
 	Manifest      *artifact.Manifest
 	ManifestBytes []byte
+	// LegacyManifest reports an old OCI or Docker manifest.json that was
+	// ignored. The local prepared image itself is still usable.
+	LegacyManifest bool
 }
 
 // Prepared reports whether the image has an agent marker.
@@ -119,12 +122,19 @@ func Load(dir string) (Image, error) {
 		return Image{}, err
 	}
 	if data, err := os.ReadFile(filepath.Join(absolute, "manifest.json")); err == nil {
-		manifest, err := artifact.ParseManifest(data)
-		if err != nil {
-			return Image{}, fmt.Errorf("%s: manifest.json: %w", absolute, err)
+		manifest, parseErr := artifact.ParseManifest(data)
+		if parseErr != nil {
+			if !isLegacyManifest(data) {
+				return Image{}, fmt.Errorf("%s: manifest.json: %w", absolute, parseErr)
+			}
+			// Local images from before the Paca manifest migration carry an
+			// OCI/Docker manifest. Keep loading their config/disk/NVRAM and let
+			// image save or import write a Paca artifact.
+			image.LegacyManifest = true
+		} else {
+			image.Manifest = &manifest
+			image.ManifestBytes = data
 		}
-		image.Manifest = &manifest
-		image.ManifestBytes = data
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Image{}, err
 	}
@@ -159,22 +169,23 @@ func List(home string) ([]Image, error) {
 
 // Summary is the JSON shape `paca image inspect --json` exposes.
 type Summary struct {
-	Name          string             `json:"name"`
-	Reference     string             `json:"reference,omitempty"`
-	Digest        string             `json:"digest,omitempty"`
-	OS            string             `json:"os"`
-	Arch          string             `json:"arch"`
-	Driver        string             `json:"driver"`
-	DiskFormat    string             `json:"diskFormat"`
-	DiskBytes     int64              `json:"diskBytes"`
-	NVRAMBytes    int64              `json:"nvramBytes,omitempty"`
-	Prepared      bool               `json:"prepared"`
-	AgentPort     uint32             `json:"agentPort,omitempty"`
-	AgentProtocol int                `json:"agentProtocol,omitempty"`
-	InstalledAt   string             `json:"installedAt,omitempty"`
-	AssembledAt   string             `json:"assembledAt,omitempty"`
-	Chunks        int                `json:"chunks,omitempty"`
-	Manifest      *artifact.Manifest `json:"manifest,omitempty"`
+	Name           string             `json:"name"`
+	Reference      string             `json:"reference,omitempty"`
+	Digest         string             `json:"digest,omitempty"`
+	OS             string             `json:"os"`
+	Arch           string             `json:"arch"`
+	Driver         string             `json:"driver"`
+	DiskFormat     string             `json:"diskFormat"`
+	DiskBytes      int64              `json:"diskBytes"`
+	NVRAMBytes     int64              `json:"nvramBytes,omitempty"`
+	Prepared       bool               `json:"prepared"`
+	LegacyManifest bool               `json:"legacyManifest,omitempty"`
+	AgentPort      uint32             `json:"agentPort,omitempty"`
+	AgentProtocol  int                `json:"agentProtocol,omitempty"`
+	InstalledAt    string             `json:"installedAt,omitempty"`
+	AssembledAt    string             `json:"assembledAt,omitempty"`
+	Chunks         int                `json:"chunks,omitempty"`
+	Manifest       *artifact.Manifest `json:"manifest,omitempty"`
 }
 
 // Driver returns the hypervisor driver name for this guest OS.
@@ -191,13 +202,14 @@ func Driver(osName string) string {
 
 func (i Image) Summary() Summary {
 	summary := Summary{
-		Name:       i.Name,
-		OS:         i.Config.OS,
-		Arch:       i.Config.Arch,
-		Driver:     Driver(i.Config.OS),
-		DiskFormat: i.Config.DiskFormat,
-		Prepared:   i.Prepared(),
-		Manifest:   i.Manifest,
+		Name:           i.Name,
+		OS:             i.Config.OS,
+		Arch:           i.Config.Arch,
+		Driver:         Driver(i.Config.OS),
+		DiskFormat:     i.Config.DiskFormat,
+		Prepared:       i.Prepared(),
+		Manifest:       i.Manifest,
+		LegacyManifest: i.LegacyManifest,
 	}
 	if summary.DiskFormat == "" {
 		switch i.Config.OS {
@@ -229,6 +241,25 @@ func (i Image) Summary() Summary {
 		summary.Chunks = i.Source.ChunkCount
 	}
 	return summary
+}
+
+func isLegacyManifest(data []byte) bool {
+	var probe struct {
+		MediaType     string `json:"mediaType"`
+		SchemaVersion int    `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return false
+	}
+	switch {
+	case probe.MediaType == "application/vnd.oci.image.manifest.v1+json",
+		probe.MediaType == "application/vnd.docker.distribution.manifest.v2+json":
+		return true
+	case probe.SchemaVersion == 2 && probe.MediaType != string(artifact.MediaTypeManifest):
+		return true
+	default:
+		return false
+	}
 }
 
 func treeSize(root string) int64 {
