@@ -1,11 +1,15 @@
 ---
 title: "Rewrite the README around the product story"
-state: open
+state: merged
 author: keenan
 base: main
 head: 408cbc60d10072a9c4c8e3ad5ace98a9ba75c9d3
 head_ref: readme
 created: 2026-12-07T03:40:35Z
+merged_base: 248c4c8608eed897cb21f0101ff894a5a6e510eb
+merged_head: 408cbc60d10072a9c4c8e3ad5ace98a9ba75c9d3
+merged_by: keenan
+merged_at: 2026-12-07T03:48:53Z
 ---
 Rewrite the README as a product introduction rather than a command catalog.
 
