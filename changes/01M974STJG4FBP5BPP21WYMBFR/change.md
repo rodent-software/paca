@@ -1,6 +1,6 @@
 ---
 title: "Finish Git LFS distribution: metadata retry and build --push"
-state: open
+state: merged
 author: keenan
 base: main
 head: 1ebd5bf4fee92ca8fad99d253623372a826b124f
@@ -8,6 +8,10 @@ head_ref: issue/71-finish
 closes:
   - 01M97071WPGYMRD8TBBBYDE2WW
 created: 2026-12-07T02:19:53Z
+merged_base: 451965ef4764dd8ca81f3ca9b65d0b9abefaa09b
+merged_head: 1ebd5bf4fee92ca8fad99d253623372a826b124f
+merged_by: keenan
+merged_at: 2026-12-07T02:28:02Z
 ---
 Final slice for #71.
 
