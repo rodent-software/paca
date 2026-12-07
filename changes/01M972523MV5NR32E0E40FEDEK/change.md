@@ -1,6 +1,6 @@
 ---
 title: "Complete the macOS warm pool and lifecycle close-out"
-state: open
+state: merged
 author: keenan
 base: main
 head: 0c8e0bcda65fbe2cdb8db3763c80bf40e3d7a5d5
@@ -9,6 +9,10 @@ closes:
   - 01M970TA2S9PQF1XM1BX4RHG5T
   - 01M970TJRNMEW8YESMMN81XF9Y
 created: 2026-12-07T01:33:35Z
+merged_base: b0613c6cb7711127b50a171644a4df44aaa59dc3
+merged_head: e5732cbf8ecf5a30295a2efcb1b85aa782ff318e
+merged_by: keenan
+merged_at: 2026-12-07T01:41:04Z
 ---
 This lands the runtime work behind #72 and #73.
 

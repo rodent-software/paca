@@ -1,6 +1,6 @@
 ---
 title: "macOS: implement the warm pool and fast restore"
-state: open
+state: closed
 author: keenan
 created: 2026-12-07T01:10:14Z
 labels:

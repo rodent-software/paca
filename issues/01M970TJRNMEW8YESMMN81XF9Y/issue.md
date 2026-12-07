@@ -1,6 +1,6 @@
 ---
 title: "macOS: Vole lifecycle, limits, cleanup and capability parity"
-state: open
+state: closed
 author: keenan
 created: 2026-12-07T01:10:23Z
 labels:
