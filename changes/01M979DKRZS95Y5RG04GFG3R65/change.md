@@ -3,7 +3,7 @@ title: "Rewrite the README around the product story"
 state: open
 author: keenan
 base: main
-head: 6c743d1c3a1fa25b81d55f5dde1373851b39b85a
+head: 408cbc60d10072a9c4c8e3ad5ace98a9ba75c9d3
 head_ref: readme
 created: 2026-12-07T03:40:35Z
 ---
