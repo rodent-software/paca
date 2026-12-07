@@ -7,7 +7,7 @@ Fourth slice is up as change request #80:
 
 - branch: `issue/71-lfs-transport`
 - head: `4859345`
-- https://rodent.software/paca/changes/01M973D9Z8T3G0C6J7B7Q4Q4XW
+- https://rodent.software/paca/changes/01M973G33D7H7EBF8CN7S94E3Q
 
 It adds `LFSClient` over pure-SSH `git-lfs-transfer`: pkt-line framing, SSH
 remote parsing, strict host-key policy by default, `Stat`, `Put`, and ranged
