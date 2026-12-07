@@ -1,11 +1,15 @@
 ---
 title: "Move build orchestration behind an internal package"
-state: open
+state: merged
 author: keenan
 base: main
 head: b37eda8a67ecbac66c307221b0d1f0cd332c6582
 head_ref: build-package
 created: 2026-12-07T03:30:46Z
+merged_base: fc98aa2f189258951510e324d322ac764acbe62b
+merged_head: b37eda8a67ecbac66c307221b0d1f0cd332c6582
+merged_by: keenan
+merged_at: 2026-12-07T03:32:20Z
 ---
 Correct the split from #89 to match Vole's command layout.
 
