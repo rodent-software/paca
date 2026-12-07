@@ -3,6 +3,11 @@ title: "M0-B: run the Hyper-V HvSocket spike on Windows 11"
 state: open
 author: keenan
 created: 2026-12-05T19:34:12Z
+labels:
+  - hcs
+  - m0
+  - probe
+  - windows
 ---
 The Go/VZ half of M0 passes; the Hyper-V half has not been run because this
 machine is macOS. It needs a Windows 11 Pro/Server host with Hyper-V enabled
