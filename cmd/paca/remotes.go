@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	remoteConfigEnv = "PACA_GITLFS_CONFIG"
-	remoteURLEnv    = "PACA_GITLFS_REMOTE"
-	remotePrefixEnv = "PACA_GITLFS_PREFIX"
+	remoteConfigEnv = "PACA_STORE_CONFIG"
+	remoteURLEnv    = "PACA_STORE_URL"
+	remotePrefixEnv = "PACA_STORE_PREFIX"
 )
 
 type remoteFile struct {
@@ -30,15 +30,15 @@ type remoteSpec struct {
 }
 
 // remoteResolver builds the configured reference-prefix to Git LFS repository
-// mapping. Configuration comes from --remote, then PACA_GITLFS_REMOTE, then
-// PACA_GITLFS_CONFIG or <home>/remotes.json.
+// mapping. Configuration comes from --remote, then PACA_STORE_URL, then
+// PACA_STORE_CONFIG or <home>/remotes.json.
 func remoteResolver(homeDir, remoteURL, prefix string) (gitlfs.Resolver, error) {
 	specs, err := remoteSpecs(homeDir, remoteURL, prefix)
 	if err != nil {
 		return gitlfs.Resolver{}, err
 	}
 	if len(specs) == 0 {
-		return gitlfs.Resolver{}, errors.New("no Git LFS remote configured; set --remote, PACA_GITLFS_REMOTE, or <home>/remotes.json")
+		return gitlfs.Resolver{}, errors.New("no Git LFS remote configured; set --remote, PACA_STORE_URL, or <home>/remotes.json")
 	}
 	resolver := gitlfs.Resolver{Prefixes: map[string]gitlfs.Repository{}}
 	for _, spec := range specs {
@@ -66,7 +66,7 @@ func remoteSpecs(homeDir, remoteURL, prefix string) ([]remoteSpec, error) {
 		return []remoteSpec{{Prefix: prefix, URL: remoteURL}}, nil
 	}
 	if prefix != "" {
-		return nil, errors.New("--prefix requires --remote or PACA_GITLFS_REMOTE")
+		return nil, errors.New("--prefix requires --remote or PACA_STORE_URL")
 	}
 	if envURL := strings.TrimSpace(os.Getenv(remoteURLEnv)); envURL != "" {
 		envPrefix := strings.TrimSpace(os.Getenv(remotePrefixEnv))
@@ -165,7 +165,7 @@ func defaultPushReference(homeDir, imageName, remoteURL, prefix string) (string,
 	}
 	if len(specs) != 1 {
 		if len(specs) == 0 {
-			return "", errors.New("no Git LFS remote configured; set --remote, PACA_GITLFS_REMOTE, or <home>/remotes.json")
+			return "", errors.New("no Git LFS remote configured; set --remote, PACA_STORE_URL, or <home>/remotes.json")
 		}
 		return "", errors.New("multiple Git LFS remotes are configured; use --to to choose one")
 	}
