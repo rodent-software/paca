@@ -1,6 +1,6 @@
 ---
 title: "macOS: use APFS clone snapshots for the step cache"
-state: open
+state: merged
 author: keenan
 base: main
 head: bda4b02411829537f1228a2360f5fbe253aa39a3
@@ -8,6 +8,10 @@ head_ref: issue/65-macos-incremental-snapshots
 closes:
   - 01M96VDEM234F9D0QNSZGAKT8C
 created: 2026-12-07T00:04:32Z
+merged_base: 57b79f2943f847de06565102a0606ec1ce5f7a57
+merged_head: bda4b02411829537f1228a2360f5fbe253aa39a3
+merged_by: keenan
+merged_at: 2026-12-07T00:09:20Z
 ---
 Stacked on #66 (issue #64) because this replaces the macOS snapshot adapter added there.
 

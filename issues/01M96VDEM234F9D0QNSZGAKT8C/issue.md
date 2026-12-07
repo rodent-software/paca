@@ -1,6 +1,6 @@
 ---
 title: "macOS: incremental snapshots for step caching"
-state: open
+state: closed
 author: keenan
 created: 2026-12-06T23:35:50Z
 labels:
