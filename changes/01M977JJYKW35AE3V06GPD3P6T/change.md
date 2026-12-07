@@ -1,11 +1,15 @@
 ---
 title: "Replace the example directory with real Pacafile tests"
-state: open
+state: merged
 author: keenan
 base: main
 head: abd5eb97158807743b1313dad379d81dd9979efc
 head_ref: release-examples
 created: 2026-12-07T03:08:21Z
+merged_base: 213303181c53bd0f46f527d0440e67f33218046e
+merged_head: abd5eb97158807743b1313dad379d81dd9979efc
+merged_by: keenan
+merged_at: 2026-12-07T03:09:15Z
 ---
 Replace the leftover example directories with tests and a real workflow fixture.
 
