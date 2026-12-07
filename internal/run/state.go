@@ -59,6 +59,13 @@ type State struct {
 	MainStarted     *bool             `json:"mainStarted,omitempty"`
 	MainPID         int32             `json:"mainPID,omitempty"`
 	MainExit        *int32            `json:"mainExit,omitempty"`
+	// PoolSlot marks a warm-pool lease. Idle slots carry the slot name here and
+	// are hidden from ps; a lease carries the slot name and is found through the
+	// job's alias run directory.
+	PoolSlot   string `json:"poolSlot,omitempty"`
+	PoolLease  string `json:"poolLease,omitempty"`
+	PoolImage  string `json:"poolImage,omitempty"`
+	PoolTarget int    `json:"poolTarget,omitempty"`
 }
 
 func (s State) Dir() string { return s.RunDirectory }
@@ -88,12 +95,20 @@ func Load(dir string) (State, error) {
 	return state, nil
 }
 
-func (s State) Save() error {
+func (s State) Save() error { return SaveAt(s.RunDirectory, s) }
+
+// SaveAt writes a state file into dir. A warm-pool lease has its own alias
+// directory but points at the booted slot's RunDirectory, so Save cannot use
+// RunDirectory for it.
+func SaveAt(dir string, s State) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(s.RunDirectory, StateFile), data, 0o644)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, StateFile), data, 0o644)
 }
 
 func List(root string) ([]State, error) {

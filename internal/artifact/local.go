@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ErrNotFound is returned when a blob or manifest is absent.
@@ -344,6 +345,75 @@ func (s *LocalStore) Resolve(_ context.Context, ref Reference) (Manifest, error)
 		return Manifest{}, fmt.Errorf("%s:%s: %w", ref.Name, tag, ErrNotFound)
 	}
 	return s.GetManifest(context.Background(), digest)
+}
+
+// Prune removes blobs that no stored manifest references and whose mtime is
+// older than cutoff. It returns the number of bytes reclaimed. Manifests and
+// tags are metadata and are kept; removing a tag does not immediately free the
+// blobs it referenced, so a later prune can still resolve an in-flight read.
+func (s *LocalStore) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	referenced := map[Digest]bool{}
+	manifests, err := os.ReadDir(filepath.Join(s.Root, "manifests", "sha256"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	for _, entry := range manifests {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(s.Root, "manifests", "sha256", entry.Name()))
+		if err != nil {
+			return 0, err
+		}
+		manifest, err := ParseManifest(data)
+		if err != nil {
+			// A damaged manifest is not a reason to delete every blob it might
+			// have named. Skip it and leave its blobs alone.
+			continue
+		}
+		if manifest.Config.Digest != "" {
+			referenced[manifest.Config.Digest] = true
+		}
+		for _, descriptor := range manifest.Blobs {
+			referenced[descriptor.Digest] = true
+		}
+	}
+
+	blobs, err := os.ReadDir(filepath.Join(s.Root, "blobs", "sha256"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	var reclaimed int64
+	for _, entry := range blobs {
+		if entry.IsDir() {
+			continue
+		}
+		digest := Digest("sha256:" + entry.Name())
+		if _, err := ParseDigest(string(digest)); err != nil {
+			continue
+		}
+		if referenced[digest] {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return reclaimed, err
+		}
+		if !cutoff.IsZero() && info.ModTime().After(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.Root, "blobs", "sha256", entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return reclaimed, err
+		}
+		reclaimed += info.Size()
+	}
+	return reclaimed, nil
 }
 
 // DeleteManifest removes a tag or a manifest file. Blobs are left for a

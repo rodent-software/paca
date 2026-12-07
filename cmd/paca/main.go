@@ -1,7 +1,8 @@
-// Command paca is the portable Go implementation in progress.
+// Command paca is the portable Go implementation.
 //
 // The image model is Paca-native: Pacafile definitions, Paca manifests and a
-// generic artifact store. VM lifecycle drivers are added in later milestones.
+// generic artifact store. The macOS VZ lifecycle is implemented; Windows/HCS
+// is added in a later milestone.
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"rodent.software/paca/internal/agentbin"
 	"rodent.software/paca/internal/artifact"
@@ -37,7 +39,7 @@ func main() {
 		buildCommand(os.Args[2:])
 	case "agent":
 		agentCommand(os.Args[2:])
-	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "__vmhost":
+	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "capabilities", "pool", "__vmhost", "__poolfill":
 		sessionCommand(os.Args[1], os.Args[2:])
 	case "help", "--help", "-h":
 		usage()
@@ -60,6 +62,7 @@ Usage:
   paca image store [--home <path>]
   paca image save <image> [--to <reference>] [--home <path>]
   paca image pull <reference> [--name <name>] [--force] [--home <path>]
+  paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>]
   paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--allow-floating] [-t <reference>] [--home <path>] [--secret id=env:VAR]
   paca agent list
@@ -74,13 +77,16 @@ Usage:
   paca create <image> [--name <name>] [--network none|nat|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]...
               [--share <host>[:<tag>][:<guest-path>][:ro]]...
+              [--pool] [--pool-target <n>]
+  paca pool status [--json] | paca pool drain | paca pool fill --image <image> [--slots <n>]
   paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... [--stdin] -- <command>
   paca cp <host-path> <run>:<guest-path>   (or the reverse)
   paca stop <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc
+  paca capabilities [--json]
 
-This Go binary implements the image model, the Linux rootfs microVM (paca run
-on a KVM host), and the embedded guest agents. The macOS VZ lifecycle and
-Windows/HCS commands are still being ported.`)
+This Go binary implements the Paca image model, the macOS VZ lifecycle and warm
+pool, the Linux rootfs microVM (paca run on a KVM host), and the embedded guest
+agents. Windows/HCS commands are still being ported.`)
 }
 
 func buildCommand(args []string) {
@@ -249,7 +255,7 @@ func agentCommand(args []string) {
 
 func imageCommand(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store|save|pull|commit|prepare>")
+		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store|save|pull|prune|commit|prepare>")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -263,6 +269,8 @@ func imageCommand(args []string) {
 		imageSave(args[1:])
 	case "pull":
 		imagePullLocal(args[1:])
+	case "prune":
+		imagePrune(args[1:])
 	case "import":
 		imageImport(args[1:])
 	case "commit":
@@ -697,6 +705,76 @@ func imagePullLocal(args []string) {
 		fail(err)
 	}
 	fmt.Printf("pulled %s as %s (%s)\n", source.Digest, name, source.Directory)
+}
+
+func imagePrune(args []string) {
+	var (
+		flagHome string
+		images   bool
+		dryRun   bool
+		age      time.Duration
+	)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--images":
+			images = true
+		case args[i] == "--dry-run":
+			dryRun = true
+		case args[i] == "--age":
+			if i+1 >= len(args) {
+				fail(errors.New("--age needs a value"))
+			}
+			i++
+			age = parseAge(args[i])
+		case strings.HasPrefix(args[i], "--age="):
+			age = parseAge(strings.TrimPrefix(args[i], "--age="))
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(errors.New("--home needs a value"))
+			}
+			i++
+			flagHome = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			fail(errors.New("usage: paca image prune [--images] [--age <seconds|duration>] [--dry-run]"))
+		}
+	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	result, err := image.Prune(context.Background(), dir, image.PruneOptions{
+		Images: images, Age: age, DryRun: dryRun,
+		Log: func(message string) { fmt.Fprintln(os.Stderr, message) },
+	})
+	if err != nil {
+		fail(err)
+	}
+	if dryRun {
+		fmt.Printf("reclaimed 0 (dry run; %d image bytes would be freed)\n", result.ImageBytes)
+		return
+	}
+	fmt.Printf("reclaimed %d\n", result.Reclaimed())
+}
+
+// parseAge accepts seconds, as Vole's executor sends, or a Go duration such as
+// 24h. A bare number is seconds.
+func parseAge(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		fail(fmt.Errorf("invalid age %q", value))
+	}
+	return parsed
 }
 
 func imageStore(args []string) {

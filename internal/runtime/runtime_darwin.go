@@ -41,6 +41,14 @@ type CreateOptions struct {
 	CPUCount    int
 	Shares      []run.Share
 	Publish     []string
+	// Pool tries to adopt an idle pre-booted slot and replenishes the pool in
+	// the background. A missing or incompatible slot falls back to a cold boot.
+	Pool bool
+	// PoolTarget is the number of idle slots to maintain; zero uses the host
+	// cap. It is ignored for a slot's own boot.
+	PoolTarget int
+	// PoolSlot is set only by the pool filler.
+	PoolSlot string
 }
 
 // ExecOptions are the flags accepted by `paca exec`.
@@ -76,6 +84,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if img.Config.OS != "darwin" || img.Config.Arch != "arm64" {
 		return run.State{}, fmt.Errorf("image is %s/%s, want darwin/arm64", img.Config.OS, img.Config.Arch)
 	}
+	if err := validateLimits(options.CPUCount, options.MemoryMiB); err != nil {
+		return run.State{}, err
+	}
 	if img.Agent == nil {
 		return run.State{}, fmt.Errorf("%s has no agent; run `paca image prepare %s` first", imageName, imageName)
 	}
@@ -98,6 +109,14 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	runDir := filepath.Join(runsDir, name)
 	if _, err := os.Stat(runDir); err == nil {
 		return run.State{}, fmt.Errorf("run %q already exists (use `paca rm %s` first)", name, name)
+	}
+	if options.Pool && options.PoolSlot == "" {
+		if pooled, ok, err := ClaimPoolSlot(homeDir, imageName, name, options); err != nil {
+			return run.State{}, err
+		} else if ok {
+			startPoolFill(homeDir, imageName, options, options.PoolTarget)
+			return pooled, nil
+		}
 	}
 	if err := cloneImage(imageDir, runDir); err != nil {
 		return run.State{}, err
@@ -132,6 +151,16 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	state.Shares = shares
 	state.Publish = options.Publish
+	if options.PoolSlot != "" {
+		state.PoolSlot = options.PoolSlot
+		state.PoolImage = imageName
+	}
+	if options.Pool || options.PoolSlot != "" {
+		state.PoolTarget = options.PoolTarget
+		if state.PoolTarget <= 0 {
+			state.PoolTarget = HostCapabilities().MaxGuests
+		}
+	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
 	}
@@ -141,14 +170,15 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	state.PID = pid
 	if err := state.Save(); err != nil {
-		_ = syscall.Kill(int(pid), syscall.SIGTERM)
+		stopDaemon(pid)
 		return run.State{}, err
 	}
 	if err := waitReady(runDir, options.BootTimeout); err != nil {
-		_ = syscall.Kill(int(pid), syscall.SIGTERM)
+		stopDaemon(pid)
 		return run.State{}, err
 	}
 	cleanup = false
+	startPoolFill(homeDir, imageName, options, options.PoolTarget)
 	latest, err := run.Load(runDir)
 	if err == nil {
 		state = latest
@@ -285,82 +315,22 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	defer machine.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := machine.Start(ctx); err != nil {
-		return err
-	}
-	if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
-		_ = machine.Stop(ctx)
-		return err
-	}
-	if network != "none" {
-		agent, err := connectAgent(ctx, machine, state.AgentPort)
-		if err != nil {
-			_ = machine.Stop(ctx)
-			return err
-		}
-		err = configureNetwork(ctx, agent, state)
-		agent.Close()
-		if err != nil {
-			_ = machine.Stop(ctx)
-			return err
-		}
-	}
-	state, _ = run.Load(runDir)
-	forwarders, err := startForwards(state)
-	if err != nil {
-		_ = machine.Stop(ctx)
-		return err
-	}
-	defer func() {
-		for _, closer := range forwarders {
-			_ = closer.Close()
-		}
-	}()
-	agent, err := connectAgent(ctx, machine, state.AgentPort)
-	if err != nil {
-		_ = machine.Stop(ctx)
-		return err
-	}
-	err = prepareWorkspace(agent, state.Shares)
-	agent.Close()
-	if err != nil {
-		_ = machine.Stop(ctx)
-		return err
-	}
-	agent, err = connectAgent(ctx, machine, state.AgentPort)
-	if err != nil {
-		_ = machine.Stop(ctx)
-		return err
-	}
-	err = mountShares(agent, state.Shares)
-	agent.Close()
-	if err != nil {
-		_ = machine.Stop(ctx)
-		return err
-	}
 
-	_ = os.Remove(filepath.Join(runDir, run.ReadyName))
-	_ = os.Remove(filepath.Join(runDir, run.ControlName))
-	if err := os.WriteFile(filepath.Join(runDir, run.ReadyName), nil, 0o644); err != nil {
-		_ = machine.Stop(ctx)
-		return err
-	}
-	listener, err := net.Listen("unix", filepath.Join(runDir, run.ControlName))
-	if err != nil {
-		_ = os.Remove(filepath.Join(runDir, run.ReadyName))
-		_ = machine.Stop(ctx)
-		return err
-	}
-	defer listener.Close()
-	defer os.Remove(filepath.Join(runDir, run.ReadyName))
-	defer os.Remove(filepath.Join(runDir, run.ControlName))
-
+	// Install the signal handler before boot so a cancelled boot is torn down
+	// like any other cancellation instead of leaving the VM to the process exit.
 	stopCh := make(chan struct{})
 	var stopOnce sync.Once
+	var listener net.Listener
+	var listenerMu sync.Mutex
 	shutdown := func() {
 		stopOnce.Do(func() {
-			_ = machine.Stop(ctx)
-			_ = listener.Close()
+			listenerMu.Lock()
+			current := listener
+			listenerMu.Unlock()
+			if current != nil {
+				_ = current.Close()
+			}
+			_ = machine.Stop(context.Background())
 			close(stopCh)
 		})
 	}
@@ -373,8 +343,73 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		case <-stopCh:
 		}
 	}()
+	defer shutdown()
+
+	if err := machine.Start(ctx); err != nil {
+		return err
+	}
+	if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
+		return err
+	}
+	if network != "none" {
+		agent, err := connectAgent(ctx, machine, state.AgentPort)
+		if err != nil {
+			return err
+		}
+		err = configureNetwork(ctx, agent, state)
+		agent.Close()
+		if err != nil {
+			return err
+		}
+	}
+	state, _ = run.Load(runDir)
+	forwarders, err := startForwards(state)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, closer := range forwarders {
+			_ = closer.Close()
+		}
+	}()
+	agent, err := connectAgent(ctx, machine, state.AgentPort)
+	if err != nil {
+		return err
+	}
+	err = prepareWorkspace(agent, state.Shares)
+	agent.Close()
+	if err != nil {
+		return err
+	}
+	agent, err = connectAgent(ctx, machine, state.AgentPort)
+	if err != nil {
+		return err
+	}
+	err = mountShares(agent, state.Shares)
+	agent.Close()
+	if err != nil {
+		return err
+	}
+
+	_ = os.Remove(filepath.Join(runDir, run.ReadyName))
+	_ = os.Remove(filepath.Join(runDir, run.ControlName))
+	if err := os.WriteFile(filepath.Join(runDir, run.ReadyName), nil, 0o644); err != nil {
+		return err
+	}
+	control, err := net.Listen("unix", filepath.Join(runDir, run.ControlName))
+	if err != nil {
+		_ = os.Remove(filepath.Join(runDir, run.ReadyName))
+		return err
+	}
+	listenerMu.Lock()
+	listener = control
+	listenerMu.Unlock()
+	defer control.Close()
+	defer os.Remove(filepath.Join(runDir, run.ReadyName))
+	defer os.Remove(filepath.Join(runDir, run.ControlName))
+
 	for {
-		conn, err := listener.Accept()
+		conn, err := control.Accept()
 		if err != nil {
 			break
 		}
@@ -694,30 +729,54 @@ func (o ExecOptions) Environment() map[string]string {
 	return values
 }
 
-// Stop asks the VM host to stop; force kills a wedged daemon.
+// Stop asks the VM host to stop. A run that is still booting has no control
+// socket yet, so Stop signals the daemon directly; a wedged daemon is killed
+// with force. Cancellation must not depend on the guest being healthy.
 func Stop(homeDir, name string, force bool) error {
 	state, err := Find(homeDir, name)
 	if err != nil {
 		return err
 	}
 	if state.IsAlive() {
-		client, dialErr := control.Dial(state.ControlPath(), 10*time.Second)
-		if dialErr == nil {
-			stopErr := client.Stop(90 * time.Second)
-			client.Close()
-			if stopErr != nil && !force {
-				return stopErr
+		stopped := false
+		if state.IsReady() {
+			client, dialErr := control.Dial(state.ControlPath(), 5*time.Second)
+			if dialErr == nil {
+				stopErr := client.Stop(10 * time.Second)
+				client.Close()
+				stopped = stopErr == nil
 			}
-		} else if !force {
-			return dialErr
 		}
-		if err := killDaemon(state.PID); err != nil && !force {
-			return err
+		if !stopped {
+			if force {
+				if err := killDaemon(state.PID); err != nil {
+					return err
+				}
+			} else {
+				// A guest still booting cannot answer a control stop, and asking
+				// Virtualization.framework to stop mid-boot can wait for the boot
+				// call to return. Give it a second, then destroy it.
+				grace := 5 * time.Second
+				if !state.IsReady() {
+					grace = time.Second
+				}
+				_ = syscall.Kill(int(state.PID), syscall.SIGTERM)
+				if !waitProcessGone(state.PID, grace) {
+					if err := killDaemon(state.PID); err != nil {
+						return err
+					}
+					_ = waitProcessGone(state.PID, 2*time.Second)
+				}
+			}
 		}
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		latest, err := Find(homeDir, name)
+		if err != nil && errors.Is(err, os.ErrNotExist) {
+			// A cancelled create cleans the run directory as it unwinds.
+			return nil
+		}
 		if err == nil && !latest.IsAlive() {
 			return nil
 		}
@@ -727,6 +786,39 @@ func Stop(homeDir, name string, force bool) error {
 		return nil
 	}
 	return fmt.Errorf("run %q did not stop", name)
+}
+
+// stopDaemon terminates a daemon that never reached the control socket and
+// waits for it before the caller deletes its directory.
+func stopDaemon(pid int32) {
+	if pid <= 0 {
+		return
+	}
+	_ = syscall.Kill(int(pid), syscall.SIGTERM)
+	if waitProcessGone(pid, 10*time.Second) {
+		return
+	}
+	_ = killDaemon(pid)
+	_ = waitProcessGone(pid, 5*time.Second)
+}
+
+func waitProcessGone(pid int32, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return !processAlive(pid)
+}
+
+func processAlive(pid int32) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(int(pid), 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // Start boots an existing run directory again. It is used after a step-cache
@@ -776,7 +868,34 @@ func Remove(homeDir, name string, force bool) error {
 	if err := Stop(homeDir, name, force); err != nil {
 		return err
 	}
-	return os.RemoveAll(state.RunDirectory)
+	if err := os.RemoveAll(state.RunDirectory); err != nil {
+		return err
+	}
+	releasePoolSlot := state.PoolSlot != ""
+	wasLeased := state.PoolLease != ""
+	ReleasePoolSlot(homeDir, name, state)
+	alias := home.RunDir(homeDir, name)
+	if alias != state.RunDirectory {
+		_ = os.RemoveAll(alias)
+	}
+	if releasePoolSlot && wasLeased {
+		target := state.PoolTarget
+		if target <= 0 {
+			target = 1
+		}
+		options := CreateOptions{Network: "nat", Pool: true, PoolTarget: target}
+		if state.Network != nil {
+			options.Network = *state.Network
+		}
+		if state.CPUCount != nil {
+			options.CPUCount = *state.CPUCount
+		}
+		if state.MemoryMiB != nil {
+			options.MemoryMiB = *state.MemoryMiB
+		}
+		startPoolFill(homeDir, state.Image, options, target)
+	}
+	return nil
 }
 
 // ListEntry is the JSON shape `paca ps --format json` exposes.
@@ -795,7 +914,14 @@ func List(homeDir string) ([]ListEntry, []run.State, error) {
 		return nil, nil, err
 	}
 	entries := make([]ListEntry, 0, len(states))
+	visible := make([]run.State, 0, len(states))
 	for _, state := range states {
+		// Idle warm-pool slots are host bookkeeping, not jobs. A leased slot is
+		// visible through its alias entry.
+		if state.PoolSlot != "" && state.PoolLease == "" {
+			continue
+		}
+		visible = append(visible, state)
 		status := "stopped"
 		pid := int32(0)
 		if state.IsAlive() {
@@ -814,7 +940,7 @@ func List(homeDir string) ([]ListEntry, []run.State, error) {
 			ID: state.Name, PID: pid, Status: status, Bundle: bundle, Created: state.CreatedAt,
 		})
 	}
-	return entries, states, nil
+	return entries, visible, nil
 }
 
 // GC removes runs whose VM host is gone.

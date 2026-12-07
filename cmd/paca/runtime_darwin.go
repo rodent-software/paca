@@ -39,6 +39,12 @@ func sessionCommand(command string, args []string) {
 		err = ipCommand(args)
 	case "__vmhost":
 		err = vmhostCommand(args)
+	case "capabilities":
+		err = capabilitiesCommand(args)
+	case "pool":
+		err = poolCommand(args)
+	case "__poolfill":
+		err = poolFillCommand(args)
 	default:
 		err = fmt.Errorf("unknown command %q", command)
 	}
@@ -47,14 +53,50 @@ func sessionCommand(command string, args []string) {
 	}
 }
 
+func capabilitiesCommand(args []string) error {
+	asJSON := false
+	for _, arg := range args {
+		switch {
+		case arg == "--json":
+			asJSON = true
+		case strings.HasPrefix(arg, "-"):
+			return fmt.Errorf("unknown option %q", arg)
+		default:
+			return errors.New("usage: paca capabilities [--json]")
+		}
+	}
+	caps := runtime.HostCapabilities()
+	if asJSON {
+		data, err := json.MarshalIndent(caps, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(data))
+		return nil
+	}
+	fmt.Printf("backend    %s\n", caps.Backend)
+	fmt.Printf("host       %s/%s, %d CPUs, %s memory\n",
+		caps.OS, caps.Arch, caps.CPUs, humanBytes(int64(caps.MemoryBytes)))
+	fmt.Printf("guests     %d concurrent macOS\n", caps.MaxGuests)
+	fmt.Printf("network    %s\n", strings.Join(caps.Network, ", "))
+	fmt.Printf("limits     %v (cpu, memory)\n", caps.Limits)
+	fmt.Printf("services   %v\n", caps.Services)
+	fmt.Printf("root       %v\n", caps.Root)
+	fmt.Printf("warm pool  %v\n", caps.Pool)
+	return nil
+}
+
 func createCommand(args []string) error {
 	var (
 		image, name, network, homePath string
 		boot                           = 180
 		memory, cpu                    int
-		shares                         []run.Share
-		publish                        []string
+		poolTarget                     int
+		pool                           bool
 	)
+	pool = os.Getenv("PACA_POOL") != "" && os.Getenv("PACA_POOL") != "0"
+	var shareList []run.Share
+	var publishList []string
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--name":
@@ -121,30 +163,48 @@ func createCommand(args []string) error {
 				return err
 			}
 			cpu = v
+		case args[i] == "--pool":
+			pool = true
+		case args[i] == "--pool-target":
+			if i+1 >= len(args) {
+				return errors.New("--pool-target needs a value")
+			}
+			i++
+			v, err := strconv.Atoi(args[i])
+			if err != nil {
+				return err
+			}
+			poolTarget = v
+		case strings.HasPrefix(args[i], "--pool-target="):
+			v, err := strconv.Atoi(strings.TrimPrefix(args[i], "--pool-target="))
+			if err != nil {
+				return err
+			}
+			poolTarget = v
 		case args[i] == "--share":
 			if i+1 >= len(args) {
 				return errors.New("--share needs a value")
 			}
 			i++
-			share, err := parseShare(args[i], len(shares))
+			share, err := parseShare(args[i], len(shareList))
 			if err != nil {
 				return err
 			}
-			shares = append(shares, share)
+			shareList = append(shareList, share)
 		case strings.HasPrefix(args[i], "--share="):
-			share, err := parseShare(strings.TrimPrefix(args[i], "--share="), len(shares))
+			share, err := parseShare(strings.TrimPrefix(args[i], "--share="), len(shareList))
 			if err != nil {
 				return err
 			}
-			shares = append(shares, share)
+			shareList = append(shareList, share)
 		case args[i] == "--publish":
 			if i+1 >= len(args) {
 				return errors.New("--publish needs a value")
 			}
 			i++
-			publish = append(publish, args[i])
+			publishList = append(publishList, args[i])
 		case strings.HasPrefix(args[i], "--publish="):
-			publish = append(publish, strings.TrimPrefix(args[i], "--publish="))
+			publishList = append(publishList, strings.TrimPrefix(args[i], "--publish="))
 		case args[i] == "--home":
 			if i+1 >= len(args) {
 				return errors.New("--home needs a value")
@@ -174,12 +234,17 @@ func createCommand(args []string) error {
 	}
 	state, err := runtime.Create(dir, image, runtime.CreateOptions{
 		Name: name, Network: network, BootTimeout: time.Duration(boot) * time.Second,
-		MemoryMiB: memory, CPUCount: cpu, Shares: shares, Publish: publish,
+		MemoryMiB: memory, CPUCount: cpu, Shares: shareList, Publish: publishList,
+		Pool: pool, PoolTarget: poolTarget,
 	})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("created %s (pid %d, image %s)\n", state.Name, state.PID, state.Image)
+	if state.PoolSlot != "" {
+		fmt.Printf("created %s (pid %d, image %s, warm pool %s)\n", state.Name, state.PID, state.Image, state.PoolSlot)
+	} else {
+		fmt.Printf("created %s (pid %d, image %s)\n", state.Name, state.PID, state.Image)
+	}
 	for _, share := range state.Shares {
 		mode := ""
 		if share.ReadOnly {
@@ -533,6 +598,235 @@ func vmhostCommand(args []string) error {
 		return errors.New("__vmhost needs --run-dir")
 	}
 	return runtime.Daemon(filepath.Clean(runDir), time.Duration(boot)*time.Second)
+}
+
+func poolCommand(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: paca pool <status|drain|fill>")
+	}
+	switch args[0] {
+	case "status":
+		return poolStatusCommand(args[1:])
+	case "drain":
+		return poolDrainCommand(args[1:])
+	case "fill":
+		return poolFillShellCommand(args[1:])
+	default:
+		return fmt.Errorf("unknown pool command %q", args[0])
+	}
+}
+
+func poolStatusCommand(args []string) error {
+	homePath, asJSON := "", false
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--json":
+			asJSON = true
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				return errors.New("--home needs a value")
+			}
+			i++
+			homePath = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			homePath = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			return fmt.Errorf("unknown option %q", args[i])
+		default:
+			return errors.New("usage: paca pool status [--json]")
+		}
+	}
+	dir, err := homeDir(homePath)
+	if err != nil {
+		return err
+	}
+	slots, err := runtime.PoolStatus(dir)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		data, err := json.MarshalIndent(slots, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(data))
+		return nil
+	}
+	if len(slots) == 0 {
+		fmt.Println("no warm pool slots")
+		return nil
+	}
+	fmt.Printf("%-28s %-8s %-10s %-8s %s\n", "SLOT", "STATE", "IMAGE", "CPUS", "LEASE")
+	for _, slot := range slots {
+		lease := slot.Lease
+		if lease == "" {
+			lease = "-"
+		}
+		fmt.Printf("%-28s %-8s %-10s %-8d %s\n",
+			slot.Slot, slot.State, slot.Profile.Image, slot.Profile.CPU, lease)
+	}
+	return nil
+}
+
+func poolDrainCommand(args []string) error {
+	homePath := ""
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				return errors.New("--home needs a value")
+			}
+			i++
+			homePath = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			homePath = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			return fmt.Errorf("unknown option %q", args[i])
+		default:
+			return errors.New("usage: paca pool drain")
+		}
+	}
+	dir, err := homeDir(homePath)
+	if err != nil {
+		return err
+	}
+	removed, err := runtime.PoolDrain(dir)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("drained %d idle slot(s)\n", removed)
+	return nil
+}
+
+func poolFillShellCommand(args []string) error {
+	options, image, slots, homePath, err := parsePoolFill(args)
+	if err != nil {
+		return err
+	}
+	if image == "" {
+		return errors.New("usage: paca pool fill --image <image> [--slots <n>]")
+	}
+	dir, err := homeDir(homePath)
+	if err != nil {
+		return err
+	}
+	if err := runtime.PoolFill(dir, image, options, slots); err != nil {
+		return err
+	}
+	fmt.Printf("warm pool filled for %s\n", image)
+	return nil
+}
+
+func poolFillCommand(args []string) error {
+	options, image, slots, homePath, err := parsePoolFill(args)
+	if err != nil {
+		return err
+	}
+	if image == "" || homePath == "" {
+		return errors.New("__poolfill needs --image and --home")
+	}
+	return runtime.PoolFill(homePath, image, options, slots)
+}
+
+func parsePoolFill(args []string) (runtime.CreateOptions, string, int, string, error) {
+	var options runtime.CreateOptions
+	var image, homePath string
+	slots := 0
+	for i := 0; i < len(args); i++ {
+		next := func(name string) (string, error) {
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("%s needs a value", name)
+			}
+			i++
+			return args[i], nil
+		}
+		switch {
+		case args[i] == "--image":
+			value, err := next("--image")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			image = value
+		case strings.HasPrefix(args[i], "--image="):
+			image = strings.TrimPrefix(args[i], "--image=")
+		case args[i] == "--home":
+			value, err := next("--home")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			homePath = value
+		case strings.HasPrefix(args[i], "--home="):
+			homePath = strings.TrimPrefix(args[i], "--home=")
+		case args[i] == "--network":
+			value, err := next("--network")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.Network = value
+		case strings.HasPrefix(args[i], "--network="):
+			options.Network = strings.TrimPrefix(args[i], "--network=")
+		case args[i] == "--slots":
+			value, err := next("--slots")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			slots, err = strconv.Atoi(value)
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+		case strings.HasPrefix(args[i], "--slots="):
+			value, err := strconv.Atoi(strings.TrimPrefix(args[i], "--slots="))
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			slots = value
+		case args[i] == "--cpu":
+			value, err := next("--cpu")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.CPUCount, err = strconv.Atoi(value)
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+		case strings.HasPrefix(args[i], "--cpu="):
+			value, err := strconv.Atoi(strings.TrimPrefix(args[i], "--cpu="))
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.CPUCount = value
+		case args[i] == "--memory":
+			value, err := next("--memory")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.MemoryMiB, err = strconv.Atoi(value)
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+		case strings.HasPrefix(args[i], "--memory="):
+			value, err := strconv.Atoi(strings.TrimPrefix(args[i], "--memory="))
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.MemoryMiB = value
+		case args[i] == "--boot-timeout":
+			value, err := next("--boot-timeout")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			seconds, err := strconv.Atoi(value)
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.BootTimeout = time.Duration(seconds) * time.Second
+		case strings.HasPrefix(args[i], "-"):
+			return options, image, slots, homePath, fmt.Errorf("unknown option %q", args[i])
+		default:
+			return options, image, slots, homePath, errors.New("usage: paca pool fill --image <image> [--slots <n>]")
+		}
+	}
+	return options, image, slots, homePath, nil
 }
 
 func parseShare(value string, index int) (run.Share, error) {

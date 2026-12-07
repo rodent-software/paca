@@ -8,8 +8,8 @@ artifact store supports `paca image save` and `paca image pull`; a Vole-backed
 store is the next distribution step. A macOS guest still runs through
 `paca create|exec|cp|rm`, and the Linux rootfs microVM runs through `paca run`
 on KVM. The Go runtime is the implementation path for macOS, Linux and Windows:
-the macOS/VZ path is in progress and the Windows/HCS path is planned. Tart is no
-longer a compatibility target.
+the macOS/VZ path and its pre-booted warm pool work, and the Windows/HCS path is
+planned. Tart is no longer a compatibility target.
 
 ## Why
 
@@ -57,7 +57,7 @@ The scope, host/guest matrix and performance budget are in
 |---|---|---|---|
 | S0 | Linux VMM spike and the budget | Firecracker, Cloud Hypervisor and QEMU scored on guest support and features; one engine chosen; Linux guest boots to an agent command | met: Cloud Hypervisor chosen |
 | S1 | Linux host, Linux guest, rootfs microVM | Paca rootfs image through `paca run`; boot budget met; 8-VM smoke on the current host (50 VMs later) | met (core): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
-| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm | in progress (VZ path; disk/NVRAM restore done, warm pool next) |
+| S2 | macOS guest on Go/VZ with snapshot restore and warm pool | Vole macOS jobs pass; p95 ≤ 1 s warm | met for the runtime and pool (273 ms one-job p95, 185 ms two concurrent); remote image distribution and real signing are #71/#74 |
 | S3 | Windows host/guest on HCS, then Windows on KVM/VZ | Windows job end to end; no stray VM | planned |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell exercised on its host | planned |
 | S5 | Vole integration and cutover | One runtime per host, no feature flag | planned |
@@ -121,15 +121,27 @@ address. `--publish <host>:<guest>` forwards a host loopback TCP port over the
 agent/vsock channel. `--network none` remains the default. See
 [docs/linux-networking.md](docs/linux-networking.md).
 
-macOS track status: `paca image list|prepare|commit|save|pull`, `paca run
-<image> -- <cmd>` and `paca create|ps|exec|stop|rm|gc` work. Images are Paca
-artifacts saved to the local store and materialized into a VM directory;
-`paca image prepare <image>` installs Paca's guest agent and a launchd job into
-the image. Runs clone the
-image, boot it with Virtualization.framework (no Tart), execute a command over
-the agent on vsock, stream stdout/stderr and propagate the exit status. A
-prepared macOS 26 image reaches a command's exit status in about 6.8 s, without
-SSH or DHCP. Images that are not prepared still fall back to SSH as a stopgap.
+macOS track status: `paca image list|prepare|commit|save|pull|prune`, `paca
+run <image> -- <cmd>`, `paca create|ps|exec|stop|rm|gc` and `paca pool
+status|fill|drain` work. Images are Paca artifacts saved to the local store and
+materialized into a VM directory; `paca image prepare <image>` installs Paca's
+guest agent and a launchd job into the image. Runs clone the image, boot it
+with Virtualization.framework (no Tart), execute a command over the agent on
+vsock, stream stdout/stderr and propagate the exit status. A prepared macOS 26
+image reaches a command's exit status in about 6.8 s, without SSH or DHCP.
+Images that are not prepared still fall back to SSH as a stopgap.
+
+`paca create --pool` adopts an idle pre-booted guest instead: on this Mac a warm
+claim plus the first exec is 273 ms p95 for one job and 185 ms for two
+concurrent checkouts. `paca pool fill --image <image> [--slots 2]` and `paca
+pool status` control the pool; `paca pool drain` removes idle slots. CPU and
+memory limits are VM settings and are checked against the host,
+`paca capabilities` reports what it can honour, and a booting or wedged VM can
+be cancelled with `paca stop`/`paca rm --force`. `paca image prune --images
+--age <duration>` reclaims old pulled images and unreferenced blobs.
+`Scripts/build-xcode-image.sh` builds and optionally saves a Paca Xcode image,
+and `Scripts/sign-macos.sh` signs inside a job with a temporary keychain built
+from Vole secrets ([docs/signing.md](docs/signing.md)).
 
 Created runs are VM-host daemons with a control socket: `paca exec --user
 <name|uid>` runs a command as that guest account (default root) through sudo,
@@ -251,5 +263,5 @@ compatibility. Paca runs macOS, Windows and Linux guests, but it does not run
 macOS guests off Apple hardware and it does not emulate one guest OS inside
 another. The Paca artifact contract is images by digest; the runtime-spec verbs
 are a macOS compatibility extra. Linux networking is implemented; the next work
-is Paca base images, the macOS warm pool on top of the implemented disk/NVRAM
-restore, and the Windows/HCS path.
+is remote image distribution through the Vole store, real signed/notarized
+macOS evidence, and the Windows/HCS path. The macOS warm pool is implemented.
