@@ -13,4 +13,8 @@ paca-init checked /mnt/bin/sh with os.Stat before chrooting. Alpine and other im
 
 Resolve /usr/bin/env with openat2(RESOLVE_IN_ROOT), which keeps absolute symlinks inside the image root. The agent always execs /usr/bin/env, so require that file rather than accepting a shell alone. Add a unit test that covers absolute and relative symlinks, missing and dangling targets, non-executable files, directories, and a link that tries to point outside the image.
 
-Verified on the pinned Linux host: rebuilt the initramfs and embedded agents, imported an Alpine 3.22 rootfs, and ran . It returned 0, 3.22.5, ok in 456 ms.
+Verified on the pinned Linux host: rebuilt the initramfs and embedded agents, imported an Alpine 3.22 rootfs, and ran:
+
+    paca run alpine-test --network none -- /bin/sh -c 'id -u; cat /etc/alpine-release; echo ok'
+
+It returned 0, 3.22.5, ok in 456 ms.
