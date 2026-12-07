@@ -1,7 +1,9 @@
 # Pacafile
 
 A Pacafile declares one Paca image. It is the authoring format for Paca
-artifacts; it is not a Dockerfile and does not use OCI media types.
+artifacts; it is not a Dockerfile and does not use OCI media types. The
+artifact manifest and media types are documented in
+[artifacts.md](artifacts.md).
 
 ## Shape
 
