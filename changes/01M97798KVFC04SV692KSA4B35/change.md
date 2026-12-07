@@ -1,11 +1,15 @@
 ---
 title: "Remove the spike harness and tidy the release tree"
-state: open
+state: merged
 author: keenan
 base: main
 head: ac4c2dee55a9119d9d2e35c8fab7d2bd865f5512
 head_ref: release-cleanup
 created: 2026-12-07T03:03:16Z
+merged_base: 01f6aa6fefc41eccd90966bf6b58286e22f89a40
+merged_head: 213303181c53bd0f46f527d0440e67f33218046e
+merged_by: keenan
+merged_at: 2026-12-07T03:04:58Z
 ---
 Tidy the tree before the first alpha.
 
