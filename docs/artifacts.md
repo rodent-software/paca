@@ -121,16 +121,15 @@ object to a temporary file and serves the requested section from it.
 `paca image push` writes to a configured remote, `paca build --push` pushes its
 output, and `paca image pull` uses the local store for `paca://local/`
 references and a configured remote otherwise.
-Set one repository with `PACA_STORE_URL`; the reference prefix is derived from
-the SSH URL:
+Set one repository with `PACA_REMOTE`; the reference prefix is derived from the
+SSH URL. `PACA_PREFIX` overrides it when a short alias is wanted:
 
 ```sh
-export PACA_STORE_URL=ssh://git@forge.example.com/paca/acme.git
+export PACA_REMOTE=ssh://git@forge.example.com/paca/acme.git
 paca image push alpine --to paca://forge.example.com/paca/acme/images/alpine:latest
 ```
 
-For short aliases or more than one repository, map reference prefixes in
-`<home>/remotes.json` or the file named by `PACA_STORE_CONFIG`:
+For several repositories, map reference prefixes in `<home>/remotes.json`:
 
 ```json
 {

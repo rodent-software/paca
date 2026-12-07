@@ -738,7 +738,7 @@ func imagePull(args []string) {
 	} else {
 		remote, rewritten, err := remoteStoreFor(ref, dir, remoteURL, prefix)
 		if err != nil {
-			fail(fmt.Errorf("%w; configure a remote with --remote, PACA_STORE_URL, or <home>/remotes.json", err))
+			fail(fmt.Errorf("%w; configure a remote with --remote, PACA_REMOTE, or <home>/remotes.json", err))
 		}
 		store = remote
 		resolvedAt = rewritten

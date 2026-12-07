@@ -74,7 +74,7 @@ Scripts/build-agents.sh              # host binary with the guest agents
 Scripts/build-linux-guest.sh         # kernel, modules, base/network initramfs
 Scripts/install-linux-assets.sh      # assets under $PACA_HOME
 
-PACA_STORE_URL=ssh://git@forge.example.com/paca/base.git \
+PACA_REMOTE=ssh://git@forge.example.com/paca/base.git \
   paca image pull paca://forge.example.com/paca/base/images/alpine:latest
 
 .build/paca-go run alpine --timing -- \
@@ -201,8 +201,9 @@ manifest can be removed.
 
 The local store lives under `<home>/store`. Remote distribution uses a Git + LFS
 store; Vole is the first supported host. Configure one repository with
-`PACA_STORE_URL`; the reference prefix is derived from the SSH URL. For short
-aliases or several repositories, map prefixes in `<home>/remotes.json`:
+`PACA_REMOTE`; the reference prefix is derived from the SSH URL. Set
+`PACA_PREFIX` for a short alias, or map several prefixes in
+`<home>/remotes.json`:
 
 ```json
 {

@@ -15,7 +15,6 @@ func TestRemoteSpecsFromFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"remotes":{"forge.example.com/paca/base":"ssh://git@forge.example.com/paca/base.git","forge.example.com/paca/acme":"ssh://git@forge.example.com/paca/acme.git"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(remoteConfigEnv, "")
 	t.Setenv(remoteURLEnv, "")
 	specs, err := remoteSpecs(home, "", "")
 	if err != nil {
@@ -29,7 +28,6 @@ func TestRemoteSpecsFromFile(t *testing.T) {
 
 func TestRemoteSpecsExplicitAndEnv(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv(remoteConfigEnv, "")
 	t.Setenv(remoteURLEnv, "")
 	specs, err := remoteSpecs(home, "ssh://git@forge.example.com/paca/acme.git", "")
 	if err != nil {
@@ -39,11 +37,12 @@ func TestRemoteSpecsExplicitAndEnv(t *testing.T) {
 		t.Fatalf("explicit specs = %+v", specs)
 	}
 	t.Setenv(remoteURLEnv, "ssh://git@forge.example.com/paca/base.git")
+	t.Setenv(remotePrefixEnv, "base")
 	specs, err = remoteSpecs(home, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(specs) != 1 || specs[0].Prefix != "forge.example.com/paca/base" {
+	if len(specs) != 1 || specs[0].Prefix != "base" {
 		t.Fatalf("env specs = %+v", specs)
 	}
 }
@@ -81,7 +80,6 @@ func TestIsLocalReference(t *testing.T) {
 
 func TestDefaultPushReference(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv(remoteConfigEnv, "")
 	t.Setenv(remoteURLEnv, "")
 	ref, err := defaultPushReference(home, "ci-linux", "ssh://git@forge.example.com/paca/acme.git", "")
 	if err != nil {

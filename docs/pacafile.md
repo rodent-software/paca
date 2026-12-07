@@ -209,14 +209,13 @@ content-addressed store for `paca://local/` references and a configured
 Git + LFS repository for remote references:
 
 ```sh
-export PACA_STORE_URL=ssh://git@forge.example.com/paca/acme.git
+export PACA_REMOTE=ssh://git@forge.example.com/paca/acme.git
 
 paca image push ci-macos --to paca://forge.example.com/paca/acme/images/ci-macos:latest
 paca image pull paca://forge.example.com/paca/acme/images/ci-macos:latest --name ci-macos
 ```
 
-`<home>/remotes.json` or `PACA_STORE_CONFIG` can map several reference prefixes
-to repositories. Vole is the first supported host. Tags remain useful for
+`<home>/remotes.json` can map several reference prefixes to repositories. Vole is the first supported host. Tags remain useful for
 `output.ref`, `paca image save`, `paca image push`, `paca image pull` and
 `paca run`; they are aliases, not reproducible build inputs. There is no OCI
 registry, Docker/Podman image compatibility or Tart media type support.
