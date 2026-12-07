@@ -3,7 +3,7 @@ title: "Rename the remote store environment variables"
 state: open
 author: keenan
 base: main
-head: af83fb12ba33bac8337844f651fa0581f30b1d5c
+head: 01f6aa6fefc41eccd90966bf6b58286e22f89a40
 head_ref: issue/store-env
 created: 2026-12-07T02:45:34Z
 ---
