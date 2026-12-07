@@ -210,7 +210,6 @@ Git + LFS repository for remote references:
 
 ```sh
 export PACA_STORE_URL=ssh://git@forge.example.com/paca/acme.git
-export PACA_STORE_PREFIX=forge.example.com/paca/acme
 
 paca image push ci-macos --to paca://forge.example.com/paca/acme/images/ci-macos:latest
 paca image pull paca://forge.example.com/paca/acme/images/ci-macos:latest --name ci-macos

@@ -17,7 +17,6 @@ import (
 const (
 	remoteConfigEnv = "PACA_STORE_CONFIG"
 	remoteURLEnv    = "PACA_STORE_URL"
-	remotePrefixEnv = "PACA_STORE_PREFIX"
 )
 
 type remoteFile struct {
@@ -69,8 +68,7 @@ func remoteSpecs(homeDir, remoteURL, prefix string) ([]remoteSpec, error) {
 		return nil, errors.New("--prefix requires --remote or PACA_STORE_URL")
 	}
 	if envURL := strings.TrimSpace(os.Getenv(remoteURLEnv)); envURL != "" {
-		envPrefix := strings.TrimSpace(os.Getenv(remotePrefixEnv))
-		return remoteSpecs(homeDir, envURL, envPrefix)
+		return remoteSpecs(homeDir, envURL, prefix)
 	}
 	path := strings.TrimSpace(os.Getenv(remoteConfigEnv))
 	explicitPath := path != ""

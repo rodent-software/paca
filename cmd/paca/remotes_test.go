@@ -17,7 +17,6 @@ func TestRemoteSpecsFromFile(t *testing.T) {
 	}
 	t.Setenv(remoteConfigEnv, "")
 	t.Setenv(remoteURLEnv, "")
-	t.Setenv(remotePrefixEnv, "")
 	specs, err := remoteSpecs(home, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +31,6 @@ func TestRemoteSpecsExplicitAndEnv(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(remoteConfigEnv, "")
 	t.Setenv(remoteURLEnv, "")
-	t.Setenv(remotePrefixEnv, "")
 	specs, err := remoteSpecs(home, "ssh://git@forge.example.com/paca/acme.git", "")
 	if err != nil {
 		t.Fatal(err)
@@ -41,12 +39,11 @@ func TestRemoteSpecsExplicitAndEnv(t *testing.T) {
 		t.Fatalf("explicit specs = %+v", specs)
 	}
 	t.Setenv(remoteURLEnv, "ssh://git@forge.example.com/paca/base.git")
-	t.Setenv(remotePrefixEnv, "base")
 	specs, err = remoteSpecs(home, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(specs) != 1 || specs[0].Prefix != "base" {
+	if len(specs) != 1 || specs[0].Prefix != "forge.example.com/paca/base" {
 		t.Fatalf("env specs = %+v", specs)
 	}
 }
@@ -86,7 +83,6 @@ func TestDefaultPushReference(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(remoteConfigEnv, "")
 	t.Setenv(remoteURLEnv, "")
-	t.Setenv(remotePrefixEnv, "")
 	ref, err := defaultPushReference(home, "ci-linux", "ssh://git@forge.example.com/paca/acme.git", "")
 	if err != nil {
 		t.Fatal(err)
