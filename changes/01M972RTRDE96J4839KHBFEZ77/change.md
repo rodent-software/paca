@@ -1,11 +1,15 @@
 ---
 title: "Add the Git metadata transport for the Vole store"
-state: open
+state: merged
 author: keenan
 base: main
 head: f32d5331922880c1aa34bd7756184875f9be90bb
 head_ref: issue/71-vole-git
 created: 2026-12-07T01:44:23Z
+merged_base: 2ec1afb66c602f451a4c8ffcbd61e47a47a72c15
+merged_head: f32d5331922880c1aa34bd7756184875f9be90bb
+merged_by: keenan
+merged_at: 2026-12-07T01:46:10Z
 ---
 Third slice for #71.
 
