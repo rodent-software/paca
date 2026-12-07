@@ -16,7 +16,19 @@ import (
 )
 
 type dirRepository struct {
-	root string
+	root    string
+	objects string
+}
+
+func (r dirRepository) objectFile(digest artifact.Digest) string {
+	return filepath.Join(r.blobRoot(), "objects/sha256", digest.Hex())
+}
+
+func (r dirRepository) blobRoot() string {
+	if r.objects != "" {
+		return r.objects
+	}
+	return r.root
 }
 
 func (r dirRepository) ReadFile(_ context.Context, path string) ([]byte, error) {
@@ -31,7 +43,7 @@ func (r dirRepository) Stat(_ context.Context, digest artifact.Digest) (artifact
 	if _, err := artifact.ParseDigest(string(digest)); err != nil {
 		return artifact.BlobInfo{}, err
 	}
-	info, err := os.Stat(r.file("objects/sha256/" + digest.Hex()))
+	info, err := os.Stat(r.objectFile(digest))
 	if errors.Is(err, os.ErrNotExist) {
 		return artifact.BlobInfo{}, artifact.ErrNotFound
 	}
@@ -48,7 +60,7 @@ func (r dirRepository) Open(_ context.Context, digest artifact.Digest, offset, l
 	if offset < 0 {
 		return nil, errors.New("negative offset")
 	}
-	file, err := os.Open(r.file("objects/sha256/" + digest.Hex()))
+	file, err := os.Open(r.objectFile(digest))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, artifact.ErrNotFound
 	}
@@ -71,8 +83,35 @@ func (r dirRepository) Open(_ context.Context, digest artifact.Digest, offset, l
 	return &sectionReadCloser{file: file, reader: io.NewSectionReader(file, offset, length)}, nil
 }
 
-func (r dirRepository) Put(context.Context, artifact.Digest, int64, io.Reader) (bool, error) {
-	return false, errors.New("read-only fixture")
+func (r dirRepository) Put(_ context.Context, digest artifact.Digest, size int64, reader io.Reader) (bool, error) {
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return false, err
+	}
+	if int64(len(data)) != size {
+		return false, errors.New("size mismatch")
+	}
+	if actual := artifact.FromBytes(data); actual != digest {
+		return false, artifact.MismatchError{Expected: digest, Actual: actual}
+	}
+	path := r.objectFile(digest)
+	if info, err := os.Stat(path); err == nil && info.Size() == size {
+		return false, nil
+	}
+	writeTestFileRaw(path, data)
+	return true, nil
+}
+
+func (r dirRepository) WriteFiles(_ context.Context, _ string, files map[string][]byte, remove []string) error {
+	for _, path := range remove {
+		if err := os.Remove(r.file(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	for path, data := range files {
+		writeTestFileRaw(r.file(path), data)
+	}
+	return nil
 }
 
 func (r dirRepository) file(path string) string {
@@ -89,15 +128,16 @@ func (s *sectionReadCloser) Close() error               { return s.file.Close() 
 
 func TestRepoStoreReadsMultipleImages(t *testing.T) {
 	root := t.TempDir()
+	objects := t.TempDir()
 	config := []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`)
-	alpha := seedImage(t, root, "images/alpha", "latest", config, []byte("0123456789"))
-	beta := seedImage(t, root, "images/beta", "latest", config, []byte("abcdefghij"))
+	alpha := seedImage(t, root, objects, "images/alpha", "latest", config, []byte("0123456789"))
+	beta := seedImage(t, root, objects, "images/beta", "latest", config, []byte("abcdefghij"))
 	writeIndex(t, root, map[string]vole.Image{
 		"images/alpha": {Tags: map[string]artifact.Digest{"latest": alpha.digest}},
 		"images/beta":  {Tags: map[string]artifact.Digest{"latest": beta.digest}},
 	})
 
-	store := vole.New(dirRepository{root: root})
+	store := vole.New(dirRepository{root: root, objects: objects})
 	for _, fixture := range []storetest.ReadFixture{alpha.fixture(store, "234"), beta.fixture(store, "cde")} {
 		storetest.RunRead(t, fixture)
 	}
@@ -116,34 +156,19 @@ func TestRepoStoreReadsMultipleImages(t *testing.T) {
 	}
 }
 
-func TestRepoStoreWritePathIsReadOnly(t *testing.T) {
+func TestRepoStoreConformance(t *testing.T) {
 	root := t.TempDir()
-	config := []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`)
-	image := seedImage(t, root, "images/alpha", "latest", config, []byte("0123456789"))
-	writeIndex(t, root, map[string]vole.Image{
-		"images/alpha": {Tags: map[string]artifact.Digest{"latest": image.digest}},
+	objects := t.TempDir()
+	storetest.Run(t, func(t *testing.T) artifact.Store {
+		return vole.New(dirRepository{root: root, objects: objects})
 	})
-	store := vole.New(dirRepository{root: root})
-	ctx := context.Background()
-	digest := artifact.FromBytes([]byte("new"))
-	if _, err := store.Put(ctx, digest, 3, bytes.NewReader([]byte("new"))); !errors.Is(err, vole.ErrReadOnly) {
-		t.Fatalf("Put = %v", err)
-	}
-	if _, err := store.PutManifest(ctx, artifact.Reference{}, artifact.Manifest{}); !errors.Is(err, vole.ErrReadOnly) {
-		t.Fatalf("PutManifest = %v", err)
-	}
-	if err := store.Tag(ctx, "images/alpha", "next", digest); !errors.Is(err, vole.ErrReadOnly) {
-		t.Fatalf("Tag = %v", err)
-	}
-	if err := store.DeleteManifest(ctx, artifact.Reference{Name: "images/alpha", Tag: "latest"}); !errors.Is(err, vole.ErrReadOnly) {
-		t.Fatalf("DeleteManifest = %v", err)
-	}
 }
 
 func TestRepoStoreRejectsManifestMismatch(t *testing.T) {
 	root := t.TempDir()
+	objects := t.TempDir()
 	config := []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`)
-	image := seedImage(t, root, "images/alpha", "latest", config, []byte("0123456789"))
+	image := seedImage(t, root, objects, "images/alpha", "latest", config, []byte("0123456789"))
 	writeIndex(t, root, map[string]vole.Image{
 		"images/alpha": {Tags: map[string]artifact.Digest{"latest": image.digest}},
 	})
@@ -156,7 +181,7 @@ func TestRepoStoreRejectsManifestMismatch(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store := vole.New(dirRepository{root: root})
+	store := vole.New(dirRepository{root: root, objects: objects})
 	if _, err := store.GetManifest(context.Background(), image.digest); err == nil {
 		t.Fatal("tampered manifest was accepted")
 	}
@@ -181,7 +206,7 @@ func (s seededImage) fixture(store artifact.Store, rangeWant string) storetest.R
 	}
 }
 
-func seedImage(t *testing.T, root, name, tag string, config, content []byte) seededImage {
+func seedImage(t *testing.T, root, objects, name, tag string, config, content []byte) seededImage {
 	t.Helper()
 	configDigest := artifact.FromBytes(config)
 	contentDigest := artifact.FromBytes(content)
@@ -189,7 +214,7 @@ func seedImage(t *testing.T, root, name, tag string, config, content []byte) see
 		digest artifact.Digest
 		data   []byte
 	}{{configDigest, config}, {contentDigest, content}} {
-		writeTestFile(t, filepath.Join(root, "objects/sha256", blob.digest.Hex()), blob.data)
+		writeTestFile(t, filepath.Join(objects, "objects/sha256", blob.digest.Hex()), blob.data)
 	}
 	manifest := artifact.Manifest{
 		SchemaVersion: 1,
@@ -227,11 +252,15 @@ func writeIndex(t *testing.T, root string, images map[string]vole.Image) {
 
 func writeTestFile(t *testing.T, path string, data []byte) {
 	t.Helper()
+	writeTestFileRaw(path, data)
+}
+
+func writeTestFileRaw(path string, data []byte) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
 }
 
@@ -252,7 +281,7 @@ func TestResolverLongestPrefix(t *testing.T) {
 	if rewritten.Name != "images/alpha" || rewritten.Tag != "latest" {
 		t.Fatalf("rewritten = %+v", rewritten)
 	}
-	if store.Repo != base {
+	if got, ok := store.Repo.(dirRepository); !ok || got.root != base.root {
 		t.Fatal("resolver chose the wrong repository")
 	}
 
@@ -261,7 +290,7 @@ func TestResolverLongestPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rewritten.Name != "images/alpha" || store.Repo != team {
+	if got, ok := store.Repo.(dirRepository); !ok || rewritten.Name != "images/alpha" || got.root != team.root {
 		t.Fatalf("nested = %+v / %T", rewritten, store.Repo)
 	}
 
