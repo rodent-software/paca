@@ -1,11 +1,15 @@
 ---
 title: "Keep cmd as entrypoint shims"
-state: open
+state: merged
 author: keenan
 base: main
 head: fc98aa2f189258951510e324d322ac764acbe62b
 head_ref: cli-shims
 created: 2026-12-07T03:17:19Z
+merged_base: 41b07a5f19e43af4bd505c3c7977f702bea83bc5
+merged_head: fc98aa2f189258951510e324d322ac764acbe62b
+merged_by: keenan
+merged_at: 2026-12-07T03:25:32Z
 ---
 Keep the `cmd/` tree as entrypoint shims only.
 
