@@ -5,7 +5,7 @@ Uses only the documented CLI contract, not internal APIs. Builds a bundle,
 runs the create -> start -> state -> exec -> kill -> delete lifecycle, and
 checks the observable effects.
 
-    python3 Examples/oci-caller/paca-smoke.py --image tahoe-base
+    python3 Examples/runc-caller/paca-smoke.py --image tahoe-base
 """
 import argparse
 import json

@@ -87,10 +87,11 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
 - **Guest Linux kernel:** GPL-2.0. The syscall note covers user-space programs,
   not the kernel binary. If Paca distributes a kernel, it must provide the
   corresponding source or a written offer.
-- **Spike initramfs:** includes `busybox:musl` (GPL-2.0). The product
-  initramfs (`Scripts/build-linux-initramfs.sh`) contains `paca-init`, the
-  agent and, in the network variant, `paca-net`; neither contains busybox. OCI
-  rootfs images are pulled by the user and are not Paca's distribution.
+- **Historical spike initramfs:** the removed S0 harness used a static
+  busybox (GPL-2.0). The product initramfs (`Scripts/build-linux-initramfs.sh`)
+  contains `paca-init`, the agent and, in the network variant, `paca-net`;
+  neither contains busybox. OCI rootfs images are pulled by the user and are
+  not Paca's distribution.
 - **QEMU fallback:** invoke a host-installed QEMU, or treat a bundled QEMU as a
   GPL-2.0 distribution with the corresponding source obligations.
 - **Paca itself:** the repository has no top-level `LICENSE` file yet. Choose

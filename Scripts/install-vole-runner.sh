@@ -15,7 +15,12 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 VOLE_BIN=${VOLE_BIN:-$(command -v vole 2>/dev/null || true)}
-PACA_BIN=${PACA_BIN:-$ROOT/.build/paca-go}
+if [ -z "${PACA_BIN:-}" ]; then
+  PACA_BIN=$(command -v paca 2>/dev/null || true)
+  if [ -z "$PACA_BIN" ] && [ -x "$ROOT/.build/paca-go" ]; then
+    PACA_BIN=$ROOT/.build/paca-go
+  fi
+fi
 PACA_HOME=${PACA_HOME:-$HOME/.paca}
 VOLE_REMOTE=${VOLE_REMOTE:-ssh://git@rodent.software}
 VOLE_REPOS=${VOLE_REPOS:-paca}
@@ -29,7 +34,7 @@ LABEL=${LABEL:-software.rodent.vole-runner}
 die() { echo "install-vole-runner: $*" >&2; exit 1; }
 
 [ -n "$VOLE_BIN" ] && [ -x "$VOLE_BIN" ] || die "vole is not on PATH; set VOLE_BIN"
-[ -x "$PACA_BIN" ] || die "paca is not executable at $PACA_BIN; run Scripts/build-agents.sh"
+[ -x "$PACA_BIN" ] || die "paca is not installed; install it or run Scripts/build-agents.sh"
 [ "$VOLE_JOBS" -ge 1 ] 2>/dev/null || die "VOLE_JOBS must be at least 1"
 [ -r "$KNOWN_HOSTS" ] || die "missing $KNOWN_HOSTS; populate it with ssh-keyscan"
 [ -f "$PACA_HOME/vms/tahoe-base/agent.json" ] || \

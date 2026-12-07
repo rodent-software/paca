@@ -165,7 +165,7 @@ On top of the Paca artifact contract, Paca implements a mapping of the runc verb
 `ps <id>` (runc-style `--root` relocates run state; images stay in `--home`). It is a macOS
 translation (rootfs is a virtiofs mount, no namespaces/cgroups), documented in
 [docs/runtime-spec.md](docs/runtime-spec.md) and exercised by
-[Examples/oci-caller/paca-smoke.py](Examples/oci-caller/paca-smoke.py). Vole does
+[Examples/runc-caller/paca-smoke.py](Examples/runc-caller/paca-smoke.py). Vole does
 not use this surface — its seam is `ci/execute.Executor` — so the runc verbs are a
 compatibility extra and are not extended for Vole.
 

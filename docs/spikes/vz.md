@@ -1,5 +1,8 @@
 # Go/VZ spike (S2)
 
+> Historical note: the spike harness (`spike/vz` and `Scripts/spike-vz.sh`) was
+> removed after its decisions landed. The commands below are reproduction notes
+> for the original measurements; the product path is the `paca` runtime.
 Status: **passes on this Mac** (`MacBookPro18,1`, M1 Pro, macOS 26.6.2).
 
 The spike is `spike/vz`, built and signed by `Scripts/spike-vz.sh`. It boots a

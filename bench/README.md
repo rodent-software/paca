@@ -13,5 +13,5 @@ describe:
   [docs/vole-macos.md](../docs/vole-macos.md)
 
 A Go benchmark harness that runs the budget on a pinned host and fails
-regressions is still to be added. `paca.entitlements` remains here because the
-macOS VZ build and spike use it for ad-hoc signing.
+regressions is still to be added. The macOS entitlements file moved to
+`packaging/macos.entitlements`; the VZ release build uses it for ad-hoc signing.

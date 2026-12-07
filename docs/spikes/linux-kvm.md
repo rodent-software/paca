@@ -1,5 +1,9 @@
 # S0 spike: the Linux VMM
 
+> Historical note: the spike harness (`spike/`, `Scripts/spike-*` and the TPM
+> validation guest) was removed after its decisions landed. The commands below
+> are reproduction notes for the original measurements; the product path is
+> `paca run` and the current build scripts under `Scripts/`.
 Status: **S0 is met**. All three engines are measured, Cloud Hypervisor is
 chosen and QEMU is the compatibility fallback, and the CH vTPM and
 snapshot/restore paths have been exercised. This is not the parity claim: it is
