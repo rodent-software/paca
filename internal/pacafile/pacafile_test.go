@@ -173,3 +173,46 @@ spec:
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestFloatingBasePolicy(t *testing.T) {
+	pinned, err := Parse([]byte(validLinux))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := Resolve(pinned, "linux", "amd64"); err != nil {
+		t.Fatal(err)
+	} else if plan.FloatingBase {
+		t.Fatal("pinned base was reported as floating")
+	}
+
+	floatingText := strings.Replace(validLinux,
+		"paca://forge.example.com/base/alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		"paca://forge.example.com/base/alpine:latest", 1)
+	floating, err := Parse([]byte(floatingText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(floating, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "not digest-pinned") {
+		t.Fatalf("error = %v", err)
+	}
+	plan, err := ResolveWithOptions(floating, "linux", "amd64", ResolveOptions{AllowFloating: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.FloatingBase {
+		t.Fatal("floating base was not reported")
+	}
+
+	for _, base := range []string{"paca://forge.example.com/base/alpine", "file:///var/lib/paca/base"} {
+		text := strings.Replace(validLinux,
+			"paca://forge.example.com/base/alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+			base, 1)
+		file, err := Parse([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Resolve(file, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "not digest-pinned") {
+			t.Fatalf("%s: error = %v", base, err)
+		}
+	}
+}

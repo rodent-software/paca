@@ -131,10 +131,18 @@ type Output struct {
 
 // Plan is a validated Pacafile resolved for the current host.
 type Plan struct {
-	File     File
-	Backend  string
-	HostOS   string
-	HostArch string
+	File         File
+	Backend      string
+	HostOS       string
+	HostArch     string
+	FloatingBase bool
+}
+
+// ResolveOptions control how a Pacafile is resolved.
+type ResolveOptions struct {
+	// AllowFloating permits a mutable tag or path as the base image. It is for
+	// local development only; normal builds require a digest-pinned base.
+	AllowFloating bool
 }
 
 // Load reads and validates one Pacafile.
@@ -324,11 +332,26 @@ func validateStep(file File, index int, step Step, secretIDs, cacheIDs map[strin
 }
 
 // Resolve validates that the host can build this definition and returns a plan.
+// A mutable base reference is rejected; use ResolveWithOptions to opt in to a
+// development build.
 func Resolve(file File, hostOS, hostArch string) (Plan, error) {
+	return ResolveWithOptions(file, hostOS, hostArch, ResolveOptions{})
+}
+
+// ResolveWithOptions validates and resolves a Pacafile with explicit policy.
+func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptions) (Plan, error) {
 	if err := Validate(file); err != nil {
 		return Plan{}, err
 	}
-	plan := Plan{File: file, HostOS: hostOS, HostArch: hostArch}
+	from, err := artifact.ParseReference(file.Spec.From.Image)
+	if err != nil {
+		return Plan{}, fmt.Errorf("spec.from.image: %w", err)
+	}
+	floating := from.Digest == ""
+	if floating && !options.AllowFloating {
+		return Plan{}, fmt.Errorf("spec.from.image %q is not digest-pinned; use @sha256:... or pass --allow-floating for a development build", file.Spec.From.Image)
+	}
+	plan := Plan{File: file, HostOS: hostOS, HostArch: hostArch, FloatingBase: floating}
 	switch file.Spec.Platform.OS {
 	case "linux":
 		plan.Backend = "linux-rootfs"

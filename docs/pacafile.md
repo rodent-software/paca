@@ -55,6 +55,10 @@ multi-target matrix is a later extension.
 ## Rules
 
 - `from.image` must use `paca://` or `file://`. OCI references are rejected.
+- `from.image` must be pinned by digest (`@sha256:...`) for a normal build.
+  A mutable tag or path is rejected unless `--allow-floating` is passed; Paca
+  warns, and the resolved base digest is still written to `Pacafile.lock`.
+  Use `--allow-floating` for development only.
 - The base must be a Paca artifact. A macOS or Windows base must already be
   prepared with Paca's agent.
 - `run` needs a shell at the step or build level. Paca does not translate one
@@ -77,10 +81,13 @@ paca build -f Pacafile --check
 paca build -f Pacafile --print-plan
 paca build -f Pacafile -t paca://forge.example.com/images/macos:latest
 paca build -f Pacafile --no-cache
+paca build -f Pacafile --allow-floating   # development only
 ```
 
 `--check` validates without starting a VM. `--print-plan` shows the host
-backend, base, steps and output. A Linux build runs a writable rootfs VM,
+backend, base, steps and output. `--allow-floating` permits a tag or path base
+for development and prints a warning; release builds should use a digest. A
+Linux build runs a writable rootfs VM,
 executes the steps through the agent, and saves the result as a Paca artifact.
 A macOS build boots a clone of the prepared base, provisions it, commits the
 disk/NVRAM, and saves the result. Windows build execution is still blocked on
@@ -155,5 +162,7 @@ paca image save ci-macos --to paca://forge.example.com/images/ci-macos:latest
 paca image pull paca://forge.example.com/images/ci-macos:latest --name ci-macos
 ```
 
-A Vole-backed store will implement the same interface. There is no OCI
-registry, Docker/Podman image compatibility or Tart media type support.
+Tags remain useful for `output.ref`, `paca image save`, `paca image pull` and
+`paca run`; they are aliases, not reproducible build inputs. A Vole-backed
+store will implement the same interface. There is no OCI registry,
+Docker/Podman image compatibility or Tart media type support.
