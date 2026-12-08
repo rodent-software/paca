@@ -1,11 +1,15 @@
 ---
 title: "Commit live Linux rootfs runs"
-state: open
+state: merged
 author: keenan
 base: main
 head: c024c3e367b63a93204efdf35a87156c67c27790
 head_ref: commit-rootfs
 created: 2026-12-08T18:18:13Z
+merged_base: 3a8ad9469ce172fbd6b9c90c0370458eae80ee95
+merged_head: c024c3e367b63a93204efdf35a87156c67c27790
+merged_by: keenan
+merged_at: 2026-12-08T18:45:09Z
 ---
 Move the rootfs import helpers out of Vole and into Paca, where the image model lives.
 
