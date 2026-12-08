@@ -96,6 +96,7 @@ with the OS.
 | Run and build Linux microVMs | [Scope and measurements](docs/scope.md); the commands are below |
 | Run macOS jobs from Vole | [macOS jobs with Paca](docs/vole-macos.md) |
 | Write a Pacafile | [Pacafile reference](docs/pacafile.md) |
+| Use or rebuild the base images | [Base images](images/README.md) |
 | Understand the image format | [Artifact contract](docs/artifacts.md) |
 | Use the runc-compatible surface | [Runtime spec](docs/runtime-spec.md) |
 | Configure signing and secrets | [Signing](docs/signing.md) |
