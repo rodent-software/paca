@@ -124,13 +124,12 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 			}
 		}
 		if options.RootfsTar != "" {
-			data, err := os.ReadFile(options.RootfsTar)
-			if err != nil {
+			if err := rootfsImportError("tar", extractRootfsFile(options.RootfsTar, rootfs)); err != nil {
 				return Image{}, err
 			}
-			if err := extractLayer(data, rootfs); err != nil {
-				return Image{}, fmt.Errorf("import rootfs tar: %w", err)
-			}
+		}
+		if err := ensureRootfsDirs(rootfs); err != nil {
+			return Image{}, err
 		}
 	} else {
 		name := "disk.img"
@@ -192,7 +191,10 @@ func copyTree(source, destination string) error {
 		target := filepath.Join(destination, relative)
 		switch {
 		case info.IsDir():
-			return os.MkdirAll(target, info.Mode().Perm())
+			if err := os.MkdirAll(target, info.Mode().Perm()); err != nil {
+				return err
+			}
+			return copyTreeModes(target, info)
 		case info.Mode()&os.ModeSymlink != 0:
 			link, err := os.Readlink(current)
 			if err != nil {
@@ -200,7 +202,10 @@ func copyTree(source, destination string) error {
 			}
 			return os.Symlink(link, target)
 		case info.Mode().IsRegular():
-			return copyFile(current, target)
+			if err := copyFile(current, target); err != nil {
+				return err
+			}
+			return copyTreeModes(target, info)
 		default:
 			return fmt.Errorf("%s: unsupported file type", current)
 		}

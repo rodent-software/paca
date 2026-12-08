@@ -167,10 +167,13 @@ firmware, kernel and userland, so the fast path is:
   interactive path;
 - copy-in/copy-out over the agent, or opt-in shares, for the job tree.
 
-`image prepare` and `image commit` stay backend-specific. The Paca artifact
-envelope is portable; the disk payload is platform-specific. A `linux/arm64`
-rootfs payload runs on arm64 KVM and VZ hosts, a macOS disk payload is VZ-only,
-and an architecture mismatch or a Windows image is refused before boot.
+`image prepare` and `image commit` stay backend-specific. A live Linux rootfs
+run can be committed without a host-visible root: Paca exports the merged tree
+through the guest agent, so a `--rootfs disk` or memory run commits the same way
+a `--rootfs copy` run does. The Paca artifact envelope is portable; the disk
+payload is platform-specific. A `linux/arm64` rootfs payload runs on arm64 KVM
+and VZ hosts, a macOS disk payload is VZ-only, and an architecture mismatch or a
+Windows image is refused before boot.
 
 ## Architecture consequences
 
