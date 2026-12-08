@@ -1,0 +1,30 @@
+# The licenses this project can ship, and why each one is acceptable.
+#
+# `vole workflow run verify` builds a bill of materials and checks every Go
+# module the host binary links against this list; a module carrying a license
+# that is not here fails the push, and the release run checks again before it
+# builds anything, because a tag can point at a commit that never passed a push.
+# See scripts/check-licenses.py.
+#
+# Adding an entry is a deliberate, reviewed edit. It is a statement that the
+# project may distribute that code, so write the reason and not only the
+# identifier.
+#
+# The standard library is not listed. It ships with the toolchain, and the
+# toolchain's license is not a dependency this project chose.
+
+[modules]
+
+# Permissive: keep the copyright notice, no other conditions.
+MIT = "permissive; go-cidr and logrus"
+
+# Permissive: keep the notice, and do not use the author's name to endorse.
+"BSD-3-Clause" = "permissive; gopacket, dhcp, dns, lz4, uio, x/time"
+
+# Permissive: keep the notice, state changes, and no endorsement claim.
+"Apache-2.0" = "permissive; gvisor-tap-vsock, gVisor, btree, tcpproxy, yaml.v3, and this project's own license"
+
+# The detector's name for the wording the golang.org/x modules use. The file is a
+# three-clause BSD text (source, binary, no endorsement), which is why the modules
+# arrive under a different identifier than the rest of the BSD-3-Clause graph.
+"BSD-Source-Code" = "permissive; the golang.org/x modules written in the three-clause BSD text"

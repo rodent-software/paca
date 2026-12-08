@@ -1,0 +1,30 @@
+# The Linux image a release build runs in. Pinned so a tag built twice builds
+# the same way: the image names Go 1.27.4, which is the release toolchain
+# (go.mod's go directive is the older 1.26.0 minimum), and the digest pins the
+# base image, so a rebuild cannot pick up a different compiler. nfpm and the scanners are fetched at pinned versions by the steps,
+# which is also what makes `vole workflow run release` work locally.
+#
+# dpkg-dev and createrepo-c write the apt and yum metadata;
+# pacman-package-manager and libarchive-tools provide repo-add and bsdtar for
+# the per-architecture pacman databases; rpm-common and rpm supply the rpmrc
+# librpm reads and rpmsign; gnupg signs the packages, the repository metadata,
+# and SHA256SUMS. python3 runs the license gate, which reads the bill of
+# materials the release builds: a tag can point at a commit that never passed a
+# push.
+version: 1
+from: golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
+env:
+  # Paca's host binary is pure Go on Linux, so cgo stays off and both
+  # architectures cross-compile from this one amd64 image. The macOS host is
+  # built on a macOS runner because Virtualization.framework is cgo.
+  CGO_ENABLED: "0"
+  # Opt in to the runner's cache mount, so a tag build reuses what CI already
+  # downloaded and compiled.
+  GOMODCACHE: "/cache/go-mod"
+  GOCACHE: "/cache/go-build"
+run:
+  - apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl python3 dpkg-dev createrepo-c pacman-package-manager makepkg libarchive-tools zstd rpm-common rpm gnupg && rm -rf /var/lib/apt/lists/*
+  # The tests spawn git, which is happy without a passwd entry; the ci user is
+  # here for the same reason Vole's image has one, so a host uid 1000 can write
+  # the bind-mounted checkout and tools that call getpwuid() find a name.
+  - useradd --uid 1000 --create-home --shell /bin/sh ci

@@ -91,6 +91,8 @@ with the OS.
 
 | You want to | Read |
 |---|---|
+| Install a release | [Install](docs/install.md); apt, dnf, pacman, and the macOS installer |
+| Cut a release | [Releasing](RELEASING.md); packages, repositories, signatures, and the SBOM |
 | Run and build Linux microVMs | [Scope and measurements](docs/scope.md); the commands are below |
 | Run macOS jobs from Vole | [macOS jobs with Paca](docs/vole-macos.md) |
 | Write a Pacafile | [Pacafile reference](docs/pacafile.md) |
@@ -98,6 +100,14 @@ with the OS.
 | Use the runc-compatible surface | [Runtime spec](docs/runtime-spec.md) |
 | Configure signing and secrets | [Signing](docs/signing.md) |
 | Check the platform matrix and budget | [Scope](docs/scope.md) |
+
+The release is available as apt, dnf, and pacman packages, and as a macOS
+installer:
+
+```sh
+curl -fsSL https://rodent.software/paca/install.sh | sudo sh   # Linux
+curl -fsSL https://rodent.software/paca/install.sh | sh        # macOS
+```
 
 For the Linux path from a checkout:
 

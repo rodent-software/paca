@@ -1,0 +1,77 @@
+#!/bin/sh
+# Build the binaries a release attaches, with the guest agents embedded.
+#
+#   scripts/build-release.sh 0.1.0
+#   VERSION=0.1.0 OUT=dist scripts/build-release.sh
+#
+# The host binary embeds the four guest agents, so they are built first into
+# internal/agentbin/bin, where //go:embed finds them. Every binary is built with
+# -trimpath and an empty build id, and the host carries the release version, so
+# the same tag rebuilds byte for byte.
+#
+# Linux and Windows cross-compile with cgo off. The macOS host cannot: its
+# Virtualization.framework bridge is cgo, and the Go toolchain needs the macOS
+# SDK. This script therefore builds the Darwin binary only when it runs on
+# Darwin, which is what the release workflow's macOS job is for. It ad-hoc signs
+# the result with the entitlements Virtualization.framework requires.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+version=${1:-${VERSION:-}}
+if [ -z "$version" ]; then
+	version=$(git describe --tags --exact-match 2>/dev/null || true)
+	version=${version#v}
+fi
+if [ -z "$version" ]; then
+	echo "build-release: no version; pass one or check out a tag" >&2
+	exit 2
+fi
+out=${2:-${OUT:-dist}}
+# A local run reuses the working tree, so an old package or binary in the same
+# directory would otherwise land in SHA256SUMS. KEEP_DIST=1 opts out.
+if [ "${KEEP_DIST:-0}" != 1 ]; then
+	rm -rf "$out"
+fi
+mkdir -p "$out" internal/agentbin/bin
+
+build_agent() { # os arch name
+	CGO_ENABLED=0 GOOS=$1 GOARCH=$2 \
+		go build -trimpath -ldflags '-s -w -buildid=' \
+		-o "internal/agentbin/bin/$3" ./cmd/paca-agent
+}
+
+echo "building guest agents"
+build_agent darwin arm64 paca-agent-darwin-arm64
+build_agent windows amd64 paca-agent-windows-amd64.exe
+build_agent linux amd64 paca-agent-linux-amd64
+build_agent linux arm64 paca-agent-linux-arm64
+
+host_ldflags="-s -w -buildid= -X main.version=$version"
+case "$(uname -s)" in
+Linux)
+	for arch in amd64 arm64; do
+		echo "building paca-linux-$arch"
+		CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+			go build -trimpath -tags paca_embedded_agents -ldflags "$host_ldflags" \
+			-o "$out/paca-linux-$arch" ./cmd/paca
+	done
+	;;
+Darwin)
+	echo "building paca-darwin-arm64"
+	CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
+		go build -trimpath -tags paca_embedded_agents -ldflags "$host_ldflags" \
+		-o "$out/paca-darwin-arm64" ./cmd/paca
+	# Virtualization.framework refuses a host without the entitlements below.
+	codesign --force --sign - --entitlements packaging/macos.entitlements \
+		"$out/paca-darwin-arm64" >/dev/null
+	codesign --verify --strict "$out/paca-darwin-arm64"
+	;;
+*)
+	echo "build-release: unsupported host $(uname -s); run on Linux or macOS" >&2
+	exit 2
+	;;
+esac
+
+ls -l "$out"

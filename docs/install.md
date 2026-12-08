@@ -1,0 +1,145 @@
+# Install Paca
+
+Paca is one executable. It has no daemon, no root requirement of its own, and no
+state outside `~/.paca` unless you point it elsewhere. The release installs the
+host binary and its notices; the Linux guest assets are a separate concern,
+described at the end of this page.
+
+| Host | Install |
+|---|---|
+| Debian, Ubuntu, Fedora, RHEL, Rocky, AlmaLinux, Arch Linux | the packages and repositories below |
+| macOS on Apple silicon | [the install script](#install-on-macos) |
+| Windows | not part of the first alpha |
+
+## Linux package repositories
+
+The one-command installer detects the distribution, installs the release key and
+a package source, and hands the install to apt, dnf, or pacman:
+
+```sh
+curl -fsSL https://rodent.software/paca/install.sh | sudo sh
+```
+
+It follows the `stable` channel. To pin a release, or to write the repository
+without installing:
+
+```sh
+curl -fsSL https://rodent.software/paca/install.sh | sudo sh -s -- --version v0.1.0
+curl -fsSL https://rodent.software/paca/install.sh | sudo sh -s -- --repo-only
+```
+
+The script supports `--dry-run`, and `--root <dir>` writes below a directory
+instead of `/` for image builds and tests.
+
+### Add the repository by hand
+
+The release publishes three repository trees on every tag. A channel gives one
+URL that follows the current stable release:
+`https://rodent.software/paca/channels/stable/`.
+
+Debian and Ubuntu:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+curl -fsSL https://rodent.software/paca/channels/stable/paca-release-key.asc |
+  sudo gpg --dearmor -o /etc/apt/keyrings/paca.gpg
+echo 'deb [signed-by=/etc/apt/keyrings/paca.gpg] https://rodent.software/paca/channels/stable/apt ./' |
+  sudo tee /etc/apt/sources.list.d/paca.list
+sudo apt-get update
+sudo apt-get install paca
+```
+
+Fedora, RHEL, Rocky, and AlmaLinux:
+
+```sh
+sudo curl -fsSL https://rodent.software/paca/channels/stable/paca-release-key.asc \
+  -o /etc/pki/rpm-gpg/RPM-GPG-KEY-paca
+sudo tee /etc/yum.repos.d/paca.repo >/dev/null <<'REPO'
+[paca]
+name=Paca
+baseurl=https://rodent.software/paca/channels/stable/yum/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-paca
+REPO
+sudo rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-paca
+sudo dnf install paca
+```
+
+Arch Linux:
+
+```sh
+curl -fsSL https://rodent.software/paca/channels/stable/paca-release-key.asc |
+  sudo pacman-key --add -
+sudo pacman-key --lsign-key 88564583FA9FBC7CACC6E43BC4F6301BC51CCBA8
+sudo tee -a /etc/pacman.conf >/dev/null <<'CONF'
+
+[paca]
+Server = https://rodent.software/paca/channels/stable/pacman/$arch
+SigLevel = Required DatabaseRequired
+CONF
+sudo pacman -Syu paca
+```
+
+The key fingerprint is also published as
+`paca-release-key.fingerprint` on the release page and is committed at
+`packaging/keys/paca-release.asc`. Compare it before trusting a key served over
+the network.
+
+## Install on macOS
+
+macOS has no package manager to hand the work to, so the script checks the
+release binary against the Darwin checksum list and installs it itself:
+
+```sh
+curl -fsSL https://rodent.software/paca/channels/stable/install.sh | sh
+```
+
+Running as root installs into `/usr/local/bin`; otherwise the binary goes into
+`~/.local/bin`. Paca's macOS runtime is a Virtualization.framework bridge built
+for Apple silicon, and no Intel macOS binary is published.
+
+If Homebrew already owns a `paca` installation, the script leaves it alone and
+tells you to upgrade with Homebrew. A tap formula is a separate repository; see
+[RELEASING.md](../RELEASING.md#homebrew) for the bump flow once it exists.
+
+## Verify a direct download
+
+Every release attaches binaries and packages, plus `SHA256SUMS` and its detached
+signature `SHA256SUMS.asc`. The macOS binary is built on a macOS runner in a
+second job, so it has its own `SHA256SUMS.darwin` instead; it is not covered by
+`SHA256SUMS`.
+
+```sh
+base=https://rodent.software/paca/releases/v0.1.0/artifacts
+curl -fsSLO "$base/SHA256SUMS"
+curl -fsSLO "$base/SHA256SUMS.asc"
+curl -fsSLO "$base/paca-release-key.asc"
+gpg --import paca-release-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+On macOS, replace `SHA256SUMS` with `SHA256SUMS.darwin`; that list is not
+GPG-signed, so the package-manager path above is the authenticated install.
+
+A binary or package that does not match a line in the list was not built by the
+release.
+
+## Linux guest assets
+
+The package installs the host runtime. A Linux microVM also needs a guest
+kernel, initramfs, scratch disk, Cloud Hypervisor, and virtiofsd. Those are
+host-provided today; they are not part of the package because their licenses and
+the Cloud Hypervisor bundle still need the review recorded in
+[licensing.md](licensing.md). From a checkout, build and install them with:
+
+```sh
+scripts/build-agents.sh
+scripts/build-linux-guest.sh
+scripts/install-linux-assets.sh
+```
+
+`virtiofsd` comes from the host package (`/usr/libexec/virtiofsd` on many
+distributions). macOS uses the Virtualization.framework that ships with the OS.

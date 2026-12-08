@@ -1,0 +1,253 @@
+# Releasing Paca
+
+This maintainer guide describes how Paca's binaries, packages, package
+repositories, signatures, checksums, and SBOM are produced. For installing a
+release, see [docs/install.md](docs/install.md).
+
+## How a release is built
+
+The trigger is an annotated `v*` tag. `.vole/workflows/release.yaml` runs two
+jobs because Paca has two build environments:
+
+- **Linux** (`release`) builds the Linux host binaries with the four guest agents
+  embedded, builds `.deb`, `.rpm`, and Arch packages for amd64 and arm64, signs
+  the RPM and Arch packages, writes the apt, yum, and pacman repository trees,
+  signs that metadata, attaches the installer, generates a CycloneDX SBOM, and
+  writes and signs `SHA256SUMS`.
+- **macOS** (`macos`) runs on an Apple silicon runner in a prepared guest. The
+  Darwin host is a cgo bridge to Virtualization.framework, so it needs the macOS
+  SDK and cannot be cross-compiled on Linux. This job builds
+  `paca-darwin-arm64`, ad-hoc signs it with `packaging/macos.entitlements`, and
+  writes `SHA256SUMS.darwin`.
+
+Vole has no job graph and no shared artifacts between jobs, so the Linux job
+cannot fold the Darwin binary into its `SHA256SUMS`. The release therefore has
+two checksum lists: `SHA256SUMS` for everything built on Linux, and
+`SHA256SUMS.darwin` for the macOS binary. `install.sh` reads the Darwin list on
+macOS, and the Homebrew formula pins the binary's checksum in Git.
+
+The release job requires bridge networking to download Go modules and pinned
+build tools, and the `RELEASE_GPG_KEY` repository secret. The macOS job needs a
+runner labelled `macos` with the prepared `tahoe-base` image available; its
+first step installs the pinned Go toolchain into that guest.
+
+Reproduce the Linux half from a tagged checkout:
+
+```sh
+git switch --detach v0.1.0
+vole workflow run release -j release
+```
+
+A local run checks the build in the defined container but does not publish
+artifacts. It reads `RELEASE_GPG_KEY` from the instance like a runner does; when
+the secret is not available it leaves the tree unsigned and says so. A pushed tag
+without the secret fails rather than publishing an unsigned release. The version
+comes from `git describe --tags --exact-match`; an untagged checkout stops before
+building. Build outputs use the tag commit time to support byte-for-byte
+reproduction.
+
+To exercise the package, repository, and signature path by hand after building
+the binaries and packages:
+
+```sh
+epoch="$(git log -1 --format=%ct)"
+python3 scripts/sign-release.py packages --dist dist --epoch "$epoch"
+python3 scripts/build-package-repos.py --dist dist --version 0.1.0 --epoch "$epoch"
+python3 scripts/sign-release.py repositories --dist dist --epoch "$epoch"
+( cd dist && find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.asc \
+    -printf '%P\0' | sort -z | xargs -0 sha256sum > SHA256SUMS )
+python3 scripts/sign-release.py sums --dist dist --epoch "$epoch"
+```
+
+`sign-release.py` reads the armored private key from `RELEASE_GPG_KEY`, or from
+`--key-file` for a local test. It needs GnuPG and `rpm`/`rpmsign`;
+`build-package-repos.py` needs `dpkg-scanpackages` from dpkg-dev, `createrepo_c`
+from createrepo-c, and `repo-add` from pacman-package-manager. Both release images
+carry them.
+
+## The release key
+
+The private key is a repository secret named `RELEASE_GPG_KEY`. The public half
+is committed at `packaging/keys/paca-release.asc`; the signing script refuses to
+sign when that file is missing or does not match the secret's fingerprint. That
+check makes a stale or uncommitted key a failure instead of a release that
+verifies against nothing.
+
+This repository's first release key was generated with this recipe. Rotate it
+with the same commands and replace the secret in the same change:
+
+```sh
+export GNUPGHOME="$(mktemp -d)"
+chmod 700 "$GNUPGHOME"
+gpg --batch --passphrase '' --quick-generate-key \
+  'Paca Release <release@rodent.software>' rsa4096 sign 5y
+gpg --batch --armor --export > paca-release.asc
+gpg --batch --armor --export-secret-keys > paca-release.private.asc
+gpg --list-keys --with-fingerprint
+```
+
+Store the private key on the instance, where a job reads it through the secret
+named in its workflow:
+
+```sh
+vole secret set paca RELEASE_GPG_KEY --from-file paca-release.private.asc
+```
+
+Keep an offline copy; `vole secret get paca RELEASE_GPG_KEY` can read the stored
+copy as a maintainer, but a single copy is not a backup. Remove the temporary
+file and GnuPG home afterwards, then commit the public half:
+
+```sh
+shred -u paca-release.private.asc
+rm -rf "$GNUPGHOME"
+install -D -m 0644 paca-release.asc packaging/keys/paca-release.asc
+```
+
+The key has no passphrase. The secret store is the only protection a build job
+can use, and a passphrase stored in the same instance would be delivered to the
+same job, so it would protect nothing against a compromised runner or instance.
+Anyone who can control a trusted runner or read this repository's secrets can
+sign a release; that is the same trust the rest of CI already requires.
+
+Rotation is a change of its own: generate a new key, commit its public half in
+the same change that replaces the secret, update `PACA_KEY_SHA256` and
+`PACA_KEY_FPR` in `packaging/install.sh`, and tell clients to replace their
+keyring. A release rebuilt from an old tag after a rotation carries the new
+signature, not the old one. The key recipe expires after five years; sign before
+then, and rotate before expiry. An expired key fails in the signing script rather
+than producing a release that clients reject.
+
+## Release contents and SBOM
+
+A Paca release includes:
+
+- `paca-linux-amd64` and `paca-linux-arm64`, with the Darwin, Windows, and Linux
+  guest agents embedded;
+- `paca-darwin-arm64`, built and ad-hoc signed on the macOS runner;
+- `install.sh`, the one-command installer;
+- Debian, RPM, and Arch packages for both architectures, at the release root;
+- `apt/` — a flat Debian repository: the packages, `Packages`,
+  `Packages.gz`, `Release`, `InRelease`, and `Release.gpg`;
+- `apt/paca.gpg` — the public key as a binary keyring for `signed-by=`;
+- `yum/` — an RPM repository: the packages, `repodata/`, and
+  `repodata/repomd.xml.asc`;
+- `yum/RPM-GPG-KEY-paca` — the public key for `rpm --import`;
+- `pacman/x86_64/` and `pacman/aarch64/` — one Arch repository per
+  architecture: the package, its `.sig`, `paca.db`, `paca.files`, and the two
+  database signatures;
+- `paca-release-key.asc` and `paca-release-key.fingerprint` at the release root;
+- `paca-<version>.sbom.cdx.json` in CycloneDX JSON;
+- `SHA256SUMS` and its detached signature `SHA256SUMS.asc`, covering everything
+  above;
+- `SHA256SUMS.darwin`, covering the macOS binary. It is not covered by
+  `SHA256SUMS` and is not GPG-signed because the macOS job does not install
+  GnuPG; the Homebrew formula pins its checksum in Git.
+
+A Windows package is intentionally absent until Paca's Hyper-V runtime exists.
+The tree still cross-builds for Windows in `verify` so the embedded Windows agent
+cannot rot.
+
+The SBOM lists linked Go modules, their versions and `go.sum` hashes, the Go
+toolchain, and detected license evidence. One SBOM covers both architectures and
+both operating systems, because they share a module graph.
+
+To regenerate the SBOM from a tag:
+
+```sh
+go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0 \
+  app -json -noserial -std -licenses -main cmd/paca -output SBOM.cdx.json .
+```
+
+## Reproducibility
+
+The release workflow replaces the SBOM tool's wall-clock timestamp with the tag
+commit time. The repository metadata is pinned the same way: `Release`,
+`Packages.gz`, and `repomd.xml` carry the tag commit time, and the copied packages
+get that mtime so createrepo_c records it as each package's file time.
+
+`repo-add` stamps pacman database entries with the clock, so
+`scripts/build-package-repos.py` rewrites `paca.db` and `paca.files` with the tag
+commit time, no owner names, sorted entries, and no gzip timestamp. Signing the
+packages before `repo-add` records the same `%PGPSIG%` in every build.
+
+Signatures are pinned too, as far as the tools allow. GnuPG and `rpmsign` are
+given the tag commit time through `--faked-system-time` (for `rpmsign`, through
+its `%_gpg_sign_cmd_extra_args` macro), so rebuilding one tag with the same key
+produces the same signed files. GnuPG refuses a signature time before the key
+was created, so the time used is the later of the tag commit time and the key's
+creation time.
+
+## Publish the package repositories
+
+Attaching the files is not enough for a package manager: the client needs a URL
+that keeps working across upgrades. Paca follows the `stable` channel. After the
+release workflow finishes, move it to the new tag:
+
+```sh
+vole release channel set stable v0.1.0 -m "Recommended for production"
+```
+
+While the channel names a release, that release cannot be edited. Pointing the
+channel at the next tag is both the publish step and what allows the old release
+to change. Clients then use:
+
+```text
+https://rodent.software/paca/channels/stable/apt
+https://rodent.software/paca/channels/stable/yum
+https://rodent.software/paca/channels/stable/pacman/$arch
+https://rodent.software/paca/channels/stable/paca-release-key.asc
+https://rodent.software/paca/channels/stable/install.sh
+```
+
+Apt verifies `InRelease` (or `Release` plus `Release.gpg`) and the hashes in it.
+Dnf verifies `repomd.xml.asc` and, with `gpgcheck=1`, each RPM. Pacman verifies
+`paca.db`/`paca.files` and each package's detached `.sig`.
+
+## Homebrew
+
+The tap at `https://rodent.software/homebrew-tap.git` holds formulae that install
+the same release binaries and verify them against pinned SHA-256 checksums. A
+`paca` formula does not exist yet. To add one:
+
+1. add `Formula/paca.rb` for `paca-darwin-arm64` (Apple silicon only), with a
+   `livecheck` block against `https://rodent.software/paca`;
+2. publish a release so the artifact and `SHA256SUMS.darwin` exist;
+3. run `scripts/autobump.sh paca v0.1.0` in the tap, review the diff, and commit.
+
+The bump script verifies every asset it names against the release's checksum
+list and refuses to write a checksum that does not match.
+
+## Package verification
+
+Branch CI (`.vole/workflows/verify.yaml`) does not build the packages, the
+repository metadata, or the signatures. Those are release-path steps, they are
+slow, and they only run on a tag. `scripts/check-install.sh` and
+`scripts/check-links.py` stay in verify because they are cheap checks of files a
+release consumes.
+
+To exercise the release path without publishing anything, run the Linux job
+against a tagged checkout:
+
+```sh
+git switch --detach v0.1.0
+vole workflow run release -j release
+```
+
+It runs the build in the release image and uploads nothing. With
+`RELEASE_GPG_KEY` available it signs; without it, it leaves the tree unsigned and
+says so. That is the manual smoke test for package, repository, signature, and
+unit errors before a tag is pushed. The macOS job has no local equivalent; run it
+on a macOS runner before publishing a tag that carries the Darwin binary.
+
+## macOS sign-off
+
+The macOS binary is ad-hoc signed so Virtualization.framework will start it, but
+it is not Developer ID signed or notarized. Before publishing a release that
+carries it, install it on an Apple silicon Mac with a fresh download and check:
+
+- `paca version` prints the release tag;
+- `paca create` boots a prepared macOS image and `paca exec` runs a command;
+- Gatekeeper's quarantine prompt behaves as documented, or the binary is
+  distributed through Homebrew, which does not quarantine it.
+
+Do not publish a Darwin binary that has not passed this check.

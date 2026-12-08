@@ -16,3 +16,6 @@ internal/agentbin/bin/
 testdata/macos-xcode/.xcode/
 /dist/
 .fseventsd/
+
+# Release key material never belongs in the tree.
+packaging/keys/*.private.asc

@@ -1,0 +1,21 @@
+# The image .vole/workflows/verify.yaml runs in. It carries the Go toolchain
+# (with gcc, so -race works), git and the ssh client, python3 for the link,
+# license, and installer checks, and gnupg so the installer check compares the
+# committed key's fingerprint.
+#
+# The toolchain is Go 1.27.4, the one the release uses (go.mod's go directive is
+# the older 1.26.0 minimum), and the base image is pinned by digest so the
+# compiler and scanner that pass a push are the ones the release is built with. Bump both together, and bump the govulncheck version in
+# the workflows when the scanner moves.
+#
+# The ci user exists for tools that call getpwuid(); the container runs as the
+# host's uid so the bind-mounted working tree stays writable.
+version: 1
+from: golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
+env:
+  CGO_ENABLED: "0"
+  GOMODCACHE: "/cache/go-mod"
+  GOCACHE: "/cache/go-build"
+run:
+  - apt-get update && apt-get install -y --no-install-recommends git openssh-client python3 gnupg ca-certificates && rm -rf /var/lib/apt/lists/*
+  - useradd --uid 1000 --create-home --shell /bin/sh ci

@@ -1,0 +1,92 @@
+# Everything that must pass before a push to a branch: formatting, vet, build,
+# cross-builds, reachable vulnerabilities, the license allowlist, the installer,
+# links, and the tests.
+#
+# This is the single entry point for CI and for people: `vole workflow run verify`
+# executes these same steps in your working tree.
+#
+# Building packages, repository metadata, and signatures is release-path work
+# and is deliberately not here: it is slow, and it only runs on a tag. A
+# maintainer checks it by running the release workflow against a tagged checkout
+# (`vole workflow run release`, which publishes nothing); see RELEASING.md.
+#
+# `go build` and the scanners fetch modules and tools, so the job declares
+# network: bridge. It is only leased to a runner started with
+# `--container-network bridge`.
+#
+# Every branch is in scope, including contributor branches, which only reach a
+# runner once a maintainer allows the exact tip.
+version: 1
+on:
+  push:
+    branches: ["*"]
+jobs:
+  verify:
+    image-file: verify
+    network: bridge
+    steps:
+      - name: format
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "unformatted files:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+      - name: vet
+        run: go vet ./...
+      - name: build
+        run: go build ./...
+      # The release builds the guest agents for Darwin, Windows, and both Linux
+      # architectures, and embeds them in the host binary. Building the same set
+      # here catches a platform mistake on the push rather than on the tag.
+      - name: release binaries
+        run: ./scripts/build-release.sh 0.0.0 "${TMPDIR:-/tmp}/paca-verify-dist"
+        timeout: 20m
+      # The Darwin host is cgo and cannot be built on Linux. The agent is pure
+      # Go, so at least the guest half of the Darwin path is compiled here; the
+      # release workflow's macOS job builds the host.
+      - name: macOS agent
+        run: |
+          set -eu
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o "${TMPDIR:-/tmp}/paca-agent-darwin-arm64" ./cmd/paca-agent
+      # Paca publishes no Windows package yet, but the tree has to keep building
+      # for the agent the host embeds. `go vet` type-checks the test files, which
+      # `go build` does not compile, so it catches a unix-only call before it
+      # becomes a port nobody can start.
+      - name: windows build
+        run: |
+          set -eu
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+        timeout: 10m
+      # A dependency this project may not distribute fails the push. The scanner
+      # is pinned so a local run and a pushed run reach the same answer.
+      # licenses.toml holds the allowlist; scripts/check-licenses.py explains what
+      # it checks.
+      - name: licenses
+        run: |
+          set -eu
+          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0 \
+            app -json -noserial -std -licenses -main cmd/paca -output "${TMPDIR:-/tmp}/paca-licenses.json" .
+          python3 scripts/check-licenses.py "${TMPDIR:-/tmp}/paca-licenses.json"
+        timeout: 15m
+      # A new reachable standard-library or dependency vulnerability fails the
+      # push. The scanner is pinned for the same reason nfpm is. It updates the
+      # vulnerability database from vuln.go.dev, so this step needs the network
+      # the header describes. A vulnerability the code cannot reach is reported
+      # and does not fail the build; only a reachable one is a finding.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        timeout: 15m
+      - name: install script
+        run: scripts/check-install.sh
+        timeout: 5m
+      - name: markdown links
+        run: python3 scripts/check-links.py
+      # The race runtime needs cgo even though the code under test does not; the
+      # image sets CGO_ENABLED=0 for every other step, so it is turned back on
+      # here.
+      - name: test
+        run: CGO_ENABLED=1 go test -race -count=1 ./...
+        timeout: 30m

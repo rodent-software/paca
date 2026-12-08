@@ -1,0 +1,248 @@
+# Builds the release binaries, packages them as .deb, .rpm, and Arch packages,
+# signs the RPM and Arch packages, writes the apt, yum, and pacman repositories
+# their clients read, signs that metadata, writes a bill of materials, attaches
+# the one-command installer, and publishes everything to the tag's release.
+#
+# A tag push is the trigger, so the release must be an annotated tag with notes
+# (git tag -a v0.1.0 -F notes.md). Every file below lands on that release page
+# through `release: true`; nothing is uploaded anywhere else.
+#
+# Signing reads RELEASE_GPG_KEY from the repository secrets. A pushed tag without
+# it fails rather than publishing an unsigned release; a local run without it
+# still checks the build and says so.
+#
+# The Linux job declares network: bridge because `go build` and the pinned tools
+# fetch modules. The image carries the packaging tools (see
+# .vole/images/release.yaml).
+#
+# The macOS host is a cgo bridge to Virtualization.framework, so it cannot be
+# built on Linux. The macos job runs on an Apple silicon runner, builds the
+# Darwin binary in a prepared guest, and publishes it beside a Darwin-specific
+# checksum list. Vole has no job graph and no shared artifacts, so the Linux job
+# cannot fold the Darwin binary into SHA256SUMS; install.sh and the Homebrew
+# formula read the Darwin list instead.
+version: 1
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  release:
+    image-file: release
+    network: bridge
+    secrets: [RELEASE_GPG_KEY]
+    steps:
+      # A tag can point at a commit that never passed branch CI. Fail before
+      # anything is built, because release files cannot be removed afterwards.
+      - name: test
+        run: go vet ./... && go test ./...
+        timeout: 30m
+      # The release gate. Branch CI checks the same thing, but a tag can point at
+      # a commit that never passed it, and a release cannot be recalled. The
+      # pinned scanner and the pinned build image mean the answer here is the answer
+      # the release was built with.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        timeout: 15m
+      - name: build binaries
+        run: |
+          set -eu
+          VERSION="$(git describe --tags --exact-match 2>/dev/null || true)"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then
+            echo "HEAD is not a tag; a release workflow runs on a tag" >&2
+            exit 1
+          fi
+          echo "building paca $VERSION"
+          ./scripts/build-release.sh "$VERSION"
+        timeout: 30m
+      - name: build .deb, .rpm, and Arch packages
+        run: |
+          set -eu
+          VERSION="$(git describe --tags --exact-match 2>/dev/null || true)"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then
+            echo "HEAD is not a tag; a release workflow runs on a tag" >&2
+            exit 1
+          fi
+          # Reproducible artifacts: the packages carry the tag's commit time and
+          # the binaries carry no build id, so the same tag rebuilds byte for
+          # byte.
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          # Arch's pkgver has no semver hyphen. POSIX sh has no ${var//-/}, and
+          # the step runs under /bin/sh.
+          arch_version="$(printf '%s' "$VERSION" | tr -d '-')"
+          for arch in amd64 arm64; do
+            # --packager takes one value, so it is asked once per format. Arch's
+            # pkgver has no semver hyphen: v0.1.0-rc1 becomes 0.1.0rc1-1.
+            for format in deb rpm archlinux; do
+              case "$format" in
+                archlinux) pkg_version="$arch_version" ;;
+                *) pkg_version="$VERSION" ;;
+              esac
+              ARCH="$arch" VERSION="$pkg_version" \
+                go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0 package -f packaging/nfpm.yaml -p "$format" -t dist
+            done
+          done
+          ls -l dist
+        timeout: 30m
+      # An RPM signature is part of the package, so it is added before the yum
+      # repository reads the packages: the repodata checksums and sizes must
+      # describe the signed bytes. apt does not check individual .deb files; its
+      # Release file, signed below, carries the hashes instead.
+      - name: sign packages
+        run: |
+          set -eu
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          python3 scripts/sign-release.py packages --dist dist \
+            --epoch "$SOURCE_DATE_EPOCH" --allow-missing-key
+        timeout: 15m
+      # apt needs a flat Debian repository (Packages, Packages.gz, Release) and
+      # dnf needs repodata/; the packages alone are downloads, not a package
+      # source. The tag's commit time is the clock for both trees, so the
+      # metadata rebuilds byte for byte with the packages. A channel then makes
+      # one stable URL: /<repo>/channels/stable/apt and
+      # /<repo>/channels/stable/yum.
+      - name: package repositories
+        run: |
+          set -eu
+          VERSION="$(git describe --tags --exact-match 2>/dev/null || true)"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then
+            echo "HEAD is not a tag; a release workflow runs on a tag" >&2
+            exit 1
+          fi
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          python3 scripts/build-package-repos.py --dist dist --version "$VERSION" --epoch "$SOURCE_DATE_EPOCH"
+        timeout: 10m
+      # The signatures over the apt and yum metadata, plus the public key beside
+      # them. apt checks InRelease (or Release.gpg) and dnf checks
+      # repomd.xml.asc, so these sign the metadata that names every package.
+      - name: sign repositories
+        run: |
+          set -eu
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          python3 scripts/sign-release.py repositories --dist dist \
+            --epoch "$SOURCE_DATE_EPOCH" --allow-missing-key
+        timeout: 10m
+      # The one-command installer is an artifact, not a web page: it lands in
+      # dist/ before the checksum step, so SHA256SUMS covers it and a channel URL
+      # serves it beside the repository. The check also pins its key constants to
+      # the public key this release publishes.
+      - name: install script
+        run: |
+          set -eu
+          install -m 0755 packaging/install.sh dist/install.sh
+          # The installer pins the committed key file. A local run without a key
+          # has no exported key to compare; the real release always does.
+          if [ -f dist/paca-release-key.asc ]; then
+            cmp dist/paca-release-key.asc packaging/keys/paca-release.asc
+          fi
+          scripts/check-install.sh
+        timeout: 5m
+      # What went into the build, for whoever is matching an advisory against
+      # what they downloaded. The tool is pinned for the same reason nfpm is: a
+      # local run and a release run name the same components. It reads the module
+      # graph, so it does not need a compiled binary.
+      - name: sbom
+        run: |
+          set -eu
+          VERSION="$(git describe --tags --exact-match 2>/dev/null || true)"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then
+            echo "HEAD is not a tag; a release workflow runs on a tag" >&2
+            exit 1
+          fi
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          out="dist/paca-$VERSION.sbom.cdx.json"
+          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0 \
+            app -json -noserial -std -licenses -main cmd/paca -output "$out" .
+          # The tool stamps the build clock into metadata.timestamp. The tag's
+          # commit time is what the rest of the release uses, so both builds of
+          # one tag produce the same file; nothing else in it comes from the
+          # clock.
+          stamp="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+          sed -i "s/\"timestamp\": \"[^\"]*\"/\"timestamp\": \"$stamp\"/" "$out"
+          # A substitution that matched nothing would leave the clock in the file.
+          grep -q "\"timestamp\": \"$stamp\"" "$out"
+          grep -q '"bomFormat": "CycloneDX"' "$out"
+          python3 scripts/check-licenses.py "$out"
+          ls -l "$out"
+        timeout: 20m
+      # Checksums last, so they cover every file attached beside them, including
+      # the bill of materials and both repository trees. Paths are printed
+      # without the leading ./ so SHA256SUMS reads the same from the release root
+      # and from a directory holding the files. SHA256SUMS.asc is written after
+      # this list and must not try to cover itself.
+      - name: checksums
+        run: |
+          set -eu
+          ( cd dist && find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.asc -printf '%P\0' | sort -z | xargs -0 sha256sum > SHA256SUMS )
+          cat dist/SHA256SUMS
+        timeout: 5m
+      # A direct download has no repository metadata to check, so the checksum
+      # list is signed too. This is what makes `gpg --verify SHA256SUMS.asc`
+      # meaningful for the package file and binary paths in the install docs.
+      - name: sign checksums
+        run: |
+          set -eu
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          python3 scripts/sign-release.py sums --dist dist \
+            --epoch "$SOURCE_DATE_EPOCH" --allow-missing-key
+        timeout: 5m
+    artifacts:
+      # A directory publishes its tree relative to itself, so this keeps the
+      # binaries, SBOM, and SHA256SUMS at the release root and puts the packages
+      # and metadata under apt/, yum/, and pacman/ where a channel URL can serve
+      # them.
+      - path: dist
+        release: true
+
+  macos:
+    # The Darwin host links Virtualization.framework through cgo. It is built
+    # where the SDK is: an Apple silicon runner, in the prepared tahoe-base
+    # guest, which has the Command Line Tools but not Go.
+    runs-on: [macos]
+    image: tahoe-base
+    network: bridge
+    env:
+      PATH: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - name: Go toolchain
+        run: |
+          set -eu
+          sudo=
+          [ "$(id -u)" -eq 0 ] || sudo=sudo
+          curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.4.darwin-arm64.tar.gz
+          $sudo rm -rf /usr/local/go
+          $sudo tar -C /usr/local -xzf /tmp/go.tar.gz
+          rm -f /tmp/go.tar.gz
+          $sudo ln -sf /usr/local/go/bin/go /usr/local/bin/go
+          $sudo ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+          go version
+        timeout: 10m
+      - name: build binaries
+        run: |
+          set -eu
+          VERSION="$(git describe --tags --exact-match 2>/dev/null || true)"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then
+            echo "HEAD is not a tag; a release workflow runs on a tag" >&2
+            exit 1
+          fi
+          echo "building paca $VERSION for darwin/arm64"
+          ./scripts/build-release.sh "$VERSION"
+        timeout: 30m
+      # The Linux job cannot see this file: Vole has no job graph and no shared
+      # artifacts. The Darwin list therefore stands beside the Linux SHA256SUMS,
+      # and install.sh and the Homebrew formula read it by name. It is not
+      # GPG-signed because this job does not install gnupg; the Homebrew formula
+      # pins the checksum in Git.
+      - name: checksums
+        run: |
+          set -eu
+          ( cd dist && shasum -a 256 paca-darwin-arm64 > SHA256SUMS.darwin )
+          cat dist/SHA256SUMS.darwin
+        timeout: 5m
+    artifacts:
+      - path: dist
+        release: true

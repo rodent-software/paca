@@ -1,0 +1,47 @@
+# nfpm builds the .deb, .rpm, and Arch packages from this file. The release
+# workflow renders it once per architecture, with VERSION and ARCH supplied.
+# Arch's pkgver cannot carry a semver hyphen, so the workflow passes 0.1.0rc2
+# where Debian and RPM receive 0.1.0-rc2:
+#
+#   ARCH=amd64 VERSION=0.1.0 nfpm package -f packaging/nfpm.yaml -p deb -t dist
+#
+# The package installs the host binary and its notices. The Linux guest kernel,
+# initramfs, scratch disk, Cloud Hypervisor, and virtiofsd are host-provided for
+# now; bundling them is a licensing and asset-release decision recorded in
+# docs/licensing.md.
+name: paca
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: "1"
+section: devel
+priority: optional
+maintainer: Keenan Nemetz <keenan.nemetz@gmail.com>
+vendor: Rodent Software
+homepage: https://rodent.software/paca
+license: Apache-2.0
+description: |
+  Run workloads in fast, disposable VMs with the ergonomics of a container.
+
+  Paca boots a workload, runs a command, streams the output, returns the exit
+  status, and destroys the VM. Linux uses a microVM with a shared rootfs;
+  macOS uses Virtualization.framework. The same image contract covers both.
+depends:
+  # Remote image stores are Git repositories with LFS. A local-only install
+  # does not need it, but the normal CI path does.
+  - git
+contents:
+  - src: dist/paca-linux-${ARCH}
+    dst: /usr/bin/paca
+    # nfpm only expands ${...} in a source path when asked to.
+    expand: true
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/doc/paca/LICENSE
+    file_info:
+      mode: 0644
+  - src: NOTICE
+    dst: /usr/share/doc/paca/NOTICE
+    file_info:
+      mode: 0644
