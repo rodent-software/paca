@@ -1,11 +1,15 @@
 ---
 title: "Publish base images from the Paca repository"
-state: open
+state: merged
 author: keenan
 base: main
 head: 3493d5d15851a599a9fb271b61724f5a1f1ff633
 head_ref: base-images
 created: 2026-12-08T19:19:56Z
+merged_base: c024c3e367b63a93204efdf35a87156c67c27790
+merged_head: 3493d5d15851a599a9fb271b61724f5a1f1ff633
+merged_by: keenan
+merged_at: 2026-12-08T20:59:13Z
 ---
 Move the published Linux base images and their definitions into this repository.
 
