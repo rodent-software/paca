@@ -12,7 +12,7 @@
 #
 # `go build` and the scanners fetch modules and tools, so the job declares
 # network: bridge. It is only leased to a runner started with
-# `--container-network bridge`.
+# `--network bridge`.
 #
 # Every branch is in scope, including contributor branches, which only reach a
 # runner once a maintainer allows the exact tip.
