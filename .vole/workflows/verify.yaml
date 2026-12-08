@@ -22,6 +22,7 @@ on:
     branches: ["*"]
 jobs:
   verify:
+    runs-on: [linux]
     image-file: verify
     network: bridge
     steps:

@@ -27,6 +27,7 @@ on:
     tags: ["v*"]
 jobs:
   release:
+    runs-on: [linux]
     image-file: release
     network: bridge
     secrets: [RELEASE_GPG_KEY]
