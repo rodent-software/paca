@@ -1,11 +1,15 @@
 ---
 title: "Convert this repository's image definitions to Pacafiles"
-state: open
+state: merged
 author: keenan
 base: main
 head: 3f32c3e29de2efe0a27b06d71281363d3cd8c646
 head_ref: pacafile-definitions
 created: 2026-12-09T21:04:00Z
+merged_base: 3e1aad5a1b755c8a38197fd37a455751f0986127
+merged_head: 3f32c3e29de2efe0a27b06d71281363d3cd8c646
+merged_by: keenan
+merged_at: 2026-12-09T21:44:41Z
 ---
 Paca's own CI images were written in Vole's old `.vole/images` shape. Vole now reads a definition with Paca's `pacafile` package, so this writes them in Paca's own authoring format — the two documents that used to describe the same image become one.
 
