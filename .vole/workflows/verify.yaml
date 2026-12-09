@@ -22,7 +22,8 @@ on:
     branches: ["*"]
 jobs:
   verify:
-    runs-on: [linux]
+    platform: linux
+    architecture: amd64
     image-file: verify
     network: bridge
     steps:

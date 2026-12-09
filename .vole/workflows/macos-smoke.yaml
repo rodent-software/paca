@@ -4,7 +4,8 @@ on:
   workflow-dispatch:
 jobs:
   macos:
-    runs-on: [macos]
+    platform: macos
+    architecture: arm64
     image: tahoe-base
     timeout: 30m
     steps:

@@ -12,7 +12,7 @@
 # materials the release builds: a tag can point at a commit that never passed a
 # push.
 version: 1
-from: golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
+from: paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64@sha256:fa0aafc74e89bb9effb1de459f0a1c72636b255a30d3522591643f47154ef52a
 env:
   # Paca's host binary is pure Go on Linux, so cgo stays off and both
   # architectures cross-compile from this one amd64 image. The macOS host is
@@ -25,6 +25,6 @@ env:
 run:
   - apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl python3 dpkg-dev createrepo-c pacman-package-manager makepkg libarchive-tools zstd rpm-common rpm gnupg && rm -rf /var/lib/apt/lists/*
   # The tests spawn git, which is happy without a passwd entry; the ci user is
-  # here for the same reason Vole's image has one, so a host uid 1000 can write
-  # the bind-mounted checkout and tools that call getpwuid() find a name.
+  # here for the same reason Vole's image has one: tools that call getpwuid()
+  # find a name.
   - useradd --uid 1000 --create-home --shell /bin/sh ci

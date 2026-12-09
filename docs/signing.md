@@ -27,7 +27,8 @@ Declare the names in the job, not their values:
 jobs:
   sign:
     image: tahoe-xcode
-    runs-on: macos
+    platform: macos
+    architecture: arm64
     network: none
     secrets: [MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD]
     steps:

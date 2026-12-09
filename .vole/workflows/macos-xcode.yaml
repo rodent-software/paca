@@ -9,7 +9,8 @@ on:
       - .vole/workflows/macos-xcode.yaml
 jobs:
   build:
-    runs-on: [macos]
+    platform: macos
+    architecture: arm64
     image: tahoe-xcode
     timeout: 30m
     steps:
