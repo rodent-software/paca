@@ -17,5 +17,5 @@ env:
   GOMODCACHE: "/cache/go-mod"
   GOCACHE: "/cache/go-build"
 run:
-  - apt-get update && apt-get install -y --no-install-recommends git openssh-client python3 gnupg ca-certificates && rm -rf /var/lib/apt/lists/*
+  - apt-get update && apt-get install -y --no-install-recommends build-essential git openssh-client python3 gnupg ca-certificates && rm -rf /var/lib/apt/lists/*
   - useradd --uid 1000 --create-home --shell /bin/sh ci
