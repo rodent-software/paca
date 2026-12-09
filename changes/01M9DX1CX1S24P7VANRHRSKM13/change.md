@@ -3,7 +3,7 @@ title: "Select jobs by platform and architecture"
 state: open
 author: keenan
 base: main
-head: 497cbb1672963a8d5124d550df6426fa6c7db6e1
+head: 3e1aad5a1b755c8a38197fd37a455751f0986127
 head_ref: platform-and-architecture
 created: 2026-12-09T17:18:53Z
 ---
