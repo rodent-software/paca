@@ -5,17 +5,38 @@
 #
 # The toolchain is Go 1.27.4, the one the release uses (go.mod's go directive is
 # the older 1.26.0 minimum), and the base image is pinned by digest so the
-# compiler and scanner that pass a push are the ones the release is built with. Bump both together, and bump the govulncheck version in
-# the workflows when the scanner moves.
+# compiler and scanner that pass a push are the ones the release is built with.
+# Bump both together, and bump the govulncheck version in the workflows when the
+# scanner moves.
+#
+# This is a Pacafile: Paca's authoring format, parsed by Paca's own package. The
+# policy Vole adds on top is in the Vole documentation, so the file is still
+# pinned by its exact bytes when a run is queued.
 #
 # Steps run as root in the Paca guest. The ci user is still present for tools
 # that call getpwuid().
-version: 1
-from: paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64@sha256:fa0aafc74e89bb9effb1de459f0a1c72636b255a30d3522591643f47154ef52a
-env:
-  CGO_ENABLED: "0"
-  GOMODCACHE: "/cache/go-mod"
-  GOCACHE: "/cache/go-build"
-run:
-  - apt-get update && apt-get install -y --no-install-recommends build-essential git openssh-client python3 gnupg ca-certificates && rm -rf /var/lib/apt/lists/*
-  - useradd --uid 1000 --create-home --shell /bin/sh ci
+
+apiVersion: paca.dev/v1alpha1
+kind: Image
+metadata:
+  name: verify
+spec:
+  platform:
+    os: linux
+    arch: amd64
+    boot: rootfs
+  from:
+    image: paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64@sha256:fa0aafc74e89bb9effb1de459f0a1c72636b255a30d3522591643f47154ef52a
+  build:
+    shell: /bin/sh -c
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends build-essential git openssh-client python3 gnupg ca-certificates && rm -rf /var/lib/apt/lists/*
+      - run: useradd --uid 1000 --create-home --shell /bin/sh ci
+  image:
+    env:
+      CGO_ENABLED: "0"
+      GOMODCACHE: "/cache/go-mod"
+      GOCACHE: "/cache/go-build"
+  output:
+    type: paca
+    ref: paca://local/verify:latest

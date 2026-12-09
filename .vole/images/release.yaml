@@ -1,8 +1,9 @@
 # The Linux image a release build runs in. Pinned so a tag built twice builds
 # the same way: the image names Go 1.27.4, which is the release toolchain
 # (go.mod's go directive is the older 1.26.0 minimum), and the digest pins the
-# base image, so a rebuild cannot pick up a different compiler. nfpm and the scanners are fetched at pinned versions by the steps,
-# which is also what makes `vole workflow run release` work locally.
+# base image, so a rebuild cannot pick up a different compiler. nfpm and the
+# scanners are fetched at pinned versions by the steps, which is also what makes
+# `vole workflow run release` work locally.
 #
 # dpkg-dev and createrepo-c write the apt and yum metadata;
 # pacman-package-manager and libarchive-tools provide repo-add and bsdtar for
@@ -11,20 +12,38 @@
 # and SHA256SUMS. python3 runs the license gate, which reads the bill of
 # materials the release builds: a tag can point at a commit that never passed a
 # push.
-version: 1
-from: paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64@sha256:fa0aafc74e89bb9effb1de459f0a1c72636b255a30d3522591643f47154ef52a
-env:
-  # Paca's host binary is pure Go on Linux, so cgo stays off and both
-  # architectures cross-compile from this one amd64 image. The macOS host is
-  # built on a macOS runner because Virtualization.framework is cgo.
-  CGO_ENABLED: "0"
-  # Opt in to the runner's cache mount, so a tag build reuses what CI already
-  # downloaded and compiled.
-  GOMODCACHE: "/cache/go-mod"
-  GOCACHE: "/cache/go-build"
-run:
-  - apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl python3 dpkg-dev createrepo-c pacman-package-manager makepkg libarchive-tools zstd rpm-common rpm gnupg && rm -rf /var/lib/apt/lists/*
-  # The tests spawn git, which is happy without a passwd entry; the ci user is
-  # here for the same reason Vole's image has one: tools that call getpwuid()
-  # find a name.
-  - useradd --uid 1000 --create-home --shell /bin/sh ci
+#
+# This is a Pacafile; see verify.yaml for where the format and the policy come
+# from.
+apiVersion: paca.dev/v1alpha1
+kind: Image
+metadata:
+  name: release
+spec:
+  platform:
+    os: linux
+    arch: amd64
+    boot: rootfs
+  from:
+    image: paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64@sha256:fa0aafc74e89bb9effb1de459f0a1c72636b255a30d3522591643f47154ef52a
+  build:
+    shell: /bin/sh -c
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl python3 dpkg-dev createrepo-c pacman-package-manager makepkg libarchive-tools zstd rpm-common rpm gnupg && rm -rf /var/lib/apt/lists/*
+      # The tests spawn git, which is happy without a passwd entry; the ci user is
+      # here for the same reason Vole's image has one: tools that call getpwuid()
+      # find a name.
+      - run: useradd --uid 1000 --create-home --shell /bin/sh ci
+  image:
+    env:
+      # Paca's host binary is pure Go on Linux, so cgo stays off and both
+      # architectures cross-compile from this one amd64 image. The macOS host is
+      # built on a macOS runner because Virtualization.framework is cgo.
+      CGO_ENABLED: "0"
+      # Opt in to the runner's cache mount, so a tag build reuses what CI already
+      # downloaded and compiled.
+      GOMODCACHE: "/cache/go-mod"
+      GOCACHE: "/cache/go-build"
+  output:
+    type: paca
+    ref: paca://local/release:latest
