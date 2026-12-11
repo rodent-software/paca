@@ -71,14 +71,15 @@ for one job and 185 ms for two concurrent jobs.
   and `rm` give you a persistent VM without giving up the image contract.
 - **No host networking setup by default.** NAT, publishes, and guest addressing
   are built in; there is no passt or TAP requirement for the normal path.
-- **Images by digest.** Tags are aliases for output and convenience; Pacafile
-  bases are digest-pinned. Builds record the base, builder, context, and output
-  digest in the lockfile and manifest.
+- **Images by digest.** Tags are aliases for authorship and convenience; a
+  Pacafile build resolves its base and records the base, builder, context, and
+  output digest in the lockfile and manifest. `--require-pinned` rejects a tag
+  base for release CI.
 - **Local and remote stores.** `paca image save` writes to the local artifact
   store; `paca image push` and `paca image pull` use Git + LFS. Vole is the first
   supported host.
 - **Builds with a real cache.** Pacafiles describe the base, steps, context,
-  secrets, and output. Linux caches incremental rootfs layers; macOS caches APFS
+  and secrets. Linux caches incremental rootfs layers; macOS caches APFS
   clones of the disk and NVRAM. Unchanged Linux builds keep the same digest.
 - **A warm path for CI.** The macOS warm pool claims a pre-booted guest instead
   of paying a cold boot for every job.

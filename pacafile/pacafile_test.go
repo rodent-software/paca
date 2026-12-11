@@ -1,31 +1,30 @@
 package pacafile
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-const validLinux = `apiVersion: paca.dev/v1alpha1
-kind: Image
-metadata:
-  name: alpine-base
-spec:
-  platform:
-    os: linux
-    arch: amd64
-    boot: rootfs
-  from:
-    image: paca://forge.example.com/base/alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000
-  build:
-    shell: /bin/sh -euc
-    steps:
-      - run: |
-          echo hello
-  output:
-    type: paca
-    ref: paca://forge.example.com/images/alpine:latest
+const validLinux = `version: v1alpha2
+name: alpine-base
+from: paca://forge.example.com/base/alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000
+build:
+  steps:
+    - run: |
+        echo hello
+`
+
+const macOSPacafile = `name: mac
+platform:
+  os: macos
+  arch: arm64
+from: paca://forge.example.com/base/macos@sha256:0000000000000000000000000000000000000000000000000000000000000000
+build:
+  steps:
+    - run: /usr/bin/true
 `
 
 func TestParseLinux(t *testing.T) {
@@ -33,11 +32,11 @@ func TestParseLinux(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file.Metadata.Name != "alpine-base" || file.Spec.Platform.OS != "linux" {
+	if file.Name != "alpine-base" || file.Version != Version {
 		t.Fatalf("file = %+v", file)
 	}
-	if len(file.Spec.Build.Steps) != 1 || file.Spec.Build.Steps[0].Run == nil {
-		t.Fatalf("steps = %+v", file.Spec.Build.Steps)
+	if len(file.Build.Steps) != 1 || file.Build.Steps[0].Run == nil {
+		t.Fatalf("steps = %+v", file.Build.Steps)
 	}
 	plan, err := Resolve(file, "linux", "amd64")
 	if err != nil {
@@ -45,6 +44,53 @@ func TestParseLinux(t *testing.T) {
 	}
 	if plan.Backend != "linux-rootfs" {
 		t.Fatalf("backend = %s", plan.Backend)
+	}
+	if plan.Platform != (Platform{OS: "linux", Arch: "amd64", Boot: "rootfs"}) {
+		t.Fatalf("platform = %+v", plan.Platform)
+	}
+	if plan.File.Build.Shell != "/bin/sh -ec" {
+		t.Fatalf("default shell = %q", plan.File.Build.Shell)
+	}
+}
+
+func TestDefaultTarget(t *testing.T) {
+	file, err := Parse([]byte(validLinux))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Resolve(file, "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Target != "paca://local/alpine-base:latest" {
+		t.Fatalf("target = %q", plan.Target)
+	}
+	overridden, err := ResolveWithOptions(file, "linux", "amd64", ResolveOptions{
+		Target: "paca://forge.example.com/images/alpine:release",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overridden.Target != "paca://forge.example.com/images/alpine:release" {
+		t.Fatalf("target = %q", overridden.Target)
+	}
+}
+
+func TestRejectRemovedOutputField(t *testing.T) {
+	text := strings.Replace(validLinux, "build:", "output: paca://local/app:latest\nbuild:", 1)
+	_, err := Parse([]byte(text))
+	if err == nil || !strings.Contains(err.Error(), "output field was removed") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestPlatformDerivedFromHost(t *testing.T) {
+	if _, err := Parse([]byte(validLinux)); err != nil {
+		t.Fatal(err)
+	}
+	file, _ := Parse([]byte(strings.Replace(validLinux, "build:", "platform:\n  os: macos\nbuild:", 1)))
+	if _, err := Resolve(file, "linux", "amd64"); err == nil {
+		t.Fatal("explicit macos platform accepted on linux host")
 	}
 }
 
@@ -58,25 +104,53 @@ func TestRejectOCIRef(t *testing.T) {
 }
 
 func TestRejectRebootOnRootfs(t *testing.T) {
-	text := strings.Replace(validLinux, "  build:\n", "  build:\n    reboot: {}\n", 1)
-	// Insert a real reboot step instead of an unknown build field.
-	text = strings.Replace(validLinux, "      - run: |\n          echo hello\n", "      - reboot: {}\n", 1)
-	_, err := Parse([]byte(text))
-	if err == nil || !strings.Contains(err.Error(), "reboot is only valid") {
+	text := strings.Replace(validLinux, "    - run: |\n        echo hello\n", "    - reboot\n", 1)
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Build.Steps[0].Reboot == nil {
+		t.Fatal("bare reboot step was not parsed")
+	}
+	if _, err := Resolve(file, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "reboot is only valid") {
 		t.Fatalf("error = %v", err)
 	}
 }
 
 func TestRejectUnknownField(t *testing.T) {
-	text := strings.Replace(validLinux, "  build:\n", "  build:\n    unknown: true\n", 1)
+	text := strings.Replace(validLinux, "build:\n", "build:\n  unknown: true\n", 1)
 	_, err := Parse([]byte(text))
 	if err == nil || !strings.Contains(err.Error(), "field unknown not found") {
 		t.Fatalf("error = %v", err)
 	}
 }
 
+func TestRejectUnknownStepField(t *testing.T) {
+	text := strings.Replace(validLinux, "    - run: |\n        echo hello\n", "    - run: echo hello\n      cwd: /tmp\n", 1)
+	_, err := Parse([]byte(text))
+	if err == nil || !strings.Contains(err.Error(), "step: field cwd not found") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestLegacyEnvelopeHint(t *testing.T) {
+	legacy := `apiVersion: paca.dev/v1alpha1
+kind: Image
+metadata:
+  name: old
+spec:
+  from:
+    image: paca://local/base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+`
+	_, err := Parse([]byte(legacy))
+	if err == nil || !strings.Contains(err.Error(), "old apiVersion/kind/spec envelope") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestResolveRejectsWrongHost(t *testing.T) {
-	file, err := Parse([]byte(validLinux))
+	text := strings.Replace(validLinux, "from:", "platform:\n  os: linux\n  arch: amd64\nfrom:", 1)
+	file, err := Parse([]byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,26 +160,7 @@ func TestResolveRejectsWrongHost(t *testing.T) {
 }
 
 func TestMacOSRequiresAppleHost(t *testing.T) {
-	text := `apiVersion: paca.dev/v1alpha1
-kind: Image
-metadata:
-  name: mac
-spec:
-  platform:
-    os: macos
-    arch: arm64
-    boot: disk
-  from:
-    image: paca://forge.example.com/base/macos@sha256:0000000000000000000000000000000000000000000000000000000000000000
-  build:
-    shell: /bin/sh -euc
-    steps:
-      - run: /usr/bin/true
-  output:
-    type: paca
-    ref: paca://forge.example.com/images/mac:latest
-`
-	file, err := Parse([]byte(text))
+	file, err := Parse([]byte(macOSPacafile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +179,7 @@ func TestWriteLock(t *testing.T) {
 		Base:           "sha256:1111111111111111111111111111111111111111111111111111111111111111",
 		Output:         "sha256:2222222222222222222222222222222222222222222222222222222222222222",
 		Builder:        "linux-rootfs",
-		BuilderVersion: "linux-v1",
+		BuilderVersion: "linux-v2",
 		Context:        "sha256:3333333333333333333333333333333333333333333333333333333333333333",
 		BuiltAt:        "2026-12-06T00:00:00Z",
 	}); err != nil {
@@ -142,37 +197,21 @@ func TestWriteLock(t *testing.T) {
 }
 
 func TestParseCacheFlag(t *testing.T) {
-	text := strings.Replace(validLinux, "      - run: |\n          echo hello\n",
-		"      - run: |\n          echo hello\n        cache: true\n", 1)
+	text := strings.Replace(validLinux, "    - run: |\n        echo hello\n",
+		"    - run: |\n        echo hello\n      cache: true\n", 1)
 	file, err := Parse([]byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !file.Spec.Build.Steps[0].Cache {
+	if !file.Build.Steps[0].Cache {
 		t.Fatal("cache flag was not parsed")
 	}
 }
 
 func TestRejectCachedReboot(t *testing.T) {
-	text := `apiVersion: paca.dev/v1alpha1
-kind: Image
-metadata:
-  name: mac
-spec:
-  platform:
-    os: macos
-    arch: arm64
-    boot: disk
-  from:
-    image: paca://forge.example.com/base/macos@sha256:0000000000000000000000000000000000000000000000000000000000000000
-  build:
-    steps:
-      - reboot: {}
-        cache: true
-  output:
-    type: paca
-    ref: paca://forge.example.com/images/mac:latest
-`
+	text := strings.Replace(validLinux, "    - run: |\n        echo hello\n",
+		"    - reboot: {}\n      cache: true\n", 1)
+	text = strings.Replace(text, "from:", "platform:\n  os: macos\n  arch: arm64\nfrom:", 1)
 	_, err := Parse([]byte(text))
 	if err == nil || !strings.Contains(err.Error(), "reboot cannot be cached") {
 		t.Fatalf("error = %v", err)
@@ -197,27 +236,218 @@ func TestFloatingBasePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Resolve(floating, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "not digest-pinned") {
-		t.Fatalf("error = %v", err)
-	}
-	plan, err := ResolveWithOptions(floating, "linux", "amd64", ResolveOptions{AllowFloating: true})
+	plan, err := Resolve(floating, "linux", "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !plan.FloatingBase {
 		t.Fatal("floating base was not reported")
 	}
+	if _, err := ResolveWithOptions(floating, "linux", "amd64", ResolveOptions{RequirePinned: true}); err == nil || !strings.Contains(err.Error(), "not digest-pinned") {
+		t.Fatalf("error = %v", err)
+	}
+}
 
-	for _, base := range []string{"paca://forge.example.com/base/alpine", "file:///var/lib/paca/base"} {
-		text := strings.Replace(validLinux,
-			"paca://forge.example.com/base/alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-			base, 1)
-		file, err := Parse([]byte(text))
-		if err != nil {
-			t.Fatal(err)
+func TestPinFrom(t *testing.T) {
+	input := []byte(`# build recipe
+name: app
+from: paca://local/base:latest
+build:
+  steps:
+    - run: echo hello
+`)
+	digest := "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+	out, err := PinFrom(input, "paca://local/base@"+digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	if !strings.Contains(text, "from: paca://local/base@"+digest) {
+		t.Fatalf("pinned output = %s", text)
+	}
+	if !strings.Contains(text, "# build recipe") {
+		t.Fatalf("comment was lost: %s", text)
+	}
+	file, err := Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveWithOptions(file, "linux", "amd64", ResolveOptions{RequirePinned: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSchemaIsJSON(t *testing.T) {
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(Schema()), &schema); err != nil {
+		t.Fatalf("schema is not valid JSON: %v", err)
+	}
+	if schema["$id"] != "https://paca.dev/schemas/pacafile-v1alpha2.json" {
+		t.Fatalf("schema id = %v", schema["$id"])
+	}
+}
+
+func beforeBuild(text, block string) string {
+	return strings.Replace(text, "build:\n", block+"build:\n", 1)
+}
+
+func insideBuild(text, block string) string {
+	return strings.Replace(text, "build:\n", "build:\n"+block, 1)
+}
+
+func TestRejectInvalidTimeout(t *testing.T) {
+	_, err := Parse([]byte(insideBuild(validLinux, "  timeout: 10min\n")))
+	if err == nil || !strings.Contains(err.Error(), "invalid duration") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestRejectInvalidMemory(t *testing.T) {
+	_, err := Parse([]byte(beforeBuild(validLinux, "resources:\n  memory: 8GBx\n")))
+	if err == nil || !strings.Contains(err.Error(), "invalid memory") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestMemoryForms(t *testing.T) {
+	for _, value := range []string{"512MiB", "512m", "8G", "8GB", "8192", "1TiB", "4t"} {
+		text := beforeBuild(validLinux, "resources:\n  memory: "+value+"\n")
+		if _, err := Parse([]byte(text)); err != nil {
+			t.Fatalf("%s: %v", value, err)
 		}
-		if _, err := Resolve(file, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "not digest-pinned") {
-			t.Fatalf("%s: error = %v", base, err)
+	}
+}
+
+func TestPlatformAliases(t *testing.T) {
+	text := beforeBuild(validLinux, "platform:\n  os: linux\n  arch: x86_64\n")
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(file, "linux", "amd64"); err != nil {
+		t.Fatal(err)
+	}
+
+	mac := beforeBuild(validLinux, "platform:\n  os: darwin\n  arch: aarch64\n")
+	file, err = Parse([]byte(mac))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := Resolve(file, "darwin", "arm64"); err != nil || plan.Platform.OS != "macos" {
+		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+}
+
+func TestPlatformBootRemoved(t *testing.T) {
+	text := beforeBuild(validLinux, "platform:\n  os: macos\n  boot: disk\n")
+	_, err := Parse([]byte(text))
+	if err == nil || !strings.Contains(err.Error(), "field boot not found") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestModifierNotValidOnAction(t *testing.T) {
+	copyStep := `name: x
+from: paca://local/b@sha256:0000000000000000000000000000000000000000000000000000000000000000
+build:
+  steps:
+    - copy: {from: a, to: /a}
+      shell: /bin/sh
+`
+	if _, err := Parse([]byte(copyStep)); err == nil || !strings.Contains(err.Error(), "shell is not valid on a copy step") {
+		t.Fatalf("error = %v", err)
+	}
+
+	rebootStep := `name: x
+platform: {os: macos, arch: arm64}
+from: paca://local/b@sha256:0000000000000000000000000000000000000000000000000000000000000000
+build:
+  steps:
+    - reboot: {}
+      workdir: /tmp
+`
+	if _, err := Parse([]byte(rebootStep)); err == nil || !strings.Contains(err.Error(), "workdir is not valid on a reboot step") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestMountMapForm(t *testing.T) {
+	text := `name: x
+from: paca://local/b@sha256:0000000000000000000000000000000000000000000000000000000000000000
+build:
+  secrets:
+    token: /run/secrets/token
+  caches:
+    go: /root/go
+  steps:
+    - run: echo hi
+      secrets: [token]
+      caches: [go]
+`
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Build.Secrets) != 1 || file.Build.Secrets[0].ID != "token" || file.Build.Secrets[0].Target != "/run/secrets/token" {
+		t.Fatalf("secrets = %+v", file.Build.Secrets)
+	}
+	if len(file.Build.Caches) != 1 || file.Build.Caches[0].ID != "go" {
+		t.Fatalf("caches = %+v", file.Build.Caches)
+	}
+}
+
+func TestContextScalar(t *testing.T) {
+	text := beforeBuild(validLinux, "context: ./src\n")
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Context.Dir != "./src" {
+		t.Fatalf("context = %q", file.Context.Dir)
+	}
+}
+
+func TestFieldSuggestions(t *testing.T) {
+	cwd := strings.Replace(validLinux, "    - run: |\n        echo hello\n",
+		"    - run: echo hello\n      cwd: /tmp\n", 1)
+	if _, err := Parse([]byte(cwd)); err == nil || !strings.Contains(err.Error(), "did you mean workdir?") {
+		t.Fatalf("cwd error = %v", err)
+	}
+	typo := insideBuild(validLinux, "  timout: 1m\n")
+	if _, err := Parse([]byte(typo)); err == nil || !strings.Contains(err.Error(), "did you mean timeout?") {
+		t.Fatalf("timeout error = %v", err)
+	}
+}
+
+func TestCheckFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "input"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := File{
+		Context: Context{Dir: dir},
+		Build: Build{Steps: []Step{{
+			Copy: &CopyStep{From: "input", To: "/tmp/input"},
+		}}},
+	}
+	if err := CheckFiles(file); err != nil {
+		t.Fatal(err)
+	}
+	file.Build.Steps[0].Copy.From = "missing"
+	if err := CheckFiles(file); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("error = %v", err)
+	}
+	file = File{Context: Context{Dir: filepath.Join(dir, "absent")}}
+	if err := CheckFiles(file); err == nil {
+		t.Fatal("missing context accepted")
+	}
+}
+
+func TestRejectBadName(t *testing.T) {
+	for _, name := range []string{"has space", "tag:latest", "at@host"} {
+		text := strings.Replace(validLinux, "name: alpine-base", "name: "+name, 1)
+		if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "name") {
+			t.Fatalf("%q: error = %v", name, err)
 		}
 	}
 }

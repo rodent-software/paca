@@ -84,6 +84,8 @@ func main() {
 		imageCommand(os.Args[2:])
 	case "build":
 		buildCommand(os.Args[2:])
+	case "init":
+		initCommand(os.Args[2:])
 	case "agent":
 		agentCommand(os.Args[2:])
 	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "capabilities", "pool", "__vmhost", "__poolfill":
@@ -112,7 +114,10 @@ Usage:
   paca image pull <reference> [--name <name>] [--force] [--remote <url>] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>]
-  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--allow-floating] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]
+  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]
+  paca build --schema
+  paca build -f Pacafile --pin [--home <path>]
+  paca init [path]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
@@ -143,11 +148,13 @@ func buildCommand(args []string) {
 		file          = "Pacafile"
 		checkOnly     bool
 		printPlan     bool
+		showSchema    bool
+		pin           bool
 		tag           string
 		flagHome      string
 		secrets       = map[string]string{}
 		noCache       bool
-		allowFloating bool
+		requirePinned bool
 		push          bool
 	)
 	for i := 0; i < len(args); i++ {
@@ -164,8 +171,12 @@ func buildCommand(args []string) {
 			checkOnly = true
 		case args[i] == "--no-cache":
 			noCache = true
-		case args[i] == "--allow-floating":
-			allowFloating = true
+		case args[i] == "--schema":
+			showSchema = true
+		case args[i] == "--pin":
+			pin = true
+		case args[i] == "--require-pinned":
+			requirePinned = true
 		case args[i] == "--push":
 			push = true
 		case args[i] == "--secret":
@@ -205,43 +216,52 @@ func buildCommand(args []string) {
 		case strings.HasPrefix(args[i], "-"):
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
-			fail(fmt.Errorf("usage: paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--allow-floating] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]"))
+			fail(fmt.Errorf("usage: paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]"))
 		}
+	}
+	if showSchema {
+		fmt.Print(pacafile.Schema())
+		return
 	}
 	definition, err := pacafile.Load(file)
 	if err != nil {
 		fail(err)
 	}
-	if tag != "" {
-		definition.Spec.Output.Ref = tag
-		if err := pacafile.Validate(definition); err != nil {
-			fail(err)
-		}
+	if pin {
+		pinBase(file, flagHome, definition)
+		return
 	}
 	hostOS, hostArch := pacafile.HostPlatform()
 	plan, err := pacafile.ResolveWithOptions(definition, hostOS, hostArch, pacafile.ResolveOptions{
-		AllowFloating: allowFloating,
+		RequirePinned: requirePinned,
+		Target:        tag,
 	})
 	if err != nil {
 		fail(err)
 	}
-	if plan.FloatingBase {
-		fmt.Fprintf(os.Stderr, "paca: warning: spec.from.image %q is not digest-pinned; continuing because --allow-floating is set\n", definition.Spec.From.Image)
+	if plan.FloatingBase && !requirePinned {
+		fmt.Fprintf(os.Stderr, "paca: from %q is not digest-pinned; the resolved digest will be written to %s.lock\n", definition.From, file)
 	}
 	if checkOnly {
+		if err := pacafile.CheckFiles(plan.File); err != nil {
+			fail(err)
+		}
 		fmt.Printf("Pacafile %s is valid for %s/%s (%s)\n",
-			definition.Metadata.Name, definition.Spec.Platform.OS,
-			definition.Spec.Platform.Arch, plan.Backend)
+			definition.Name, plan.Platform.OS, plan.Platform.Arch, plan.Backend)
 		return
 	}
 	if printPlan {
-		fmt.Printf("name       %s\n", definition.Metadata.Name)
-		fmt.Printf("platform   %s/%s\n", definition.Spec.Platform.OS, definition.Spec.Platform.Arch)
-		fmt.Printf("boot       %s\n", effectiveBoot(definition))
-		fmt.Printf("from       %s\n", definition.Spec.From.Image)
+		fmt.Printf("name       %s\n", definition.Name)
+		fmt.Printf("platform   %s/%s\n", plan.Platform.OS, plan.Platform.Arch)
+		fmt.Printf("boot       %s\n", plan.Platform.Boot)
+		fmt.Printf("from       %s\n", definition.From)
 		fmt.Printf("backend    %s\n", plan.Backend)
-		fmt.Printf("steps      %d\n", len(definition.Spec.Build.Steps))
-		fmt.Printf("output     %s\n", definition.Spec.Output.Ref)
+		fmt.Printf("shell      %s\n", plan.File.Build.Shell)
+		fmt.Printf("network    %s\n", effectiveNetwork(plan.Platform, plan.File.Build.Network))
+		fmt.Printf("cpu        %s\n", effectiveCPU(plan.Platform, plan.File.Resources.CPU))
+		fmt.Printf("memory     %s\n", effectiveMemory(plan.Platform, plan.File.Resources.Memory))
+		fmt.Printf("steps      %d\n", len(definition.Build.Steps))
+		fmt.Printf("target     %s\n", plan.Target)
 		return
 	}
 	dir, err := homeDir(flagHome)
@@ -249,12 +269,12 @@ func buildCommand(args []string) {
 		fail(err)
 	}
 	if push {
-		out, err := artifact.ParseReference(plan.File.Spec.Output.Ref)
+		out, err := artifact.ParseReference(plan.Target)
 		if err != nil {
 			fail(err)
 		}
 		if isLocalReference(out) {
-			fail(errors.New("--push needs a remote output.ref, not a local reference"))
+			fail(errors.New("--push needs a remote -t, not a local reference"))
 		}
 		if _, _, err := remoteStoreFor(out, dir, "", ""); err != nil {
 			fail(err)
@@ -272,14 +292,123 @@ func buildCommand(args []string) {
 	}
 }
 
-func effectiveBoot(definition pacafile.File) string {
-	if definition.Spec.Platform.Boot != "" {
-		return definition.Spec.Platform.Boot
+// pinBase resolves the base image and rewrites the Pacafile's from field to the
+// resolved digest.
+// effectiveNetwork reports the network a build will use when the file omits it.
+func effectiveNetwork(platform pacafile.Platform, network string) string {
+	if network != "" {
+		return network
 	}
-	if definition.Spec.Platform.OS == "linux" {
-		return "rootfs"
+	if platform.OS == "macos" {
+		return "nat"
 	}
-	return "disk"
+	return "none"
+}
+
+func effectiveCPU(platform pacafile.Platform, cpu int) string {
+	if cpu > 0 {
+		return strconv.Itoa(cpu)
+	}
+	if platform.OS == "linux" {
+		return "2 (default)"
+	}
+	return "(image default)"
+}
+
+func effectiveMemory(platform pacafile.Platform, memory pacafile.Memory) string {
+	if memory != "" {
+		return string(memory)
+	}
+	if platform.OS == "linux" {
+		return "512MiB (default)"
+	}
+	return "(image default)"
+}
+
+func pinBase(file, flagHome string, definition pacafile.File) {
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	store, err := artifact.NewLocalStore(home.Store(dir))
+	if err != nil {
+		fail(err)
+	}
+	from, err := artifact.ParseReference(definition.From)
+	if err != nil {
+		fail(err)
+	}
+	manifest, err := store.Resolve(context.Background(), from)
+	if err != nil {
+		fail(fmt.Errorf("resolve base %s: %w", from, err))
+	}
+	from.Tag = ""
+	from.Digest = manifest.Digest
+	data, err := os.ReadFile(file)
+	if err != nil {
+		fail(err)
+	}
+	updated, err := pacafile.PinFrom(data, from.String())
+	if err != nil {
+		fail(err)
+	}
+	if err := os.WriteFile(file, updated, 0o644); err != nil {
+		fail(err)
+	}
+	fmt.Printf("pinned %s\n", from.String())
+}
+
+// initCommand writes a starter Pacafile.
+func initCommand(args []string) {
+	path := "Pacafile"
+	if len(args) > 0 {
+		path = args[0]
+	}
+	if _, err := os.Stat(path); err == nil {
+		fail(fmt.Errorf("%s already exists", path))
+	}
+	name := filepath.Base(filepath.Dir(path))
+	if name == "." || name == string(filepath.Separator) || name == "" {
+		if wd, err := os.Getwd(); err == nil {
+			name = filepath.Base(wd)
+		}
+	}
+	if name == "." || name == "" {
+		name = "my-image"
+	}
+	name = sanitizeName(name)
+	template := fmt.Sprintf(`# One Paca image definition. Validate without booting:
+#   paca build -f %s --check
+# Publish with -t, for example:
+#   paca build -f %s -t paca://forge.example.com/images/%s:latest --push
+name: %s
+from: paca://local/base:latest
+build:
+  steps:
+    - run: echo hello
+`, path, path, name, name)
+	if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
+		fail(err)
+	}
+	fmt.Printf("wrote %s\n", path)
+}
+
+// sanitizeName turns a directory name into a valid image name.
+func sanitizeName(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-', r == '/':
+			return r
+		default:
+			return '-'
+		}
+	}, name)
+	name = strings.Trim(name, "-._/")
+	if name == "" {
+		return "my-image"
+	}
+	return name
 }
 
 func agentCommand(args []string) {

@@ -70,6 +70,11 @@ func ParseReference(input string) (Reference, error) {
 	return Reference{Scheme: scheme, Name: rest, Tag: tag, Digest: digest}, nil
 }
 
+// ValidateName reports whether name is a valid Paca reference name.
+func ValidateName(name string) error {
+	return validateName("paca", name)
+}
+
 func validateName(scheme, name string) error {
 	if strings.ContainsAny(name, "\x00\r\n") {
 		return fmt.Errorf("image reference name contains a control character")

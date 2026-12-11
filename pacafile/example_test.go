@@ -5,63 +5,38 @@ import (
 	"testing"
 )
 
-const exampleLinuxPacafile = `apiVersion: paca.dev/v1alpha1
-kind: Image
-metadata:
-  name: linux-example
-spec:
-  platform:
-    os: linux
-    arch: amd64
-    boot: rootfs
-  from:
-    image: paca://local/linux-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
-  context:
-    dir: .
-  build:
-    shell: /bin/sh -euc
-    steps:
-      - copy:
-          from: hello.txt
-          to: /hello.txt
-      - run: cat /hello.txt
-      - run: echo built > /built
-        cache: true
-  output:
-    type: paca
-    ref: paca://local/linux-example:latest
+const exampleLinuxPacafile = `name: linux-example
+from: paca://local/linux-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+context:
+  dir: .
+build:
+  steps:
+    - copy:
+        from: hello.txt
+        to: /hello.txt
+    - run: cat /hello.txt
+    - run: echo built > /built
+      cache: true
 `
 
-const exampleMacOSPacafile = `apiVersion: paca.dev/v1alpha1
-kind: Image
-metadata:
-  name: macos-example
-spec:
-  platform:
-    os: macos
-    arch: arm64
-    boot: disk
-    diskFormat: raw
-  from:
-    image: paca://local/macos-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
-  resources:
-    cpu: 4
-    memory: 8GiB
-    disk: 64GiB
-  context:
-    dir: .
-  build:
-    shell: /bin/sh -euc
-    steps:
-      - copy:
-          from: hello.txt
-          to: /tmp/hello.txt
-      - run: cat /tmp/hello.txt
-      - run: echo built > /tmp/built
-        cache: true
-  output:
-    type: paca
-    ref: paca://local/macos-example:latest
+const exampleMacOSPacafile = `name: macos-example
+platform:
+  os: macos
+  arch: arm64
+from: paca://local/macos-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+resources:
+  cpu: 4
+  memory: 8GiB
+context:
+  dir: .
+build:
+  steps:
+    - copy:
+        from: hello.txt
+        to: /tmp/hello.txt
+    - run: cat /tmp/hello.txt
+    - run: echo built > /tmp/built
+      cache: true
 `
 
 func TestExamplePacafiles(t *testing.T) {
@@ -97,7 +72,7 @@ func ExampleParse() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(file.Metadata.Name)
+	fmt.Println(file.Name)
 	// Output: linux-example
 }
 

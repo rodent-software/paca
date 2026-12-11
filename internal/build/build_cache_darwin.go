@@ -77,7 +77,7 @@ type normalizedStep struct {
 	Run     string               `json:"run,omitempty"`
 	Copy    *pacafile.CopyStep   `json:"copy,omitempty"`
 	Reboot  *pacafile.RebootStep `json:"reboot,omitempty"`
-	Cwd     string               `json:"cwd,omitempty"`
+	Workdir string               `json:"workdir,omitempty"`
 	User    string               `json:"user,omitempty"`
 	Shell   string               `json:"shell,omitempty"`
 	Timeout string               `json:"timeout,omitempty"`
@@ -94,28 +94,28 @@ func normalizeBuildStep(plan pacafile.Plan, step pacafile.Step) (normalizedBuild
 		cacheIDs[id] = true
 	}
 	normalized := normalizedBuildStep{
-		Platform:  plan.File.Spec.Platform,
-		Resources: plan.File.Spec.Resources,
-		Workdir:   plan.File.Spec.Build.Workdir,
-		User:      plan.File.Spec.Build.User,
-		Shell:     plan.File.Spec.Build.Shell,
-		Network:   plan.File.Spec.Build.Network,
-		Timeout:   plan.File.Spec.Build.Timeout,
-		Env:       plan.File.Spec.Build.Env,
+		Platform:  plan.Platform,
+		Resources: plan.File.Resources,
+		Workdir:   plan.File.Build.Workdir,
+		User:      plan.File.Build.User,
+		Shell:     plan.File.Build.Shell,
+		Network:   plan.File.Build.Network,
+		Timeout:   plan.File.Build.Timeout,
+		Env:       plan.File.Build.Env,
 		Step: normalizedStep{
-			Cwd:     step.Cwd,
+			Workdir: step.Workdir,
 			User:    step.User,
 			Shell:   step.Shell,
 			Timeout: step.Timeout,
 			Env:     step.Env,
 		},
 	}
-	for _, secret := range plan.File.Spec.Build.Secrets {
+	for _, secret := range plan.File.Build.Secrets {
 		if secretIDs[secret.ID] {
 			normalized.Secrets = append(normalized.Secrets, secret)
 		}
 	}
-	for _, declared := range plan.File.Spec.Build.Caches {
+	for _, declared := range plan.File.Build.Caches {
 		if cacheIDs[declared.ID] {
 			normalized.Caches = append(normalized.Caches, declared)
 		}
@@ -142,7 +142,7 @@ func stepInputs(plan pacafile.Plan, step pacafile.Step, secretSources map[string
 	if step.Copy != nil {
 		source := step.Copy.From
 		if !filepath.IsAbs(source) {
-			contextDir := plan.File.Spec.Context.Dir
+			contextDir := plan.File.Context.Dir
 			if contextDir == "" {
 				contextDir = "."
 			}

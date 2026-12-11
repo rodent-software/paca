@@ -29,7 +29,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return err
 	}
-	from, err := artifact.ParseReference(plan.File.Spec.From.Image)
+	from, err := artifact.ParseReference(plan.File.From)
 	if err != nil {
 		return err
 	}
@@ -52,14 +52,14 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	defer os.RemoveAll(baseDir)
 
 	secretTargets := map[string]string{}
-	for _, secret := range plan.File.Spec.Build.Secrets {
+	for _, secret := range plan.File.Build.Secrets {
 		if _, ok := secretSources[secret.ID]; !ok {
 			return fmt.Errorf("secret %q has no --secret source", secret.ID)
 		}
 		secretTargets[secret.ID] = secret.Target
 	}
-	cacheShares := make([]run.Share, 0, len(plan.File.Spec.Build.Caches))
-	for _, item := range plan.File.Spec.Build.Caches {
+	cacheShares := make([]run.Share, 0, len(plan.File.Build.Caches))
+	for _, item := range plan.File.Build.Caches {
 		cacheDir := filepath.Join(homeDir, "cache", "build", item.ID)
 		if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 			return err
@@ -92,12 +92,16 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		if runName != "" {
 			return nil
 		}
+		memory, err := pacafile.ParseMemoryMiB(string(plan.File.Resources.Memory))
+		if err != nil {
+			return fmt.Errorf("resources.memory: %w", err)
+		}
 		if _, err := runtime.Create(homeDir, baseName, runtime.CreateOptions{
 			Name:       "build-" + suffix,
-			Network:    plan.File.Spec.Build.Network,
+			Network:    plan.File.Build.Network,
 			RootfsMode: "copy",
-			CPUCount:   plan.File.Spec.Resources.CPU,
-			MemoryMiB:  memoryMiB(plan.File.Spec.Resources.Memory),
+			CPUCount:   plan.File.Resources.CPU,
+			MemoryMiB:  memory,
 			Shares:     cacheShares,
 		}); err != nil {
 			return err
@@ -129,7 +133,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return snapshotter.SnapshotChild(ctx, dir, parent)
 	}
 
-	for index, step := range plan.File.Spec.Build.Steps {
+	for index, step := range plan.File.Build.Steps {
 		cacheable := cacheEnabled && step.Cache && len(step.Secrets) == 0 && len(step.Caches) == 0
 		if cacheEnabled && step.Cache && !cacheable {
 			fmt.Fprintf(log, "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
@@ -211,7 +215,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return fmt.Errorf("load built image: %w", err)
 	}
-	out, err := artifact.ParseReference(plan.File.Spec.Output.Ref)
+	out, err := artifact.ParseReference(plan.Target)
 	if err != nil {
 		return err
 	}
@@ -259,10 +263,10 @@ func linuxStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan
 		Network string        `json:"network,omitempty"`
 	}{
 		Step:    step,
-		Shell:   plan.File.Spec.Build.Shell,
-		Workdir: plan.File.Spec.Build.Workdir,
-		User:    plan.File.Spec.Build.User,
-		Network: plan.File.Spec.Build.Network,
+		Shell:   plan.File.Build.Shell,
+		Workdir: plan.File.Build.Workdir,
+		User:    plan.File.Build.User,
+		Network: plan.File.Build.Network,
 	})
 	if err != nil {
 		return cache.Key{}, err
@@ -271,7 +275,7 @@ func linuxStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan
 	if step.Copy != nil {
 		source := step.Copy.From
 		if !filepath.IsAbs(source) {
-			contextDir := plan.File.Spec.Context.Dir
+			contextDir := plan.File.Context.Dir
 			if contextDir == "" {
 				contextDir = "."
 			}
@@ -286,7 +290,7 @@ func linuxStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan
 	return cache.Key{
 		Parent:   parent,
 		Step:     artifact.FromBytes(data),
-		Platform: "linux/" + plan.File.Spec.Platform.Arch,
+		Platform: "linux/" + plan.Platform.Arch,
 		Builder:  linuxBuilderVersion,
 		Inputs:   inputs,
 	}, nil

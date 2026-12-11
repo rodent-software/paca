@@ -16,17 +16,18 @@ import (
 
 func testBuildPlan(contextDir string) pacafile.Plan {
 	file := pacafile.File{
-		Spec: pacafile.Spec{
-			Platform: pacafile.Platform{OS: "macos", Arch: "arm64", Boot: "disk"},
-			Context:  pacafile.Context{Dir: contextDir},
-			Build: pacafile.Build{
-				Shell:   "/bin/sh -euc",
-				Workdir: "/workspace",
-			},
+		Context: pacafile.Context{Dir: contextDir},
+		Build: pacafile.Build{
+			Shell:   "/bin/sh -euc",
+			Workdir: "/workspace",
 		},
 	}
 	file.Digest = artifact.FromBytes([]byte("pacafile"))
-	return pacafile.Plan{File: file, Backend: "macos-vz"}
+	return pacafile.Plan{
+		File:     file,
+		Platform: pacafile.Platform{OS: "macos", Arch: "arm64", Boot: "disk"},
+		Backend:  "macos-vz",
+	}
 }
 
 func TestStepInputDigests(t *testing.T) {

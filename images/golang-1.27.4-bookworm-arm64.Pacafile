@@ -1,31 +1,21 @@
-apiVersion: paca.dev/v1alpha1
-kind: Image
-metadata:
-  name: golang-1.27.4-bookworm-arm64
-spec:
-  platform:
-    os: linux
-    arch: arm64
-    boot: rootfs
-  from:
-    image: paca://rodent.software/paca/images/debian:bookworm-arm64@sha256:b603320fce748ba06040b5844e81bff63b57f03611a1d696413c8d791384d670
-  build:
-    shell: /bin/sh -euc
-    network: nat
-    steps:
-      - run: |
-          set -eu
-          cd /tmp
-          curl -fsSLO https://go.dev/dl/go1.27.4.linux-arm64.tar.gz
-          expected=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' |
-            python3 -c 'import json,sys; print(next(f["sha256"] for r in json.load(sys.stdin) if r["version"] == "go1.27.4" for f in r["files"] if f["filename"] == "go1.27.4.linux-arm64.tar.gz"))')
-          echo "$expected  go1.27.4.linux-arm64.tar.gz" | sha256sum -c -
-          rm -rf /usr/local/go
-          tar --no-same-owner -C /usr/local -xzf go1.27.4.linux-arm64.tar.gz
-          rm -f go1.27.4.linux-arm64.tar.gz
-          ln -sf /usr/local/go/bin/go /usr/local/bin/go
-          ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
-      - run: go version
-  output:
-    type: paca
-    ref: paca://rodent.software/paca/images/golang:1.27.4-bookworm-arm64
+name: golang-1.27.4-bookworm-arm64
+platform:
+  os: linux
+  arch: arm64
+from: paca://rodent.software/paca/images/debian:bookworm-arm64@sha256:b603320fce748ba06040b5844e81bff63b57f03611a1d696413c8d791384d670
+build:
+  network: nat
+  steps:
+    - run: |
+        set -eu
+        cd /tmp
+        curl -fsSLO https://go.dev/dl/go1.27.4.linux-arm64.tar.gz
+        expected=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' |
+          python3 -c 'import json,sys; print(next(f["sha256"] for r in json.load(sys.stdin) if r["version"] == "go1.27.4" for f in r["files"] if f["filename"] == "go1.27.4.linux-arm64.tar.gz"))')
+        echo "$expected  go1.27.4.linux-arm64.tar.gz" | sha256sum -c -
+        rm -rf /usr/local/go
+        tar --no-same-owner -C /usr/local -xzf go1.27.4.linux-arm64.tar.gz
+        rm -f go1.27.4.linux-arm64.tar.gz
+        ln -sf /usr/local/go/bin/go /usr/local/bin/go
+        ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+    - run: go version

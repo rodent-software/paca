@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,8 +19,8 @@ import (
 )
 
 const (
-	linuxBuilderVersion   = "linux-v1"
-	macosBuilderVersion   = "paca-macos-vz-v2"
+	linuxBuilderVersion   = "linux-v3"
+	macosBuilderVersion   = "paca-macos-vz-v4"
 	windowsBuilderVersion = "windows-hcs-v1"
 )
 
@@ -30,7 +29,7 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 	case step.Copy != nil:
 		source := step.Copy.From
 		if !filepath.IsAbs(source) {
-			contextDir := plan.File.Spec.Context.Dir
+			contextDir := plan.File.Context.Dir
 			if contextDir == "" {
 				contextDir = "."
 			}
@@ -40,8 +39,8 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 			return fmt.Errorf("step %d copy: %w", index, err)
 		}
 		if step.Copy.Mode != "" {
-			if _, err := strconv.ParseUint(strings.TrimPrefix(step.Copy.Mode, "0o"), 8, 32); err != nil {
-				return fmt.Errorf("step %d copy: invalid mode %q", index, step.Copy.Mode)
+			if _, err := pacafile.ParseMode(step.Copy.Mode); err != nil {
+				return fmt.Errorf("step %d copy: %w", index, err)
 			}
 			if err := execInBuild(homeDir, runName, []string{"chmod", step.Copy.Mode, step.Copy.To}, 0, log); err != nil {
 				return fmt.Errorf("step %d chmod: %w", index, err)
@@ -56,23 +55,31 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 	case step.Run != nil:
 		shell := step.Shell
 		if shell == "" {
-			shell = plan.File.Spec.Build.Shell
+			shell = plan.File.Build.Shell
+		}
+		timeout := step.Timeout
+		if timeout == "" {
+			timeout = plan.File.Build.Timeout
+		}
+		duration, err := pacafile.ParseTimeout(timeout)
+		if err != nil {
+			return fmt.Errorf("step %d: %w", index, err)
 		}
 		args := append(strings.Fields(shell), *step.Run)
 		execOptions := runtime.ExecOptions{
 			Command: args,
-			Cwd:     step.Cwd,
+			Cwd:     step.Workdir,
 			User:    step.User,
-			Env:     envPairs(plan.File.Spec.Build.Env, step.Env),
+			Env:     envPairs(plan.File.Build.Env, step.Env),
 			Stdout:  log,
 			Stderr:  log,
-			Timeout: parseTimeout(step.Timeout),
+			Timeout: duration,
 		}
 		if execOptions.Cwd == "" {
-			execOptions.Cwd = plan.File.Spec.Build.Workdir
+			execOptions.Cwd = plan.File.Build.Workdir
 		}
 		if execOptions.User == "" {
-			execOptions.User = plan.File.Spec.Build.User
+			execOptions.User = plan.File.Build.User
 		}
 		status, err := runtime.Exec(homeDir, runName, execOptions)
 		if err != nil {
@@ -194,35 +201,6 @@ func envPairs(base, step map[string]string) []string {
 	return out
 }
 
-func parseTimeout(value string) time.Duration {
-	if value == "" {
-		return 0
-	}
-	duration, err := time.ParseDuration(value)
-	if err != nil {
-		return 0
-	}
-	return duration
-}
-
-func memoryMiB(value string) int {
-	if value == "" {
-		return 0
-	}
-	var number int
-	var unit string
-	if _, err := fmt.Sscanf(value, "%d%s", &number, &unit); err != nil {
-		return 0
-	}
-	switch strings.ToLower(unit) {
-	case "gi", "gib", "g":
-		return number * 1024
-	case "mi", "mib", "m":
-		return number
-	}
-	return 0
-}
-
 // builderProvenance returns the builder name and version recorded in the
 // artifact and lockfile.
 func builderProvenance(plan pacafile.Plan) (name, version string) {
@@ -241,10 +219,10 @@ func builderProvenance(plan pacafile.Plan) (name, version string) {
 // buildContextDigest hashes the declared context when it can affect the build.
 // A build with no context and only absolute copy sources has no context input.
 func buildContextDigest(plan pacafile.Plan, lockPath string) (artifact.Digest, error) {
-	contextDir := plan.File.Spec.Context.Dir
+	contextDir := plan.File.Context.Dir
 	used := contextDir != ""
 	if !used {
-		for _, step := range plan.File.Spec.Build.Steps {
+		for _, step := range plan.File.Build.Steps {
 			if step.Copy != nil && !filepath.IsAbs(step.Copy.From) {
 				used = true
 				break

@@ -18,12 +18,12 @@ func TestBuildContextDigest(t *testing.T) {
 	if err := os.WriteFile(file, []byte("one"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := pacafile.Plan{File: pacafile.File{Spec: pacafile.Spec{
+	plan := pacafile.Plan{File: pacafile.File{
 		Context: pacafile.Context{Dir: dir},
 		Build: pacafile.Build{Steps: []pacafile.Step{{
 			Copy: &pacafile.CopyStep{From: "input", To: "/tmp/input"},
 		}}},
-	}}}
+	}}
 	first, err := buildContextDigest(plan, "")
 	if err != nil {
 		t.Fatal(err)
@@ -63,11 +63,11 @@ func TestBuildContextDigest(t *testing.T) {
 		t.Fatal("lockfile contents changed the context digest")
 	}
 
-	noContext := pacafile.Plan{File: pacafile.File{Spec: pacafile.Spec{
+	noContext := pacafile.Plan{File: pacafile.File{
 		Build: pacafile.Build{Steps: []pacafile.Step{{
 			Copy: &pacafile.CopyStep{From: "/absolute/input", To: "/tmp/input"},
 		}}},
-	}}}
+	}}
 	digest, err := buildContextDigest(noContext, "")
 	if err != nil {
 		t.Fatal(err)
@@ -83,8 +83,8 @@ func TestBuilderProvenance(t *testing.T) {
 		name    string
 		version string
 	}{
-		{"linux-rootfs", "linux-rootfs", "linux-v1"},
-		{"macos-vz", "macos-vz", "paca-macos-vz-v2"},
+		{"linux-rootfs", "linux-rootfs", "linux-v3"},
+		{"macos-vz", "macos-vz", "paca-macos-vz-v4"},
 		{"windows-hcs", "windows-hcs", "windows-hcs-v1"},
 	} {
 		name, version := builderProvenance(pacafile.Plan{Backend: test.backend})
@@ -105,7 +105,7 @@ func TestBuildAnnotations(t *testing.T) {
 	for key, want := range map[string]string{
 		artifact.AnnotationPacafile:       plan.File.Digest.String(),
 		artifact.AnnotationBuilder:        "linux-rootfs",
-		artifact.AnnotationBuilderVersion: "linux-v1",
+		artifact.AnnotationBuilderVersion: "linux-v3",
 		artifact.AnnotationBase:           base.String(),
 		artifact.AnnotationContext:        context.String(),
 	} {

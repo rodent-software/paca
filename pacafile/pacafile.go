@@ -7,63 +7,97 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"rodent.software/paca/artifact"
 )
 
-// APIVersion is the only Pacafile schema Paca accepts.
-const APIVersion = "paca.dev/v1alpha1"
+// Version is the current Pacafile schema version. It is optional in a file;
+// omitting it means the current version.
+const Version = "v1alpha2"
+
+// APIVersion is the lockfile schema marker written to Pacafile.lock.
+const APIVersion = "paca.dev/" + Version
 
 // File is one Pacafile document.
+//
+// The schema is flat on purpose: a Pacafile is one image definition, not a
+// Kubernetes-style resource. `platform` is optional and defaults to the host.
+// Where the image is published is not part of the file; pass `-t`.
 type File struct {
-	APIVersion string   `yaml:"apiVersion"`
-	Kind       string   `yaml:"kind"`
-	Metadata   Metadata `yaml:"metadata"`
-	Spec       Spec     `yaml:"spec"`
+	Version   string    `yaml:"version,omitempty"`
+	Name      string    `yaml:"name"`
+	From      string    `yaml:"from"`
+	Platform  *Platform `yaml:"platform,omitempty"`
+	Resources Resources `yaml:"resources,omitempty"`
+	Context   Context   `yaml:"context,omitempty"`
+	Build     Build     `yaml:"build"`
 
 	Raw    []byte          `yaml:"-"`
 	Digest artifact.Digest `yaml:"-"`
 }
 
-type Metadata struct {
-	Name   string            `yaml:"name"`
-	Labels map[string]string `yaml:"labels,omitempty"`
-}
-
-type Spec struct {
-	Platform  Platform  `yaml:"platform"`
-	From      From      `yaml:"from"`
-	Resources Resources `yaml:"resources,omitempty"`
-	Context   Context   `yaml:"context,omitempty"`
-	Build     Build     `yaml:"build"`
-	Image     Image     `yaml:"image,omitempty"`
-	Output    Output    `yaml:"output"`
-}
-
+// Platform identifies the guest. Every field is optional; the values are
+// derived from the host when omitted. Boot is derived from OS and is not part
+// of the file.
 type Platform struct {
-	OS         string `yaml:"os"`
-	Arch       string `yaml:"arch"`
-	Boot       string `yaml:"boot,omitempty"`
-	DiskFormat string `yaml:"diskFormat,omitempty"`
-}
-
-type From struct {
-	Image string `yaml:"image"`
+	OS   string `yaml:"os,omitempty"`
+	Arch string `yaml:"arch,omitempty"`
+	Boot string `yaml:"-"`
 }
 
 type Resources struct {
 	CPU    int    `yaml:"cpu,omitempty"`
-	Memory string `yaml:"memory,omitempty"`
-	Disk   string `yaml:"disk,omitempty"`
+	Memory Memory `yaml:"memory,omitempty"`
 }
 
+// Memory is a size such as 512MiB or 8GiB. A bare number is MiB, and an
+// integer YAML scalar is accepted.
+type Memory string
+
+func (m *Memory) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode {
+		return errors.New("memory must be a scalar such as 8GiB")
+	}
+	*m = Memory(strings.TrimSpace(node.Value))
+	return nil
+}
+
+// Context is the build context. `context: .` is shorthand for `dir: .`.
 type Context struct {
-	Dir    string `yaml:"dir,omitempty"`
-	Ignore string `yaml:"ignore,omitempty"`
+	Dir string
+}
+
+func (c *Context) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		if node.Tag == "!!null" {
+			*c = Context{}
+			return nil
+		}
+		*c = Context{Dir: strings.TrimSpace(node.Value)}
+		return nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return errors.New("context must be a path or a mapping with dir")
+	}
+	if err := checkKeys(node, keySet("dir"), "context"); err != nil {
+		return err
+	}
+	var fields struct {
+		Dir string `yaml:"dir"`
+	}
+	if err := node.Decode(&fields); err != nil {
+		return err
+	}
+	*c = Context{Dir: fields.Dir}
+	return nil
 }
 
 type Build struct {
@@ -72,10 +106,9 @@ type Build struct {
 	Shell   string            `yaml:"shell,omitempty"`
 	Network string            `yaml:"network,omitempty"`
 	Timeout string            `yaml:"timeout,omitempty"`
-	Cache   bool              `yaml:"cache,omitempty"`
 	Env     map[string]string `yaml:"env,omitempty"`
-	Secrets []Secret          `yaml:"secrets,omitempty"`
-	Caches  []Cache           `yaml:"caches,omitempty"`
+	Secrets Secrets           `yaml:"secrets,omitempty"`
+	Caches  Caches            `yaml:"caches,omitempty"`
 	Steps   []Step            `yaml:"steps"`
 }
 
@@ -89,12 +122,85 @@ type Cache struct {
 	Target string `yaml:"target"`
 }
 
+// Secrets accepts either a mapping of id to target or a list of
+// id/target objects. The slice is sorted by id so cache keys stay stable.
+type Secrets []Secret
+
+func (s *Secrets) UnmarshalYAML(node *yaml.Node) error {
+	list, err := unmarshalMounts(node, "secrets")
+	if err != nil {
+		return err
+	}
+	converted := make(Secrets, 0, len(list))
+	for _, item := range list {
+		converted = append(converted, Secret(item))
+	}
+	*s = converted
+	return nil
+}
+
+// Caches is the cache equivalent of Secrets.
+type Caches []Cache
+
+func (c *Caches) UnmarshalYAML(node *yaml.Node) error {
+	list, err := unmarshalMounts(node, "caches")
+	if err != nil {
+		return err
+	}
+	converted := make(Caches, 0, len(list))
+	for _, item := range list {
+		converted = append(converted, Cache(item))
+	}
+	*c = converted
+	return nil
+}
+
+type mount struct {
+	ID     string `yaml:"id"`
+	Target string `yaml:"target"`
+}
+
+func unmarshalMounts(node *yaml.Node, field string) ([]mount, error) {
+	var list []mount
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag == "!!null" {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s must be a map of id to target or a list of id/target entries", field)
+	case yaml.MappingNode:
+		var mapping map[string]string
+		if err := node.Decode(&mapping); err != nil {
+			return nil, err
+		}
+		for id, target := range mapping {
+			list = append(list, mount{ID: id, Target: target})
+		}
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			if item.Kind != yaml.MappingNode {
+				return nil, fmt.Errorf("%s entries must be mappings or a map of id to target", field)
+			}
+			if err := checkKeys(item, keySet("id", "target"), field); err != nil {
+				return nil, err
+			}
+		}
+		if err := node.Decode(&list); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("%s must be a map of id to target or a list of id/target entries", field)
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	return list, nil
+}
+
 // Step is exactly one of run, copy or reboot, plus modifiers.
 type Step struct {
 	Run     *string           `yaml:"run,omitempty"`
 	Copy    *CopyStep         `yaml:"copy,omitempty"`
 	Reboot  *RebootStep       `yaml:"reboot,omitempty"`
-	Cwd     string            `yaml:"cwd,omitempty"`
+	Workdir string            `yaml:"workdir,omitempty"`
 	User    string            `yaml:"user,omitempty"`
 	Shell   string            `yaml:"shell,omitempty"`
 	Timeout string            `yaml:"timeout,omitempty"`
@@ -115,34 +221,133 @@ type RebootStep struct {
 	Timeout string `yaml:"timeout,omitempty"`
 }
 
-type Image struct {
-	Env         map[string]string `yaml:"env,omitempty"`
-	WorkingDir  string            `yaml:"workingDir,omitempty"`
-	User        string            `yaml:"user,omitempty"`
-	Entrypoint  []string          `yaml:"entrypoint,omitempty"`
-	Cmd         []string          `yaml:"cmd,omitempty"`
-	Annotations map[string]string `yaml:"annotations,omitempty"`
+var (
+	stepKeys   = keySet("run", "copy", "reboot", "workdir", "user", "shell", "timeout", "cache", "env", "secrets", "caches")
+	copyKeys   = keySet("from", "to", "mode", "owner")
+	rebootKeys = keySet("timeout")
+)
+
+func keySet(keys ...string) map[string]bool {
+	set := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		set[key] = true
+	}
+	return set
 }
 
-type Output struct {
-	Type string `yaml:"type"`
-	Ref  string `yaml:"ref"`
+// UnmarshalYAML decodes a step and records a bare `- reboot` as a reboot step.
+// KnownFields does not reach a custom unmarshaller, so the known keys are
+// checked here.
+func (s *Step) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		if node.Value == "reboot" {
+			*s = Step{Reboot: &RebootStep{}}
+			return nil
+		}
+		return fmt.Errorf("step %q: use a mapping with run, copy or reboot", node.Value)
+	}
+	if node.Kind != yaml.MappingNode {
+		return errors.New("step must be a mapping with run, copy or reboot")
+	}
+	if err := checkKeys(node, stepKeys, "step"); err != nil {
+		return err
+	}
+	if err := checkKeys(mappingValue(node, "copy"), copyKeys, "copy"); err != nil {
+		return err
+	}
+	if err := checkKeys(mappingValue(node, "reboot"), rebootKeys, "reboot"); err != nil {
+		return err
+	}
+	var fields struct {
+		Run     *string           `yaml:"run"`
+		Copy    *CopyStep         `yaml:"copy"`
+		Reboot  *RebootStep       `yaml:"reboot"`
+		Workdir string            `yaml:"workdir"`
+		User    string            `yaml:"user"`
+		Shell   string            `yaml:"shell"`
+		Timeout string            `yaml:"timeout"`
+		Cache   bool              `yaml:"cache"`
+		Env     map[string]string `yaml:"env"`
+		Secrets []string          `yaml:"secrets"`
+		Caches  []string          `yaml:"caches"`
+	}
+	if err := node.Decode(&fields); err != nil {
+		return err
+	}
+	*s = Step{
+		Run:     fields.Run,
+		Copy:    fields.Copy,
+		Reboot:  fields.Reboot,
+		Workdir: fields.Workdir,
+		User:    fields.User,
+		Shell:   fields.Shell,
+		Timeout: fields.Timeout,
+		Cache:   fields.Cache,
+		Env:     fields.Env,
+		Secrets: fields.Secrets,
+		Caches:  fields.Caches,
+	}
+	if keyPresent(node, "reboot") && s.Reboot == nil {
+		s.Reboot = &RebootStep{}
+	}
+	return nil
+}
+
+func checkKeys(node *yaml.Node, allowed map[string]bool, prefix string) error {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		key := node.Content[index].Value
+		if !allowed[key] {
+			return fmt.Errorf("%s: field %s not found%s", prefix, key, fieldSuggestion(key, sortedKeys(allowed)))
+		}
+	}
+	return nil
+}
+
+func mappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		if node.Content[index].Value == key {
+			return node.Content[index+1]
+		}
+	}
+	return nil
+}
+
+func keyPresent(node *yaml.Node, key string) bool {
+	return mappingValue(node, key) != nil
 }
 
 // Plan is a validated Pacafile resolved for the current host.
 type Plan struct {
 	File         File
+	Platform     Platform
+	Target       string
 	Backend      string
 	HostOS       string
 	HostArch     string
 	FloatingBase bool
 }
 
+// DefaultTarget is the local reference a build saves under when no -t is given.
+func DefaultTarget(name string) string {
+	return "paca://local/" + name + ":latest"
+}
+
 // ResolveOptions control how a Pacafile is resolved.
 type ResolveOptions struct {
-	// AllowFloating permits a mutable tag or path as the base image. It is for
-	// local development only; normal builds require a digest-pinned base.
-	AllowFloating bool
+	// RequirePinned rejects a mutable base reference. Normal builds accept a
+	// tag and record the resolved digest in the lockfile; release builds that
+	// must not depend on a mutable tag set this.
+	RequirePinned bool
+	// Target overrides where the build is saved and published. Empty means
+	// DefaultTarget(name). Publishing is an invocation concern, not part of
+	// the Pacafile.
+	Target string
 }
 
 // Load reads and validates one Pacafile.
@@ -160,7 +365,10 @@ func Parse(data []byte) (File, error) {
 	decoder.KnownFields(true)
 	var file File
 	if err := decoder.Decode(&file); err != nil {
-		return File{}, fmt.Errorf("parse Pacafile: %w", err)
+		if hint := legacyShapeHint(data); hint != "" {
+			return File{}, errors.New(hint)
+		}
+		return File{}, fmt.Errorf("parse Pacafile: %w", annotateKnownField(err))
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
@@ -169,6 +377,7 @@ func Parse(data []byte) (File, error) {
 		}
 		return File{}, fmt.Errorf("parse Pacafile: %w", err)
 	}
+	file = normalize(file)
 	if err := Validate(file); err != nil {
 		return File{}, err
 	}
@@ -177,49 +386,75 @@ func Parse(data []byte) (File, error) {
 	return file, nil
 }
 
+// legacyShapeHint explains a document that still uses the nested
+// apiVersion/kind/spec envelope or a removed field.
+func legacyShapeHint(data []byte) string {
+	var probe struct {
+		APIVersion string `yaml:"apiVersion"`
+		Kind       string `yaml:"kind"`
+		Spec       any    `yaml:"spec"`
+		Output     any    `yaml:"output"`
+	}
+	if err := yaml.Unmarshal(data, &probe); err != nil {
+		return ""
+	}
+	if probe.Output != nil {
+		return "parse Pacafile: the output field was removed; a Pacafile declares an image, " +
+			"and where it is published is an invocation argument. Pass `paca build -t <reference>`"
+	}
+	if probe.APIVersion == "" && probe.Kind == "" && probe.Spec == nil {
+		return ""
+	}
+	return "parse Pacafile: this file uses the old apiVersion/kind/spec envelope; " +
+		"use the flat schema: top-level name, from and build (see `paca build --schema`)"
+}
+
 // Validate checks the schema and static capabilities.
 func Validate(file File) error {
-	if file.APIVersion != APIVersion {
-		return fmt.Errorf("unsupported apiVersion %q; want %s", file.APIVersion, APIVersion)
+	file = normalize(file)
+	if file.Version != Version {
+		return fmt.Errorf("unsupported version %q; want %s", file.Version, Version)
 	}
-	if file.Kind != "Image" {
-		return fmt.Errorf("unsupported kind %q; want Image", file.Kind)
+	if strings.TrimSpace(file.Name) == "" {
+		return errors.New("name is required")
 	}
-	if strings.TrimSpace(file.Metadata.Name) == "" {
-		return errors.New("metadata.name is required")
+	if err := artifact.ValidateName("local/" + file.Name); err != nil {
+		return fmt.Errorf("name: %w", err)
 	}
-	if err := validatePlatform(file.Spec.Platform); err != nil {
-		return err
+	if strings.ContainsAny(file.Name, ":@ \t\n") {
+		return fmt.Errorf("name %q must not contain ':', '@' or whitespace", file.Name)
 	}
-	if file.Spec.From.Image == "" {
-		return errors.New("spec.from.image is required")
+	if _, err := ParseMemoryMiB(string(file.Resources.Memory)); err != nil {
+		return fmt.Errorf("resources.memory: %w", err)
 	}
-	from, err := artifact.ParseReference(file.Spec.From.Image)
+	if _, err := ParseTimeout(file.Build.Timeout); err != nil {
+		return fmt.Errorf("build.timeout: %w", err)
+	}
+	if file.Platform != nil {
+		if err := validatePlatform(*file.Platform); err != nil {
+			return err
+		}
+	}
+	if file.From == "" {
+		return errors.New("from is required")
+	}
+	from, err := artifact.ParseReference(file.From)
 	if err != nil {
-		return fmt.Errorf("spec.from.image: %w", err)
+		return fmt.Errorf("from: %w", err)
 	}
 	if from.Scheme == "oci" {
-		return errors.New("spec.from.image: OCI references are not supported")
+		return errors.New("from: OCI references are not supported")
 	}
-	if file.Spec.Output.Type != "paca" {
-		return fmt.Errorf("spec.output.type must be paca, got %q", file.Spec.Output.Type)
+	if file.Build.Network != "" && file.Build.Network != "none" && file.Build.Network != "nat" {
+		return fmt.Errorf("build.network must be none or nat, got %q", file.Build.Network)
 	}
-	if file.Spec.Output.Ref == "" {
-		return errors.New("spec.output.ref is required")
-	}
-	if _, err := artifact.ParseReference(file.Spec.Output.Ref); err != nil {
-		return fmt.Errorf("spec.output.ref: %w", err)
-	}
-	if file.Spec.Build.Network != "" && file.Spec.Build.Network != "none" && file.Spec.Build.Network != "nat" {
-		return fmt.Errorf("spec.build.network must be none or nat, got %q", file.Spec.Build.Network)
-	}
-	if len(file.Spec.Build.Steps) == 0 {
-		return errors.New("spec.build.steps must not be empty")
+	if len(file.Build.Steps) == 0 {
+		return errors.New("build.steps must not be empty")
 	}
 	secretIDs := map[string]string{}
-	for _, secret := range file.Spec.Build.Secrets {
+	for _, secret := range file.Build.Secrets {
 		if secret.ID == "" || secret.Target == "" {
-			return errors.New("spec.build.secrets entries need id and target")
+			return errors.New("build.secrets entries need id and target")
 		}
 		if _, exists := secretIDs[secret.ID]; exists {
 			return fmt.Errorf("duplicate secret id %q", secret.ID)
@@ -227,17 +462,17 @@ func Validate(file File) error {
 		secretIDs[secret.ID] = secret.Target
 	}
 	cacheIDs := map[string]string{}
-	for _, cache := range file.Spec.Build.Caches {
+	for _, cache := range file.Build.Caches {
 		if cache.ID == "" || cache.Target == "" {
-			return errors.New("spec.build.caches entries need id and target")
+			return errors.New("build.caches entries need id and target")
 		}
 		if _, exists := cacheIDs[cache.ID]; exists {
 			return fmt.Errorf("duplicate cache id %q", cache.ID)
 		}
 		cacheIDs[cache.ID] = cache.Target
 	}
-	for index, step := range file.Spec.Build.Steps {
-		if err := validateStep(file, index, step, secretIDs, cacheIDs); err != nil {
+	for index, step := range file.Build.Steps {
+		if err := validateStep(index, step, secretIDs, cacheIDs); err != nil {
 			return err
 		}
 	}
@@ -246,51 +481,24 @@ func Validate(file File) error {
 
 func validatePlatform(platform Platform) error {
 	switch platform.OS {
-	case "linux", "macos", "windows":
+	case "", "linux", "macos", "windows":
 	default:
-		return fmt.Errorf("spec.platform.os must be linux, macos or windows, got %q", platform.OS)
+		return fmt.Errorf("platform.os must be linux, macos or windows, got %q", platform.OS)
 	}
 	switch platform.Arch {
-	case "amd64", "arm64":
+	case "", "amd64", "arm64":
 	default:
-		return fmt.Errorf("spec.platform.arch must be amd64 or arm64, got %q", platform.Arch)
-	}
-	boot := platform.Boot
-	if boot == "" {
-		boot = "rootfs"
-		if platform.OS != "linux" {
-			boot = "disk"
-		}
-	}
-	if boot != "rootfs" && boot != "disk" {
-		return fmt.Errorf("spec.platform.boot must be rootfs or disk, got %q", effectiveBoot(platform))
-	}
-	if platform.OS != "linux" && boot != "disk" {
-		return fmt.Errorf("%s guests must use boot: disk", platform.OS)
+		return fmt.Errorf("platform.arch must be amd64 or arm64, got %q", platform.Arch)
 	}
 	return nil
 }
 
-func effectiveBoot(platform Platform) string {
-	if platform.Boot != "" {
-		return platform.Boot
-	}
-	return "rootfs"
-}
-
-func validateStep(file File, index int, step Step, secretIDs, cacheIDs map[string]string) error {
+func validateStep(index int, step Step, secretIDs, cacheIDs map[string]string) error {
 	count := 0
 	if step.Run != nil {
 		count++
 		if strings.TrimSpace(*step.Run) == "" {
 			return fmt.Errorf("step %d: run command is empty", index)
-		}
-		shell := step.Shell
-		if shell == "" {
-			shell = file.Spec.Build.Shell
-		}
-		if shell == "" {
-			return fmt.Errorf("step %d: run needs shell at build or step level", index)
 		}
 	}
 	if step.Copy != nil {
@@ -298,25 +506,55 @@ func validateStep(file File, index int, step Step, secretIDs, cacheIDs map[strin
 		if step.Copy.From == "" || step.Copy.To == "" {
 			return fmt.Errorf("step %d: copy needs from and to", index)
 		}
+		if step.Copy.Mode != "" {
+			if _, err := ParseMode(step.Copy.Mode); err != nil {
+				return fmt.Errorf("step %d: copy.mode: %w", index, err)
+			}
+		}
+		if strings.ContainsAny(step.Copy.Owner, " \t\n") {
+			return fmt.Errorf("step %d: copy.owner %q must not contain whitespace", index, step.Copy.Owner)
+		}
 	}
 	if step.Reboot != nil {
 		count++
-		boot := file.Spec.Platform.Boot
-		if boot == "" {
-			boot = "rootfs"
-			if file.Spec.Platform.OS != "linux" {
-				boot = "disk"
+		if step.Reboot.Timeout != "" {
+			if _, err := ParseTimeout(step.Reboot.Timeout); err != nil {
+				return fmt.Errorf("step %d: reboot.timeout: %w", index, err)
 			}
-		}
-		if boot != "disk" {
-			return fmt.Errorf("step %d: reboot is only valid for disk-backed guests", index)
 		}
 	}
 	if count != 1 {
 		return fmt.Errorf("step %d: exactly one of run, copy or reboot is required", index)
 	}
+	if step.Timeout != "" {
+		if _, err := ParseTimeout(step.Timeout); err != nil {
+			return fmt.Errorf("step %d: timeout: %w", index, err)
+		}
+	}
 	if step.Cache && step.Reboot != nil {
 		return fmt.Errorf("step %d: reboot cannot be cached", index)
+	}
+	if step.Run == nil {
+		action := "copy"
+		if step.Reboot != nil {
+			action = "reboot"
+		}
+		for _, modifier := range []struct {
+			name string
+			set  bool
+		}{
+			{"workdir", step.Workdir != ""},
+			{"user", step.User != ""},
+			{"shell", step.Shell != ""},
+			{"timeout", step.Timeout != ""},
+			{"env", len(step.Env) > 0},
+			{"secrets", len(step.Secrets) > 0},
+			{"caches", len(step.Caches) > 0},
+		} {
+			if modifier.set {
+				return fmt.Errorf("step %d: %s is not valid on a %s step", index, modifier.name, action)
+			}
+		}
 	}
 	for _, id := range step.Secrets {
 		if _, ok := secretIDs[id]; !ok {
@@ -332,42 +570,60 @@ func validateStep(file File, index int, step Step, secretIDs, cacheIDs map[strin
 }
 
 // Resolve validates that the host can build this definition and returns a plan.
-// A mutable base reference is rejected; use ResolveWithOptions to opt in to a
-// development build.
+// A mutable base reference is allowed; its resolved digest is recorded in the
+// lockfile. Use ResolveWithOptions to require a pinned base.
 func Resolve(file File, hostOS, hostArch string) (Plan, error) {
 	return ResolveWithOptions(file, hostOS, hostArch, ResolveOptions{})
 }
 
 // ResolveWithOptions validates and resolves a Pacafile with explicit policy.
 func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptions) (Plan, error) {
+	file = normalize(file)
 	if err := Validate(file); err != nil {
 		return Plan{}, err
 	}
-	from, err := artifact.ParseReference(file.Spec.From.Image)
+	platform := effectivePlatform(file, hostOS, hostArch)
+	boot := platform.Boot
+	for index, step := range file.Build.Steps {
+		if step.Reboot != nil && boot != "disk" {
+			return Plan{}, fmt.Errorf("step %d: reboot is only valid for disk-backed guests", index)
+		}
+	}
+	if file.Build.Shell == "" {
+		file.Build.Shell = defaultShell(platform.OS)
+	}
+	from, err := artifact.ParseReference(file.From)
 	if err != nil {
-		return Plan{}, fmt.Errorf("spec.from.image: %w", err)
+		return Plan{}, fmt.Errorf("from: %w", err)
 	}
 	floating := from.Digest == ""
-	if floating && !options.AllowFloating {
-		return Plan{}, fmt.Errorf("spec.from.image %q is not digest-pinned; use @sha256:... or pass --allow-floating for a development build", file.Spec.From.Image)
+	if floating && options.RequirePinned {
+		return Plan{}, fmt.Errorf("from %q is not digest-pinned; use @sha256:... or drop --require-pinned for a development build", file.From)
 	}
-	plan := Plan{File: file, HostOS: hostOS, HostArch: hostArch, FloatingBase: floating}
-	switch file.Spec.Platform.OS {
+	target := options.Target
+	if target == "" {
+		target = DefaultTarget(file.Name)
+	}
+	if _, err := artifact.ParseReference(target); err != nil {
+		return Plan{}, fmt.Errorf("target: %w", err)
+	}
+	plan := Plan{File: file, Platform: platform, Target: target, HostOS: hostOS, HostArch: hostArch, FloatingBase: floating}
+	switch platform.OS {
 	case "linux":
 		plan.Backend = "linux-rootfs"
 		if hostOS != "linux" {
 			return Plan{}, fmt.Errorf("linux guest builds require a linux host, host is %s/%s", hostOS, hostArch)
 		}
-		if hostArch != file.Spec.Platform.Arch {
-			return Plan{}, fmt.Errorf("linux guest is %s, host is %s", file.Spec.Platform.Arch, hostArch)
+		if hostArch != platform.Arch {
+			return Plan{}, fmt.Errorf("linux guest is %s, host is %s", platform.Arch, hostArch)
 		}
 	case "macos":
 		plan.Backend = "macos-vz"
 		if hostOS != "darwin" || hostArch != "arm64" {
 			return Plan{}, fmt.Errorf("macos guest builds require Apple silicon, host is %s/%s", hostOS, hostArch)
 		}
-		if file.Spec.Platform.Arch != "arm64" {
-			return Plan{}, fmt.Errorf("macos guests must be arm64, got %s", file.Spec.Platform.Arch)
+		if platform.Arch != "arm64" {
+			return Plan{}, fmt.Errorf("macos guests must be arm64, got %s", platform.Arch)
 		}
 	case "windows":
 		plan.Backend = "windows-hcs"
@@ -378,9 +634,327 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 	return plan, nil
 }
 
+func normalize(file File) File {
+	if file.Version == "" {
+		file.Version = Version
+	}
+	if file.Platform != nil {
+		platform := *file.Platform
+		platform.OS = canonicalOS(platform.OS)
+		platform.Arch = canonicalArch(platform.Arch)
+		file.Platform = &platform
+	}
+	return file
+}
+
+// canonicalOS accepts the names people type for a guest OS.
+func canonicalOS(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "darwin", "mac", "osx", "macos":
+		return "macos"
+	case "linux":
+		return "linux"
+	case "windows", "win":
+		return "windows"
+	default:
+		return strings.ToLower(strings.TrimSpace(value))
+	}
+}
+
+// canonicalArch accepts the names people type for a guest architecture.
+func canonicalArch(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "x86_64", "x86-64", "x64", "amd64":
+		return "amd64"
+	case "aarch64", "arm64v8", "arm64":
+		return "arm64"
+	default:
+		return strings.ToLower(strings.TrimSpace(value))
+	}
+}
+
+// effectivePlatform fills an omitted platform from the host. Every currently
+// supported build runs a guest for the host platform, so the host is the right
+// default and a mismatch is caught below.
+func effectivePlatform(file File, hostOS, hostArch string) Platform {
+	var platform Platform
+	if file.Platform != nil {
+		platform = *file.Platform
+	}
+	if platform.OS == "" {
+		platform.OS = guestOS(hostOS)
+	}
+	if platform.Arch == "" {
+		platform.Arch = hostArch
+	}
+	platform.Boot = defaultBoot(platform.OS)
+	return platform
+}
+
+func guestOS(hostOS string) string {
+	if hostOS == "darwin" {
+		return "macos"
+	}
+	return hostOS
+}
+
+func defaultBoot(os string) string {
+	if os == "linux" {
+		return "rootfs"
+	}
+	return "disk"
+}
+
+func defaultShell(os string) string {
+	if os == "windows" {
+		return "cmd /c"
+	}
+	return "/bin/sh -ec"
+}
+
+// ParseTimeout validates a duration such as 10m or 1h30m. An empty value means
+// no timeout. Invalid values are errors so a typo cannot silently disable a
+// timeout.
+func ParseTimeout(value string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return 0, nil
+	}
+	duration, err := time.ParseDuration(trimmed)
+	if err != nil || duration <= 0 {
+		return 0, fmt.Errorf("invalid duration %q; use a value such as 10m or 1h30m", value)
+	}
+	return duration, nil
+}
+
+// ParseMemoryMiB parses a memory size. A bare number is MiB. Suffixes g, gb,
+// gib, m, mb, mib, t, tb and tib are accepted in any case.
+func ParseMemoryMiB(value string) (int, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return 0, nil
+	}
+	lower := strings.ToLower(trimmed)
+	multiplier := 1
+	for _, suffix := range []struct {
+		text       string
+		multiplier int
+	}{
+		{"tib", 1024 * 1024}, {"tb", 1024 * 1024}, {"ti", 1024 * 1024}, {"t", 1024 * 1024},
+		{"gib", 1024}, {"gb", 1024}, {"gi", 1024}, {"g", 1024},
+		{"mib", 1}, {"mb", 1}, {"mi", 1}, {"m", 1},
+	} {
+		if strings.HasSuffix(lower, suffix.text) {
+			multiplier = suffix.multiplier
+			lower = strings.TrimSuffix(lower, suffix.text)
+			break
+		}
+	}
+	number, err := strconv.Atoi(strings.TrimSpace(lower))
+	if err != nil || number <= 0 {
+		return 0, fmt.Errorf("invalid memory %q; use a size such as 512MiB or 8GiB", value)
+	}
+	return number * multiplier, nil
+}
+
+// ParseMode parses a copy mode such as 0755 or 0o755.
+func ParseMode(value string) (uint32, error) {
+	trimmed := strings.TrimSpace(value)
+	trimmed = strings.TrimPrefix(trimmed, "0o")
+	trimmed = strings.TrimPrefix(trimmed, "0O")
+	parsed, err := strconv.ParseUint(trimmed, 8, 32)
+	if err != nil || parsed > 0o7777 {
+		return 0, fmt.Errorf("invalid mode %q; use octal such as 0755", value)
+	}
+	return uint32(parsed), nil
+}
+
+var knownFields = []string{
+	"version", "name", "from", "platform", "resources", "context", "build",
+	"os", "arch", "cpu", "memory", "dir",
+	"workdir", "user", "shell", "network", "timeout", "env", "secrets", "caches", "steps",
+	"run", "copy", "reboot", "cache", "to", "mode", "owner", "id", "target",
+}
+
+// typeFields narrows a field suggestion to the struct that produced the error.
+var typeFields = map[string][]string{
+	"File":       {"version", "name", "from", "platform", "resources", "context", "build"},
+	"Platform":   {"os", "arch"},
+	"Resources":  {"cpu", "memory"},
+	"Build":      {"workdir", "user", "shell", "network", "timeout", "env", "secrets", "caches", "steps"},
+	"Context":    {"dir"},
+	"Step":       {"run", "copy", "reboot", "workdir", "user", "shell", "timeout", "cache", "env", "secrets", "caches"},
+	"CopyStep":   {"from", "to", "mode", "owner"},
+	"RebootStep": {"timeout"},
+}
+
+var fieldRenames = map[string]string{
+	"cwd":    "workdir",
+	"docker": "build",
+}
+
+func fieldSuggestion(field string, candidates []string) string {
+	if replacement, ok := fieldRenames[field]; ok {
+		return "; did you mean " + replacement + "?"
+	}
+	limit := 2
+	if len(field) <= 3 {
+		limit = 1
+	}
+	best, bestDistance := "", limit+1
+	for _, candidate := range candidates {
+		if distance := editDistance(field, candidate); distance < bestDistance {
+			best, bestDistance = candidate, distance
+		}
+	}
+	if best == "" || best == field {
+		return ""
+	}
+	return "; did you mean " + best + "?"
+}
+
+func sortedKeys(set map[string]bool) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func annotateKnownField(err error) error {
+	message := err.Error()
+	if strings.Contains(message, "did you mean") {
+		return err
+	}
+	start := strings.Index(message, "field ")
+	if start < 0 {
+		return err
+	}
+	rest := message[start+len("field "):]
+	end := strings.Index(rest, " not found")
+	if end <= 0 {
+		return err
+	}
+	candidates := knownFields
+	if marker := strings.Index(message, "in type pacafile."); marker >= 0 {
+		name := message[marker+len("in type pacafile."):]
+		for index, character := range name {
+			if !(character == '_' || character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character >= '0' && character <= '9') {
+				name = name[:index]
+				break
+			}
+		}
+		if fields, ok := typeFields[name]; ok {
+			candidates = fields
+		}
+	}
+	if suggestion := fieldSuggestion(rest[:end], candidates); suggestion != "" {
+		return errors.New(message + suggestion)
+	}
+	return err
+}
+
+// editDistance is the Levenshtein distance between two short field names.
+func editDistance(a, b string) int {
+	previous := make([]int, len(b)+1)
+	current := make([]int, len(b)+1)
+	for j := range previous {
+		previous[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		current[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			current[j] = min(previous[j]+1, current[j-1]+1, previous[j-1]+cost)
+		}
+		previous, current = current, previous
+	}
+	return previous[len(b)]
+}
+
+func min(values ...int) int {
+	smallest := values[0]
+	for _, value := range values[1:] {
+		if value < smallest {
+			smallest = value
+		}
+	}
+	return smallest
+}
+
+// CheckFiles verifies the parts of a Pacafile that touch the host filesystem:
+// the context directory and every copy source. Run it after Validate for a
+// `--check` that fails before booting a VM.
+func CheckFiles(file File) error {
+	contextDir := file.Context.Dir
+	if contextDir != "" {
+		info, err := os.Stat(contextDir)
+		if err != nil {
+			return fmt.Errorf("context %s: %w", contextDir, err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("context %s is not a directory", contextDir)
+		}
+	}
+	for index, step := range file.Build.Steps {
+		if step.Copy == nil {
+			continue
+		}
+		source := step.Copy.From
+		if !filepath.IsAbs(source) {
+			base := contextDir
+			if base == "" {
+				base = "."
+			}
+			source = filepath.Join(base, source)
+		}
+		if _, err := os.Stat(source); err != nil {
+			return fmt.Errorf("step %d: copy source %s: %w", index, step.Copy.From, err)
+		}
+	}
+	return nil
+}
+
 // HostPlatform returns the current runtime platform.
 func HostPlatform() (string, string) {
 	return runtime.GOOS, runtime.GOARCH
+}
+
+// PinFrom rewrites the top-level from field to pinned and preserves the rest of
+// the document, including comments.
+func PinFrom(data []byte, pinned string) ([]byte, error) {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse Pacafile: %w", err)
+	}
+	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("parse Pacafile: document is not a mapping")
+	}
+	value := mappingValue(root.Content[0], "from")
+	if value == nil {
+		return nil, errors.New("Pacafile has no from field to pin")
+	}
+	value.Kind = yaml.ScalarNode
+	value.Tag = "!!str"
+	value.Value = pinned
+	value.Style = 0
+	value.Content = nil
+	value.Anchor = ""
+
+	var buffer bytes.Buffer
+	encoder := yaml.NewEncoder(&buffer)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(&root); err != nil {
+		return nil, err
+	}
+	if err := encoder.Close(); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
 }
 
 // Lock is the reproducibility record written after a successful build.

@@ -16,11 +16,10 @@ func TestLinuxStepKeyChangesWithContext(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(contextDir, "input"), []byte("one"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := pacafile.Plan{File: pacafile.File{Spec: pacafile.Spec{
-		Platform: pacafile.Platform{OS: "linux", Arch: "amd64"},
-		Context:  pacafile.Context{Dir: contextDir},
-		Build:    pacafile.Build{Shell: "/bin/sh -euc"},
-	}}}
+	plan := pacafile.Plan{Platform: pacafile.Platform{OS: "linux", Arch: "amd64"}, File: pacafile.File{
+		Context: pacafile.Context{Dir: contextDir},
+		Build:   pacafile.Build{Shell: "/bin/sh -euc"},
+	}}
 	step := pacafile.Step{Copy: &pacafile.CopyStep{From: "input", To: "/input"}}
 	parent := artifact.FromBytes([]byte("parent"))
 	first, err := linuxStepKey(parent, step, plan)

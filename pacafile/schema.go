@@ -1,0 +1,125 @@
+package pacafile
+
+// Schema returns a JSON Schema for the current Pacafile format. Editors can
+// use it for completion and validation.
+func Schema() string {
+	return pacafileSchema
+}
+
+const pacafileSchema = `{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paca.dev/schemas/pacafile-v1alpha2.json",
+  "title": "Pacafile",
+  "description": "One Paca image definition. Where the image is published is an invocation argument, not part of the file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "from", "build"],
+  "properties": {
+    "version": {"type": "string", "const": "v1alpha2"},
+    "name": {"type": "string", "description": "Image name; also the default local target name."},
+    "from": {"type": "string", "description": "Base image reference, paca:// or file://."},
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional. Defaults to the host platform. Set it to fail early on the wrong host.",
+      "properties": {
+        "os": {"type": "string", "enum": ["linux", "macos", "darwin", "windows", "win"]},
+        "arch": {"type": "string", "enum": ["amd64", "x86_64", "x86-64", "arm64", "aarch64"]}
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {"type": "integer", "minimum": 1},
+        "memory": {
+          "oneOf": [
+            {"type": "string", "description": "For example 8GiB or 512M."},
+            {"type": "integer", "minimum": 1, "description": "MiB when there is no unit."}
+          ]
+        }
+      }
+    },
+    "context": {
+      "oneOf": [
+        {"type": "string", "description": "Build context directory; shorthand for {dir: ...}."},
+        {"type": "object", "additionalProperties": false, "properties": {"dir": {"type": "string"}}}
+      ]
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps"],
+      "properties": {
+        "workdir": {"type": "string"},
+        "user": {"type": "string"},
+        "shell": {"type": "string"},
+        "network": {"type": "string", "enum": ["none", "nat"]},
+        "timeout": {"type": "string", "description": "For example 10m or 1h30m."},
+        "env": {"type": "object", "additionalProperties": {"type": "string"}},
+        "secrets": {"$ref": "#/$defs/mounts"},
+        "caches": {"$ref": "#/$defs/mounts"},
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/step"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "mounts": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": {"type": "string"}, "description": "Map of id to guest target."},
+        {"type": "array", "items": {"$ref": "#/$defs/mount"}}
+      ]
+    },
+    "mount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "target"],
+      "properties": {
+        "id": {"type": "string"},
+        "target": {"type": "string"}
+      }
+    },
+    "step": {
+      "oneOf": [
+        {"type": "string", "const": "reboot"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "run": {"type": "string"},
+            "copy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": {
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "mode": {"type": "string", "description": "Octal, for example 0755."},
+                "owner": {"type": "string"}
+              }
+            },
+            "reboot": {"type": "object", "additionalProperties": false, "properties": {"timeout": {"type": "string"}}},
+            "workdir": {"type": "string"},
+            "user": {"type": "string"},
+            "shell": {"type": "string"},
+            "timeout": {"type": "string"},
+            "cache": {"type": "boolean"},
+            "env": {"type": "object", "additionalProperties": {"type": "string"}},
+            "secrets": {"type": "array", "items": {"type": "string"}},
+            "caches": {"type": "array", "items": {"type": "string"}}
+          },
+          "oneOf": [
+            {"required": ["run"]},
+            {"required": ["copy"]},
+            {"required": ["reboot"]}
+          ]
+        }
+      ]
+    }
+  }
+}
+`

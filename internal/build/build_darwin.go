@@ -28,8 +28,8 @@ import (
 // provisioning it through the agent, committing the disk/NVRAM, and saving the
 // result as a Paca artifact.
 func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, useCache, push bool, options Options) error {
-	if plan.File.Spec.Platform.OS != "macos" {
-		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.File.Spec.Platform.OS)
+	if plan.Platform.OS != "macos" {
+		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.Platform.OS)
 	}
 	log := options.logWriter()
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -38,7 +38,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return err
 	}
-	from, err := artifact.ParseReference(plan.File.Spec.From.Image)
+	from, err := artifact.ParseReference(plan.File.From)
 	if err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 
 	secretTargets := map[string]string{}
-	for _, secret := range plan.File.Spec.Build.Secrets {
+	for _, secret := range plan.File.Build.Secrets {
 		if _, ok := secretSources[secret.ID]; !ok {
 			return fmt.Errorf("secret %q has no --secret source", secret.ID)
 		}
@@ -73,10 +73,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			fmt.Fprintln(log, message)
 		})
 		stepCache = newMacStepCache(cacheStore, snapshotter, manifest.Digest,
-			plan.File.Spec.Platform.OS+"/"+plan.File.Spec.Platform.Arch)
+			plan.Platform.OS+"/"+plan.Platform.Arch)
 	}
-	cacheShares := make([]run.Share, 0, len(plan.File.Spec.Build.Caches))
-	for _, cache := range plan.File.Spec.Build.Caches {
+	cacheShares := make([]run.Share, 0, len(plan.File.Build.Caches))
+	for _, cache := range plan.File.Build.Caches {
 		cacheDir := filepath.Join(homeDir, "cache", "build", cache.ID)
 		if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 			return err
@@ -101,11 +101,15 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		}
 	}()
 	defer close(finished)
+	memory, err := pacafile.ParseMemoryMiB(string(plan.File.Resources.Memory))
+	if err != nil {
+		return fmt.Errorf("resources.memory: %w", err)
+	}
 	if _, err := runtime.Create(homeDir, baseName, runtime.CreateOptions{
 		Name:      runName,
-		Network:   plan.File.Spec.Build.Network,
-		CPUCount:  plan.File.Spec.Resources.CPU,
-		MemoryMiB: memoryMiB(plan.File.Spec.Resources.Memory),
+		Network:   plan.File.Build.Network,
+		CPUCount:  plan.File.Resources.CPU,
+		MemoryMiB: memory,
 		Shares:    cacheShares,
 	}); err != nil {
 		return err
@@ -124,7 +128,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("build cancelled: %w", err)
 	}
-	for index, step := range plan.File.Spec.Build.Steps {
+	for index, step := range plan.File.Build.Steps {
 		if err := build.runStep(ctx, index, step); err != nil {
 			return err
 		}
@@ -143,7 +147,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return fmt.Errorf("load committed image: %w", err)
 	}
-	out, err := artifact.ParseReference(plan.File.Spec.Output.Ref)
+	out, err := artifact.ParseReference(plan.Target)
 	if err != nil {
 		return err
 	}

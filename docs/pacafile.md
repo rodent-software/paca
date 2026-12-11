@@ -5,68 +5,97 @@ artifacts; it is not a Dockerfile and does not use OCI media types. The
 artifact manifest and media types are documented in
 [artifacts.md](artifacts.md).
 
-## Shape
+The format is flat: `name`, `from` and `build` are top-level. A Pacafile is one
+image definition, not a Kubernetes-style resource. Where the image is published
+is an invocation argument (`-t`), not part of the file.
+
+## The smallest useful file
 
 ```yaml
-apiVersion: paca.dev/v1alpha1
-kind: Image
-metadata:
-  name: ci-macos
-spec:
-  platform:
-    os: macos          # linux | macos | windows
-    arch: arm64
-    boot: disk         # rootfs | disk
-    diskFormat: raw
-
-  from:
-    image: paca://forge.example.com/base/macos@sha256:...
-
-  resources:
-    cpu: 4
-    memory: 8GiB
-    disk: 64GiB
-
-  context:
-    dir: .
-    ignore: .pacaignore
-
-  build:
-    workdir: /workspace
-    user: admin
-    shell: /bin/sh -euc
-    network: nat
-    steps:
-      - copy:
-          from: scripts
-          to: /tmp/scripts
-      - run: /tmp/scripts/install.sh
-        cache: true        # optional step cache
-      - reboot: {}
-      - run: /usr/bin/true
-        cache: true
-
-  output:
-    type: paca
-    ref: paca://forge.example.com/images/macos:latest
+name: ci-linux
+from: paca://forge.example.com/base/debian:bookworm-amd64
+build:
+  steps:
+    - run: echo hello
 ```
 
-A Pacafile targets one platform. One target per file is the current rule; a
-multi-target matrix is a later extension.
+That is a complete Pacafile. Everything else is optional:
+
+- `platform` defaults to the host.
+- `from` may use a tag; the resolved digest is written to `Pacafile.lock`.
+- the local build target is `paca://local/<name>:latest`; override it with `-t`.
+- `build.shell` defaults to `/bin/sh -ec`.
+- sizes and durations are validated, so a typo fails `--check` instead of
+  silently using a default.
+
+## Full shape
+
+```yaml
+version: v1alpha2        # optional; this is the only accepted value
+
+name: ci-macos           # required; also names the default local target
+
+from: paca://forge.example.com/base/macos@sha256:...   # required
+
+platform:                # optional; defaults to the host
+  os: macos              # linux | macos | windows (darwin is an alias)
+  arch: arm64            # amd64 | arm64 (x86_64 and aarch64 are aliases)
+
+resources:               # optional
+  cpu: 4
+  memory: 8GiB           # 8G, 8192M and 8192 are also accepted
+
+context: .               # optional; a path is shorthand for {dir: ...}
+
+build:
+  workdir: /workspace
+  user: admin
+  shell: /bin/sh -ec
+  network: nat           # none | nat
+  timeout: 10m
+  env:
+    KEY: value
+  secrets:               # a map, or a list of id/target entries
+    token: /run/secrets/token
+  caches:
+    go: /root/go
+  steps:
+    - copy:
+        from: scripts
+        to: /tmp/scripts
+    - run: /tmp/scripts/install.sh
+      cache: true
+    - reboot
+    - run: /usr/bin/true
+      cache: true
+```
+
+Only one of `run`, `copy` or `reboot` may appear in a step. `reboot` is a bare
+list item; `reboot: {}` still parses. Modifiers belong to the action they
+affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
+`caches`; `copy` takes `mode`, `owner` and `cache`; `reboot` takes only its own
+`timeout`. Anything else is rejected instead of ignored.
 
 ## Rules
 
-- `from.image` must use `paca://` or `file://`. OCI references are rejected.
-- `from.image` must be pinned by digest (`@sha256:...`) for a normal build.
-  A mutable tag or path is rejected unless `--allow-floating` is passed; Paca
-  warns, and the resolved base digest is still written to `Pacafile.lock`.
-  Use `--allow-floating` for development only.
+- `from` must use `paca://` or `file://`. OCI references are rejected.
+- A tag is allowed. Paca resolves it and writes the resolved digest to
+  `Pacafile.lock`; release builds that must not depend on a mutable tag pass
+  `--require-pinned`.
 - The base must be a Paca artifact. A macOS or Windows base must already be
   prepared with Paca's agent.
-- `run` needs a shell at the step or build level. Paca does not translate one
-  guest OS's shell into another.
-- `copy` copies from the build context into the guest.
+- `name` is a reference name: no `:`, `@` or whitespace. It seeds the default
+  local target.
+- `platform` is optional. When omitted, Paca uses the host OS and
+  architecture. Guest boot mode is derived from the OS, so there is no `boot`
+  field. Set `platform` to fail early on the wrong host; `darwin`, `x86_64` and
+  `aarch64` are accepted and canonicalized.
+- `run` uses the step `shell`, then `build.shell`, then `/bin/sh -ec`.
+- `copy` copies from the build context into the guest. `mode` is octal and
+  `owner` is `user` or `user:group`.
 - `reboot` is valid only for disk-backed guests.
+- `timeout` and `resources.memory` accept a size or duration and reject an
+  invalid value; a typo does not silently fall back to a default.
 - `cache: true` marks a step as a cache checkpoint. Linux stores incremental
   rootfs layers; macOS stores host-local APFS clones of the guest disk and
   NVRAM. Steps with secrets or cache mounts are not cached. It is not valid on
@@ -74,57 +103,47 @@ multi-target matrix is a later extension.
 - Secrets are declared under `build.secrets` and referenced by step ID. They
   are mounted only for that step.
 - Caches are declared under `build.caches` and referenced by step ID.
-- `output.type` must be `paca`.
 
 ## Example
 
 A small Linux rootfs image that copies a file in and caches the final step:
 
 ```yaml
-apiVersion: paca.dev/v1alpha1
-kind: Image
-metadata:
-  name: linux-example
-spec:
-  platform:
-    os: linux
-    arch: amd64
-    boot: rootfs
-  from:
-    image: paca://local/linux-base@sha256:...
-  context:
-    dir: .
-  build:
-    shell: /bin/sh -euc
-    steps:
-      - copy:
-          from: hello.txt
-          to: /hello.txt
-      - run: cat /hello.txt
-      - run: echo built > /built
-        cache: true
-  output:
-    type: paca
-    ref: paca://local/linux-example:latest
+name: linux-example
+from: paca://local/linux-base:latest
+context: .
+build:
+  steps:
+    - copy:
+        from: hello.txt
+        to: /hello.txt
+    - run: cat /hello.txt
+    - run: echo built > /built
+      cache: true
 ```
 
-Replace the base digest with the one printed by `paca image save`.
+Use `paca build -f Pacafile --pin` to replace the tag with the resolved digest
+in the file, and `paca build -f Pacafile --check` to validate without booting.
+`--check` also verifies that the context directory and every `copy` source
+exist. `paca init` writes a commented starter file.
 
 ## Commands
 
 ```sh
-paca build -f Pacafile --check
-paca build -f Pacafile --print-plan
+paca init                                   # write a starter Pacafile
+paca build -f Pacafile --check              # validate, no VM
+paca build -f Pacafile --print-plan         # show backend, base, steps, target
 paca build -f Pacafile -t paca://forge.example.com/images/macos:latest
 paca build -f Pacafile --no-cache
-paca build -f Pacafile --push             # also publish output.ref
-paca build -f Pacafile --allow-floating   # development only
+paca build -f Pacafile -t paca://... --push # publish to -t
+paca build -f Pacafile --require-pinned     # reject a tag base (release CI)
+paca build -f Pacafile --pin                # rewrite from to a digest
+paca build --schema                         # print the JSON Schema
 ```
 
-`--check` validates without starting a VM. `--print-plan` shows the host
-backend, base, steps and output. `--allow-floating` permits a tag or path base
-for development and prints a warning; release builds should use a digest. A
-Linux build runs a writable rootfs VM,
+`--check` validates without starting a VM and checks the host filesystem. `--print-plan`
+shows the host backend, base, steps, target and the effective `shell`, `network`,
+`cpu` and `memory`. A Linux build runs a writable rootfs VM,
 executes the steps through the agent, and saves the result as a Paca artifact.
 A macOS build boots a clone of the prepared base, provisions it, commits the
 disk/NVRAM, and saves the result. Windows build execution is still blocked on
@@ -139,6 +158,14 @@ are written after the first layer. On macOS the fast path is an APFS clone of
 `disk.img` and `nvram.bin`, not a chunked artifact. Linux rootfs output layers
 normalize file timestamps, so an unchanged build produces a stable artifact
 digest.
+
+## Publishing
+
+A Pacafile does not name where its image is published. A build saves under
+`paca://local/<name>:latest`; `-t <reference>` overrides that for one
+invocation, and `--push` publishes the same reference. This keeps a checked-in
+recipe free of environment-specific hosts and lets the same file build locally
+and in CI.
 
 ## Provenance
 
@@ -246,6 +273,6 @@ paca image pull paca://forge.example.com/paca/acme/images/ci-macos:latest --name
 ```
 
 `<home>/remotes.json` can map several reference prefixes to repositories. Vole is the first supported host. Tags remain useful for
-`output.ref`, `paca image save`, `paca image push`, `paca image pull` and
+`-t`, `paca image save`, `paca image push`, `paca image pull` and
 `paca run`; they are aliases, not reproducible build inputs. There is no OCI
 registry, Docker/Podman image compatibility or Tart media type support.

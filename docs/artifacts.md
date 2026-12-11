@@ -143,5 +143,7 @@ For several repositories, map reference prefixes in `<home>/remotes.json`:
 The longest matching prefix selects the repository; the remainder is the image
 key inside it. `--remote` and `--prefix` override configuration for one command.
 
-Tags are aliases. Pacafile build inputs must be digest-pinned; output tags are
-allowed and the output digest is recorded in `Pacafile.lock`.
+Tags are aliases. A Pacafile `from` may be a tag; the build resolves it and
+records the digest in `Pacafile.lock`. Release builds pass `--require-pinned` to
+reject a mutable base. A `-t` publish target may use a tag; the output digest is
+recorded in the lockfile.
