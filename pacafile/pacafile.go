@@ -39,6 +39,7 @@ type File struct {
 	Resources Resources `yaml:"resources,omitempty"`
 	Context   Context   `yaml:"context,omitempty"`
 	Build     Build     `yaml:"build"`
+	Image     Image     `yaml:"image,omitempty"`
 
 	Raw    []byte          `yaml:"-"`
 	Digest artifact.Digest `yaml:"-"`
@@ -110,6 +111,16 @@ type Build struct {
 	Secrets Secrets           `yaml:"secrets,omitempty"`
 	Caches  Caches            `yaml:"caches,omitempty"`
 	Steps   []Step            `yaml:"steps"`
+}
+
+// Image is the runtime configuration recorded for the built image. Vole reads
+// Env as the job environment (for example to opt in to /cache).
+type Image struct {
+	Env        map[string]string `yaml:"env,omitempty"`
+	Workdir    string            `yaml:"workdir,omitempty"`
+	User       string            `yaml:"user,omitempty"`
+	Entrypoint []string          `yaml:"entrypoint,omitempty"`
+	Cmd        []string          `yaml:"cmd,omitempty"`
 }
 
 type Secret struct {
@@ -447,6 +458,11 @@ func Validate(file File) error {
 	}
 	if file.Build.Network != "" && file.Build.Network != "none" && file.Build.Network != "nat" {
 		return fmt.Errorf("build.network must be none or nat, got %q", file.Build.Network)
+	}
+	for key := range file.Image.Env {
+		if strings.TrimSpace(key) == "" || strings.ContainsAny(key, "= \t\n") {
+			return fmt.Errorf("image.env: %q is not an environment variable name", key)
+		}
 	}
 	if len(file.Build.Steps) == 0 {
 		return errors.New("build.steps must not be empty")

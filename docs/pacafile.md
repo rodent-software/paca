@@ -68,6 +68,11 @@ build:
     - reboot
     - run: /usr/bin/true
       cache: true
+
+image:                   # optional runtime defaults; Vole reads env for jobs
+  env:
+    GOMODCACHE: /cache/go-mod
+  workdir: /workspace
 ```
 
 Only one of `run`, `copy` or `reboot` may appear in a step. `reboot` is a bare

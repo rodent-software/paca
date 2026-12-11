@@ -451,3 +451,18 @@ func TestRejectBadName(t *testing.T) {
 		}
 	}
 }
+
+func TestImageDefaults(t *testing.T) {
+	text := beforeBuild(validLinux, "image:\n  env:\n    GOMODCACHE: /cache/go-mod\n  workdir: /workspace\n")
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Image.Env["GOMODCACHE"] != "/cache/go-mod" || file.Image.Workdir != "/workspace" {
+		t.Fatalf("image = %+v", file.Image)
+	}
+	bad := beforeBuild(validLinux, "image:\n  env:\n    \"BAD KEY\": x\n")
+	if _, err := Parse([]byte(bad)); err == nil || !strings.Contains(err.Error(), "image.env") {
+		t.Fatalf("error = %v", err)
+	}
+}

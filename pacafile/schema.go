@@ -65,6 +65,18 @@ const pacafileSchema = `{
           "items": {"$ref": "#/$defs/step"}
         }
       }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Runtime defaults recorded for the image. Vole reads env as the job environment.",
+      "properties": {
+        "env": {"type": "object", "additionalProperties": {"type": "string"}},
+        "workdir": {"type": "string"},
+        "user": {"type": "string"},
+        "entrypoint": {"type": "array", "items": {"type": "string"}},
+        "cmd": {"type": "array", "items": {"type": "string"}}
+      }
     }
   },
   "$defs": {
