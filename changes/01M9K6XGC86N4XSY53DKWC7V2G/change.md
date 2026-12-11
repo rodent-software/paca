@@ -1,11 +1,15 @@
 ---
 title: "Migrate the Vole image definitions to Pacafile v1alpha2"
-state: open
+state: merged
 author: keenan
 base: main
 head: 9fdd4e00910484922df15aa74804efd7b60512db
 head_ref: pacafile-vole-definitions
 created: 2026-12-11T18:47:44Z
+merged_base: 7f929a352a30203f5a346bc5c33b030fcc6ac32a
+merged_head: 9fdd4e00910484922df15aa74804efd7b60512db
+merged_by: keenan
+merged_at: 2026-12-11T18:59:36Z
 ---
 ## Summary
 
