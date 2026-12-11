@@ -1,11 +1,15 @@
 ---
 title: "Pacafiles: flat schema, host defaults and strict validation"
-state: open
+state: merged
 author: keenan
 base: main
 head: 7f929a352a30203f5a346bc5c33b030fcc6ac32a
 head_ref: pacafile-definitions
 created: 2026-12-11T17:51:48Z
+merged_base: 3f32c3e29de2efe0a27b06d71281363d3cd8c646
+merged_head: 7f929a352a30203f5a346bc5c33b030fcc6ac32a
+merged_by: keenan
+merged_at: 2026-12-11T18:39:51Z
 ---
 ## Summary
 
