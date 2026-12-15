@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: Linux image building spike"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T21:41:37Z
 labels:
