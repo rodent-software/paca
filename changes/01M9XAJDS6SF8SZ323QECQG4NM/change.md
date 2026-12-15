@@ -1,11 +1,15 @@
 ---
 title: "Windows HCS: image commit and Pacafile builder"
-state: open
+state: merged
 author: keenan
 base: main
 head: 09ca6675cadbd22c6aa4f89a279e82bb11e5583c
 head_ref: windows-hcs-builder
 created: 2026-12-15T17:03:59Z
+merged_base: 0b9a3582814035d98f9e53b0b696f9f0daf910eb
+merged_head: 09ca6675cadbd22c6aa4f89a279e82bb11e5583c
+merged_by: keenan
+merged_at: 2026-12-15T17:04:12Z
 ---
 Implements the Windows commit and Pacafile builder path for #70 (01M9706QFYMRGE6RC025C0T42X).
 
