@@ -1,11 +1,15 @@
 ---
 title: "Windows HCS runtime: HvSocket agent, run/create/exec/cp/stop/rm"
-state: open
+state: merged
 author: keenan
 base: main
 head: 0b9a3582814035d98f9e53b0b696f9f0daf910eb
 head_ref: windows-hcs-run
 created: 2026-12-15T16:36:24Z
+merged_base: e8103381456bf40c579f498d05762c23c1ddd5df
+merged_head: 0b9a3582814035d98f9e53b0b696f9f0daf910eb
+merged_by: keenan
+merged_at: 2026-12-15T16:36:45Z
 ---
 Implements the first Windows runtime slice for #70 (01M9706QFYMRGE6RC025C0T42X).
 
