@@ -1,6 +1,6 @@
 ---
 title: "Windows: HCS runtime and Pacafile builder"
-state: open
+state: closed
 author: keenan
 created: 2026-12-07T00:59:33Z
 labels:
