@@ -20,7 +20,7 @@ func lockPoolFile(file *os.File) (func(), error) {
 	return func() { _ = unix.Flock(int(file.Fd()), unix.LOCK_UN) }, nil
 }
 
-func poolImageFingerprintFiles() []string { return []string{"disk.img", "nvram.bin"} }
+func poolImageFingerprintFiles(string) []string { return []string{"disk.img", "nvram.bin"} }
 
 func prepareHostFingerprint(w byteWriter) {
 	model, _ := unix.Sysctl("hw.model")

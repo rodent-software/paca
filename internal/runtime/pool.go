@@ -148,7 +148,7 @@ func PoolFingerprint(imageDir string) (string, error) {
 			return "", err
 		}
 	}
-	for _, name := range poolImageFingerprintFiles() {
+	for _, name := range poolImageFingerprintFiles(imageDir) {
 		info, err := os.Stat(filepath.Join(imageDir, name))
 		if err != nil {
 			return "", err

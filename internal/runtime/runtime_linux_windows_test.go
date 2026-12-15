@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,10 +37,10 @@ func TestLinuxHCSRunOptionsRejectedBeforeBoot(t *testing.T) {
 	writeStreamedLinuxImage(t, homeDir, "alpine", 1)
 	sharePath := t.TempDir()
 	for name, options := range map[string]RunOptions{
-		"network nat": {Network: "nat"},
+		"bad network": {Network: "bridge"},
 		"vtpm":        {VTPM: true},
 		"snapshot":    {Snapshot: "snap"},
-		"share":       {Shares: []run.Share{{HostPath: sharePath, Tag: "x"}}},
+		"bad share":   {Shares: []run.Share{{HostPath: sharePath, Tag: "x", MountPoint: "relative/path"}}},
 		"rootfs disk": {RootfsMode: "disk"},
 		"cloud":       {CloudHypervisor: `C:\ch`},
 		"virtiofsd":   {VirtioFSD: `C:\v`},
@@ -62,12 +63,12 @@ func TestLinuxHCSCreateOptionsRejectedBeforeBoot(t *testing.T) {
 	writeStreamedLinuxImage(t, homeDir, "alpine", 1)
 	sharePath := t.TempDir()
 	for name, options := range map[string]CreateOptions{
-		"network nat": {Network: "nat"},
+		"bad network": {Network: "bridge"},
 		"vtpm":        {VTPM: true},
 		"snapshot":    {Snapshot: "snap"},
 		"cache snap":  {SnapshotDiskPath: `C:\missing.vhdx`},
-		"pool":        {Pool: true},
-		"share":       {Shares: []run.Share{{HostPath: sharePath, Tag: "x"}}},
+		"pool nat":    {Pool: true, Network: "nat"},
+		"bad share":   {Shares: []run.Share{{HostPath: sharePath, Tag: "x", MountPoint: "relative/path"}}},
 		"rootfs disk": {RootfsMode: "disk"},
 		"kernel opt":  {CloudHypervisor: `C:\ch`},
 		"bad publish": {Publish: []string{"8080:99999"}},
@@ -122,14 +123,23 @@ func TestPrepareLinuxHCSTransport(t *testing.T) {
 }
 
 func TestLinuxHCSCmdlineAndExecRequest(t *testing.T) {
-	cmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz", "rootfs.0001.tar.gz"})
+	cmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz", "rootfs.0001.tar.gz"}, "none", "", "", 0)
 	for _, want := range []string{
 		"console=ttyS0,115200", "rdinit=/init", "paca.agent=1", "paca.vsock_port=1024",
 		"paca.share_tag=paca-root", "paca.share_port=50001",
-		"paca.rootfs_layers=rootfs.0000.tar.gz,rootfs.0001.tar.gz",
+		"paca.rootfs_layers=rootfs.0000.tar.gz,rootfs.0001.tar.gz", "paca.net=0",
 	} {
 		if !strings.Contains(cmdline, want) {
 			t.Fatalf("cmdline missing %q: %s", want, cmdline)
+		}
+	}
+	natCmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz"}, "nat", "192.168.42.2", "192.168.42.1", 24)
+	for _, want := range []string{
+		"paca.net=1", "paca.net_transport=hcn", "paca.net_ip=192.168.42.2/24",
+		"paca.net_gateway=192.168.42.1", "paca.net_dns=192.168.42.1,8.8.8.8",
+	} {
+		if !strings.Contains(natCmdline, want) {
+			t.Fatalf("nat cmdline missing %q: %s", want, natCmdline)
 		}
 	}
 	img := image.Image{Config: image.Config{Process: &image.Process{
@@ -151,5 +161,88 @@ func TestLinuxHCSCmdlineAndExecRequest(t *testing.T) {
 	empty := linuxHCSExecRequest(image.Image{}, RunOptions{}, nil)
 	if len(empty.Command) == 0 || empty.Command[0] != "/bin/sh" {
 		t.Fatalf("default command = %#v", empty.Command)
+	}
+}
+
+func TestValidateLinuxWindowsShares(t *testing.T) {
+	host := t.TempDir()
+	second := filepath.Join(host, "second")
+	if err := os.Mkdir(second, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shares, err := validateLinuxWindowsShares([]run.Share{
+		{HostPath: host, Tag: "one"},
+		{HostPath: second, Tag: "two", ReadOnly: true},
+		{HostPath: host, Tag: "three", MountPoint: "/data/three", ReadOnly: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shares) != 3 {
+		t.Fatalf("shares = %+v", shares)
+	}
+	if shares[0].MountPoint != "/workspace" || shares[1].MountPoint != "/paca/two" || shares[2].MountPoint != "/data/three" || !shares[2].ReadOnly {
+		t.Fatalf("mount points = %+v", shares)
+	}
+	for _, bad := range [][]run.Share{
+		{{HostPath: host, Tag: "paca-root"}},
+		{{HostPath: host, Tag: "x", MountPoint: "/proc/self"}},
+		{{HostPath: host, Tag: "x", MountPoint: "/"}},
+		{{HostPath: host, Tag: "x", MountPoint: "relative"}},
+		{{HostPath: host, Tag: "dup"}, {HostPath: second, Tag: "dup"}},
+	} {
+		if _, err := validateLinuxWindowsShares(bad); err == nil {
+			t.Fatalf("validateLinuxWindowsShares(%+v) was accepted", bad)
+		}
+	}
+}
+
+func TestWriteLinuxHCSShareSpec(t *testing.T) {
+	dir := t.TempDir()
+	shares := []run.Share{
+		{HostPath: `C:\work`, Tag: "work", MountPoint: "/workspace"},
+		{HostPath: `C:\ro`, Tag: "ro", MountPoint: "/cache", ReadOnly: true},
+	}
+	if err := writeLinuxHCSShareSpec(dir, shares); err != nil {
+		t.Fatal(err)
+	}
+	var spec linuxHCSShareSpecFile
+	data, err := os.ReadFile(filepath.Join(dir, "paca-shares.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Shares) != 2 {
+		t.Fatalf("share spec = %+v", spec)
+	}
+	if spec.Shares[0].Tag != "work" || spec.Shares[0].Port != 50002 || spec.Shares[0].MountPoint != "/workspace" || spec.Shares[0].ReadOnly {
+		t.Fatalf("first share spec = %+v", spec.Shares[0])
+	}
+	if spec.Shares[1].Tag != "ro" || spec.Shares[1].Port != 50003 || spec.Shares[1].MountPoint != "/cache" || !spec.Shares[1].ReadOnly {
+		t.Fatalf("second share spec = %+v", spec.Shares[1])
+	}
+	if err := writeLinuxHCSShareSpec(dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "paca-shares.json")); !os.IsNotExist(err) {
+		t.Fatalf("empty share spec was not removed: %v", err)
+	}
+}
+
+func TestLinuxHCSCommitCommandExcludesShares(t *testing.T) {
+	command := linuxHCSCommitCommand([]run.Share{
+		{Tag: "paca-root", MountPoint: "/"},
+		{Tag: "work", MountPoint: "/workspace"},
+		{Tag: "ro", MountPoint: "/cache/data"},
+	})
+	for _, want := range []string{"--exclude=./workspace", "--exclude=./cache/data", "'-C'", "'/'"} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("commit command missing %q: %s", want, command)
+		}
+	}
+	if strings.Contains(command, "./proc") && !strings.Contains(command, "--exclude=./proc") {
+		t.Fatalf("commit command missing proc exclusion: %s", command)
 	}
 }

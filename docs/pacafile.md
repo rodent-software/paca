@@ -185,7 +185,8 @@ Declared caches are copied in/out of the Windows guest through the agent. Linux
 rootfs output layers normalize file timestamps, so an unchanged build produces
 a stable artifact digest. For Linux guests on Windows, caching is disabled
 (logged), `build.caches` is rejected, and only `build.network: none` is
-accepted.
+accepted; runtime networking for Linux guests on Windows now supports
+`--network nat` and `--share`, but `build.network` remains `none`.
 
 ## Publishing
 

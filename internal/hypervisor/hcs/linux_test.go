@@ -43,7 +43,7 @@ func TestBuildLinuxConfig(t *testing.T) {
 			t.Fatalf("Linux HCS document missing %s:\n%s", want, doc)
 		}
 	}
-	for _, unwanted := range []string{`"Uefi"`, `"Scsi"`, `"NetworkAdapters"`, `"SecuritySettings"`, `"BootThis"`} {
+	for _, unwanted := range []string{`"Uefi"`, `"Scsi"`, `"SecuritySettings"`, `"BootThis"`} {
 		if strings.Contains(doc, unwanted) {
 			t.Fatalf("Linux HCS document must omit %s:\n%s", unwanted, doc)
 		}
@@ -89,6 +89,11 @@ func TestNewMachineLinuxUsesGuidAndValidates(t *testing.T) {
 	if _, err := NewMachine(spec); err != nil {
 		t.Fatalf("Linux machine rejected: %v", err)
 	}
+	multi := spec
+	multi.Shares = append(append([]hypervisor.Share(nil), spec.Shares...), hypervisor.Share{HostPath: t.TempDir(), Tag: "work", ReadOnly: true})
+	if _, err := NewMachine(multi); err != nil {
+		t.Fatalf("Linux machine with multiple shares rejected: %v", err)
+	}
 	// A Linux machine ID must be a GUID because HCS uses it as RuntimeId and
 	// AF_VSOCK addressing target.
 	linuxSpec := spec
@@ -98,8 +103,13 @@ func TestNewMachineLinuxUsesGuidAndValidates(t *testing.T) {
 	}
 	natSpec := spec
 	natSpec.Network = "nat"
-	if _, err := NewMachine(natSpec); err == nil || !strings.Contains(err.Error(), "nat") {
-		t.Fatalf("Linux nat error = %v", err)
+	if _, err := NewMachine(natSpec); err == nil || !strings.Contains(err.Error(), "endpoint") {
+		t.Fatalf("Linux nat without endpoint error = %v", err)
+	}
+	natSpec.EndpointID = "endpoint-id"
+	natSpec.MACAddress = "02-15-5D-00-00-01"
+	if _, err := NewMachine(natSpec); err != nil {
+		t.Fatalf("Linux nat with endpoint rejected: %v", err)
 	}
 	diskSpec := spec
 	diskSpec.DiskPath = `C:\disk.vhdx`
@@ -116,5 +126,36 @@ func TestNewMachineLinuxUsesGuidAndValidates(t *testing.T) {
 	}
 	if !m.linux {
 		t.Fatal("Linux machine was not marked Linux")
+	}
+}
+
+func TestBuildLinuxConfigWithNetworkAndShares(t *testing.T) {
+	cfg := buildConfig(Options{
+		ID:            "paca-linux",
+		Linux:         true,
+		KernelPath:    `C:\assets\vmlinuz`,
+		InitramfsPath: `C:\assets\initramfs.cpio.gz`,
+		MemoryMiB:     1024,
+		CPUs:          2,
+		EndpointID:    "endpoint-1",
+		MACAddress:    "02-15-5D-00-00-01",
+		Shares: []hypervisor.Share{
+			{HostPath: `C:\run\transport`, Tag: "paca-root", ReadOnly: true},
+			{HostPath: `C:\work`, Tag: "work"},
+		},
+	})
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	for _, want := range []string{
+		`"NetworkAdapters":{"Default":{"EndpointId":"endpoint-1","MacAddress":"02-15-5D-00-00-01"}}`,
+		`"Name":"paca-root","AccessName":"paca-root","Path":"C:\\run\\transport","Port":50001,"Flags":12`,
+		`"Name":"work","AccessName":"work","Path":"C:\\work","Port":50002,"Flags":12`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Fatalf("Linux HCS document missing %s:\n%s", want, doc)
+		}
 	}
 }

@@ -605,20 +605,46 @@ How a Linux HCS boot works:
   compute system ID is a GUID, which HCS uses as the guest RuntimeId.
 - `paca cp`, build context/secrets and step output go through the agent.
   Commit exports `/` as a tar stream, validates and normalizes it on the host
-  into the local layer representation, and stops the run.
+  into the local layer representation, and stops the run. Mounted host shares
+  are excluded from the commit archive.
+- Linux guests use the same HCN NAT network and per-run endpoints as Windows
+  guests (`--network nat`). The endpoint's synthetic NIC is attached as
+  `NetworkAdapters.Default`; the `linux-virt` kernel has `hv_netvsc` built in,
+  and `paca-init` configures the first non-loopback interface over netlink with
+  the endpoint's static IP, prefix and default route. `/etc/resolv.conf` gets
+  the gateway and `8.8.8.8` as nameservers; `paca ip <run>` returns the
+  assigned address. The shared NAT network and adapter are removed when the
+  last endpoint goes away, and `paca gc` removes endpoints left by killed
+  runs.
+- `--share` on Linux guests uses additional Plan9 shares (ports `50002+`) in
+  the same HCS compute system. `paca-init` reads `paca-shares.json` from the
+  transport share and mounts each share over AF_VSOCK/9p before chrooting;
+  `:ro` mounts use `MS_RDONLY`. Host paths stay Windows paths; guest paths use
+  Linux conventions: the first share defaults to `/workspace`, later ones to
+  `/paca/<tag>`, and an explicit absolute Linux path such as `/cache` can be
+  given. `paca run --share` and `paca create --share` both work, and share
+  mounts are excluded from image commit. On the CLI, Windows-path defaults from
+  the host parser are remapped for Linux images; explicit Windows guest paths
+  are rejected before boot.
+- Linux rootfs images are warm-pool eligible for `--network none` (`paca pool
+  fill --image <linux-image>`, `paca create --pool`). The pool fingerprint
+  covers the image's `rootfs-layers/*.tar.gz` files, and a warmed Linux slot is
+  claimed like a Windows slot (measured claim 187 ms on `rodent-2`).
 
 Current Linux-on-Windows limits (broader runtime work stays in #124):
 
-- Only `--network none` is supported. `--network nat`, `--share`, `--vtpm`,
-  `--snapshot`, `--pool`, `--rootfs disk` and Linux VMM flags are rejected
-  before a run or HCS system is created. `--publish` works through the agent
-  loopback forwarder because it needs no guest network adapter.
+- `--network nat`, `--network none`, `--share`, `--publish` and `--pool`
+  (with `none`, no shares/publish) are supported. `--vtpm`, `--snapshot`,
+  `--rootfs disk` and Linux VMM flags are rejected before a run or HCS system
+  is created. `--pool` with `nat`, shares or publish is not used for the warm
+  pool (`create --pool --network nat` is rejected; shares/publish cold-boot).
 - `--rootfs` accepts `memory` or `copy` (both extract layers in guest tmpfs);
   `--rootfs disk` is not implemented yet.
 - Step caching is disabled for Linux builds on Windows and logs `paca: step
   caching is disabled for Linux builds on Windows` when caching is enabled.
   `--no-cache` is effectively the same. `build.caches` declarations are
-  rejected; `build.network` must be `none`.
+  rejected; `build.network` must be `none`. Linux snapshot/restore is not
+  implemented yet.
 - Local rootfs images are layer archives, not extracted trees. `paca image
   import --rootfs <dir>` is rejected on Windows; use `--rootfs-tar` or build
   inside a guest. `paca cp` from a Linux guest to a Windows host extracts
@@ -632,8 +658,8 @@ Current Linux-on-Windows limits (broader runtime work stays in #124):
 Measured on `rodent-2` (Windows 11 Pro 10.0.26300, non-elevated `Hyper-V
 Administrators`) with the Alpine 3.22 `linux-virt` 6.12.122-r0 kernel:
 
-- `paca assets install-linux` produced an 11,867,136-byte kernel and a
-  3,002,202-byte initramfs; `paca run alpine` booted to the first command in
+- `paca assets install-linux` produced an 11,867,136-byte kernel and the
+  product initramfs; `paca run alpine` booted to the first command in
   **1.253 s** and executed in **5 ms**.
 - A Linux Pacafile build with `copy`, `run`, a symlink, a 0755 tool, a second
   cached step and a context file completed through HCS; the output layer was
@@ -649,6 +675,23 @@ Administrators`) with the Alpine 3.22 `linux-virt` 6.12.122-r0 kernel:
 - `paca create`/`exec`/`cp`/`image commit`/`run` were exercised on a Linux
   guest; committed changes and symlinks survived, and all flows ended with
   zero HCS compute systems.
+- Linux `--network nat` booted in **1.323 s** with `eth0` at the HCN-assigned
+  `192.168.42.2/24`, default route via `192.168.42.1`, and `/etc/resolv.conf`
+  containing `192.168.42.1` and `8.8.8.8`; `wget https://example.com` returned
+  the page, `paca ip` printed `192.168.42.2`, and two concurrent creates got
+  `.2` and `.3`. `--publish 18080:8080` delivered a guest HTTP response over
+  the agent forwarder. Removing the runs removed the endpoints and the shared
+  `paca-nat` network; killing a daemon and running `paca gc` did the same.
+- Linux `--share` with a read/write host directory at `/workspace` and a
+  read-only share at `/readonly` showed host files live, propagated a guest
+  write to the host, rejected a write to the read-only mount
+  (`Read-only file system`), and a one-shot `paca run --network nat --share`
+  read the host file and reached the internet. Committing a shared run kept
+  `/etc/commit-marker` and its symlink while excluding `/workspace` and
+  `/readonly` content.
+- A Linux `paca pool fill --image alpine --slots 1` filled in **1.718 s** and
+  `paca create --pool` claimed the warm slot in **187 ms**; `paca pool drain`
+  removed it in 399 ms with zero HCS systems left.
 
 ## Measurements on the test host
 

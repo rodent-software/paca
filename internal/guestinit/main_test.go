@@ -70,3 +70,19 @@ func TestPlan9MountOptions(t *testing.T) {
 		t.Fatalf("plan9MountOptions = %q, want %q", got, want)
 	}
 }
+
+func TestCleanGuestMountPoint(t *testing.T) {
+	for _, good := range []string{"/workspace", "/data/three", "/cache/"} {
+		if _, err := cleanGuestMountPoint(good); err != nil {
+			t.Errorf("cleanGuestMountPoint(%q) = %v", good, err)
+		}
+	}
+	if got, err := cleanGuestMountPoint("/cache/"); err != nil || got != "/cache" {
+		t.Fatalf("cleaned /cache/ = %q, %v", got, err)
+	}
+	for _, bad := range []string{"", "relative", "/", "/proc/self", "/sys", "/dev/null", "/run/x", "/../etc"} {
+		if _, err := cleanGuestMountPoint(bad); err == nil {
+			t.Errorf("cleanGuestMountPoint(%q) was accepted", bad)
+		}
+	}
+}

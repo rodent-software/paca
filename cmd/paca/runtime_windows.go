@@ -895,7 +895,7 @@ func parseShare(value string, index int) (run.Share, error) {
 		if field == "" {
 			continue
 		}
-		if looksLikeWindowsAbsolute(field) {
+		if looksLikeWindowsAbsolute(field) || strings.HasPrefix(field, "/") {
 			if guestPath != "" {
 				return run.Share{}, fmt.Errorf("share has more than one guest path: %s", value)
 			}
@@ -920,9 +920,12 @@ func parseShare(value string, index int) (run.Share, error) {
 			guestPath = "C:\\paca\\" + tag
 		}
 	}
-	mount, err := cleanWindowsGuestPath(guestPath)
-	if err != nil {
-		return run.Share{}, fmt.Errorf("share %s: %w", tag, err)
+	mount := guestPath
+	if !strings.HasPrefix(guestPath, "/") {
+		mount, err = cleanWindowsGuestPath(guestPath)
+		if err != nil {
+			return run.Share{}, fmt.Errorf("share %s: %w", tag, err)
+		}
 	}
 	return run.Share{HostPath: host, Tag: tag, MountPoint: mount, ReadOnly: readOnly}, nil
 }

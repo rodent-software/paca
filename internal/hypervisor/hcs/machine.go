@@ -42,20 +42,14 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 	case "", "none":
 		spec.Network = "none"
 	case "nat":
-		if !linux && (spec.EndpointID == "" || spec.MACAddress == "") {
+		if spec.EndpointID == "" || spec.MACAddress == "" {
 			return nil, errors.New("hcs: nat network requires an endpoint ID and MAC address")
-		}
-		if linux {
-			return nil, errors.New("hcs: nat networking is not implemented for Linux guests yet")
 		}
 	default:
 		return nil, fmt.Errorf("hcs: network %q is not supported; use none or nat", spec.Network)
 	}
 	if linux && len(spec.Shares) == 0 {
 		return nil, errors.New("hcs: Linux guests need at least one Plan9 share")
-	}
-	if linux && len(spec.Shares) > 1 {
-		return nil, errors.New("hcs: Linux guests support one Plan9 transport share")
 	}
 	for _, share := range spec.Shares {
 		if share.Tag != "" && (share.Tag == "." || share.Tag == ".." || strings.ContainsAny(share.Tag, "/\\:\x00")) {

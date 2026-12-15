@@ -25,9 +25,9 @@ const (
 	shareMount  = "/mnt"
 )
 
-// plan9ShareSocket keeps the Plan9 share connection alive for the lifetime of
-// the guest; the mounted 9p transport refers to this file descriptor.
-var plan9ShareSocket *os.File
+// plan9ShareSockets keeps Plan9 share connections alive for the lifetime of
+// the guest; each mounted 9p transport refers to its socket file descriptor.
+var plan9ShareSockets []*os.File
 
 func Main() {
 	log.SetFlags(0)
@@ -40,7 +40,12 @@ func Main() {
 		log.Printf("loopback: %v", err)
 	}
 	if netEnabled {
-		if err := startGuestNetwork(cmdlineInt("paca.net_port", 1025),
+		if cmdlineString("paca.net_transport", "vsock") == "hcn" {
+			if err := configureHCSNetwork(cmdlineString("paca.net_ip", "192.168.42.2/24"),
+				cmdlineString("paca.net_gateway", "192.168.42.1")); err != nil {
+				log.Fatalf("guest network: %v", err)
+			}
+		} else if err := startGuestNetwork(cmdlineInt("paca.net_port", 1025),
 			cmdlineString("paca.net_ip", "192.168.127.2/24"),
 			cmdlineString("paca.net_gateway", "192.168.127.1")); err != nil {
 			log.Fatalf("guest network: %v", err)
@@ -69,6 +74,9 @@ func Main() {
 		root, err := prepareArchivedRootfs(share, archiveLayers, scratch)
 		if err != nil {
 			log.Fatalf("prepare archived rootfs: %v", err)
+		}
+		if err := mountArchivedShares(share, root); err != nil {
+			log.Fatalf("mount guest shares: %v", err)
 		}
 		if err := bindPseudoFilesystems(root); err != nil {
 			log.Fatalf("bind pseudo filesystems: %v", err)
@@ -155,7 +163,14 @@ func writeResolvConf(dns string) error {
 	if err := os.MkdirAll("/etc", 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile("/etc/resolv.conf", []byte("nameserver "+dns+"\n"), 0o644)
+	var content strings.Builder
+	for _, server := range strings.Split(dns, ",") {
+		server = strings.TrimSpace(server)
+		if server != "" {
+			content.WriteString("nameserver " + server + "\n")
+		}
+	}
+	return os.WriteFile("/etc/resolv.conf", []byte(content.String()), 0o644)
 }
 
 func mountPseudoFilesystems() {
@@ -251,6 +266,10 @@ func mountShare(tag string, readOnly, requireEnv bool) (string, error) {
 // share on its own vsock port; the guest connects and hands the socket to the
 // kernel's 9p fd transport.
 func mountPlan9Share(aname string, port int, readOnly, requireEnv bool) (string, error) {
+	return mountPlan9ShareAt(aname, port, readOnly, shareMount, requireEnv)
+}
+
+func mountPlan9ShareAt(aname string, port int, readOnly bool, target string, requireEnv bool) (string, error) {
 	flags := uintptr(0)
 	if readOnly {
 		flags = unix.MS_RDONLY
@@ -259,25 +278,24 @@ func mountPlan9Share(aname string, port int, readOnly, requireEnv bool) (string,
 	for i := 0; i < 50; i++ {
 		socket, err := dialPlan9Share(uint32(port))
 		if err == nil {
-			err = unix.Mount(aname, shareMount, "9p", flags, plan9MountOptions(int(socket.Fd()), aname))
+			err = unix.Mount(aname, target, "9p", flags, plan9MountOptions(int(socket.Fd()), aname))
 			if err == nil {
-				plan9ShareSocket = socket
 				if requireEnv {
-					if checkErr := requireFileInRoot(shareMount, "usr/bin/env"); checkErr != nil {
-						_ = unix.Unmount(shareMount, 0)
-						plan9ShareSocket = nil
+					if checkErr := requireFileInRoot(target, "usr/bin/env"); checkErr != nil {
+						_ = unix.Unmount(target, 0)
 						_ = socket.Close()
-						return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, checkErr)
+						return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", target, checkErr)
 					}
 				}
-				return shareMount, nil
+				plan9ShareSockets = append(plan9ShareSockets, socket)
+				return target, nil
 			}
 			_ = socket.Close()
 		}
 		last = err
 		time.Sleep(100 * time.Millisecond)
 	}
-	return "", fmt.Errorf("mount plan9 share %q on port %d: %w", aname, port, last)
+	return "", fmt.Errorf("mount plan9 share %q on port %d at %s: %w", aname, port, target, last)
 }
 
 func plan9MountOptions(fd int, aname string) string {

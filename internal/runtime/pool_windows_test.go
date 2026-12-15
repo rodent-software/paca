@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/run"
 )
 
@@ -203,5 +204,28 @@ func TestPoolDrainMarkerBlocksFill(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(poolRoot(homeDir), poolDrainName)); !os.IsNotExist(err) {
 		t.Fatalf("drain marker survived: %v", err)
+	}
+}
+
+func TestPoolProfileForLinuxRootfsImage(t *testing.T) {
+	homeDir := t.TempDir()
+	writeStreamedLinuxImage(t, homeDir, "alpine", 2)
+	profile, err := poolProfileFor(homeDir, "alpine", CreateOptions{})
+	if err != nil {
+		t.Fatalf("poolProfileFor Linux image: %v", err)
+	}
+	if profile.Image != "alpine" || profile.Fingerprint == "" || profile.Network != "none" {
+		t.Fatalf("profile = %+v", profile)
+	}
+	layer := filepath.Join(home.ImageDir(homeDir, "alpine"), image.RootfsLayersDirectory, "0000.tar.gz")
+	if err := os.WriteFile(layer, []byte("changed-layer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := poolProfileFor(homeDir, "alpine", CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.Fingerprint == profile.Fingerprint {
+		t.Fatal("Linux rootfs layer change did not change the pool fingerprint")
 	}
 }

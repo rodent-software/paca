@@ -23,6 +23,7 @@ import (
 
 	"rodent.software/paca/internal/control"
 	"rodent.software/paca/internal/guest"
+	"rodent.software/paca/internal/hcn"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/hypervisor"
 	"rodent.software/paca/internal/hypervisor/hcs"
@@ -35,87 +36,173 @@ import (
 const linuxHCSSharePort = 50001
 
 // /tmp and /var/tmp are real directories in the guest's extracted rootfs, so
-// keep them in the layer; /proc, /sys, /dev and /run are runtime mounts.
-const commitLinuxHCSArchive = "tar -cf -" +
-	" --exclude=./proc --exclude=./sys --exclude=./dev" +
-	" --exclude=./run -C / ."
-
-func validateLinuxWindowsRunOptions(options RunOptions) (string, error) {
-	network := options.Network
-	if network == "" {
-		network = "none"
+// keep them in the layer; /proc, /sys, /dev and /run are runtime mounts and
+// host shares are excluded explicitly by linuxHCSCommitCommand.
+func linuxHCSCommitCommand(shares []run.Share) string {
+	args := []string{"tar", "-cf", "-", "--exclude=./proc", "--exclude=./sys", "--exclude=./dev", "--exclude=./run"}
+	for _, share := range shares {
+		if share.Tag == "paca-root" || share.MountPoint == "" {
+			continue
+		}
+		clean := strings.TrimPrefix(path.Clean(share.MountPoint), "/")
+		if clean != "" && clean != "." {
+			args = append(args, "--exclude=./"+clean)
+		}
 	}
-	if network != "none" {
-		return "", fmt.Errorf("network %q is not supported for Linux guests on Windows yet; use none", options.Network)
+	args = append(args, "-C", "/", ".")
+	for i, arg := range args {
+		args[i] = linuxShellQuote(arg)
 	}
-	if options.VTPM {
-		return "", errors.New("--vtpm is only supported for Windows guests")
-	}
-	if options.Snapshot != "" {
-		return "", errors.New("--snapshot is only supported for Windows guests")
-	}
-	if len(options.Shares) > 0 {
-		return "", errors.New("--share is not supported for Linux guests on Windows yet")
-	}
-	if options.CloudHypervisor != "" || options.VirtioFSD != "" {
-		return "", errors.New("Linux VMM options are not valid for HCS Linux guests")
-	}
-	if options.AgentPath != "" {
-		return "", errors.New("--agent is not supported for Linux guests on Windows; the agent is shipped in the HCS initramfs")
-	}
-	switch options.RootfsMode {
-	case "", "memory", "copy":
-	case "disk":
-		return "", errors.New("--rootfs disk is not supported for Linux guests on Windows yet")
-	default:
-		return "", fmt.Errorf("rootfs mode must be memory or copy on Windows, got %q", options.RootfsMode)
-	}
-	if err := validatePublish(options.Publish); err != nil {
-		return "", err
-	}
-	return network, nil
+	return strings.Join(args, " ")
 }
 
-func validateLinuxWindowsCreateOptions(options CreateOptions) (string, error) {
-	network := options.Network
-	if network == "" {
-		network = "none"
-	}
-	if network != "none" {
-		return "", fmt.Errorf("network %q is not supported for Linux guests on Windows yet; use none", options.Network)
+func validateLinuxWindowsRunOptions(options RunOptions) (string, []run.Share, error) {
+	network, err := validateWindowsNetwork(options.Network)
+	if err != nil {
+		return "", nil, fmt.Errorf("network %q is not supported for Linux guests on Windows; use none or nat", options.Network)
 	}
 	if options.VTPM {
-		return "", errors.New("--vtpm is only supported for Windows guests")
+		return "", nil, errors.New("--vtpm is only supported for Windows guests")
 	}
 	if options.Snapshot != "" {
-		return "", errors.New("--snapshot is only supported for Windows guests")
-	}
-	if options.SnapshotDiskPath != "" || options.SnapshotStatePath != "" || len(options.SnapshotDisks) > 0 {
-		return "", errors.New("snapshot restore is only supported for Windows guests")
-	}
-	if options.Pool || options.PoolSlot != "" {
-		return "", errors.New("--pool is not supported for Linux guests on Windows yet")
-	}
-	if len(options.Shares) > 0 {
-		return "", errors.New("--share is not supported for Linux guests on Windows yet")
+		return "", nil, errors.New("--snapshot is only supported for Windows guests")
 	}
 	if options.CloudHypervisor != "" || options.VirtioFSD != "" {
-		return "", errors.New("Linux VMM options are not valid for HCS Linux guests")
+		return "", nil, errors.New("Linux VMM options are not valid for HCS Linux guests")
 	}
 	if options.AgentPath != "" {
-		return "", errors.New("--agent is not supported for Linux guests on Windows; the agent is shipped in the HCS initramfs")
+		return "", nil, errors.New("--agent is not supported for Linux guests on Windows; the agent is shipped in the HCS initramfs")
 	}
 	switch options.RootfsMode {
 	case "", "memory", "copy":
 	case "disk":
-		return "", errors.New("--rootfs disk is not supported for Linux guests on Windows yet")
+		return "", nil, errors.New("--rootfs disk is not supported for Linux guests on Windows yet")
 	default:
-		return "", fmt.Errorf("rootfs mode must be memory or copy on Windows, got %q", options.RootfsMode)
+		return "", nil, fmt.Errorf("rootfs mode must be memory or copy on Windows, got %q", options.RootfsMode)
 	}
 	if err := validatePublish(options.Publish); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return network, nil
+	shares, err := validateLinuxWindowsShares(options.Shares)
+	if err != nil {
+		return "", nil, err
+	}
+	return network, shares, nil
+}
+
+func validateLinuxWindowsCreateOptions(options CreateOptions) (string, []run.Share, error) {
+	network, err := validateWindowsNetwork(options.Network)
+	if err != nil {
+		return "", nil, fmt.Errorf("network %q is not supported for Linux guests on Windows; use none or nat", options.Network)
+	}
+	if options.VTPM {
+		return "", nil, errors.New("--vtpm is only supported for Windows guests")
+	}
+	if options.Snapshot != "" {
+		return "", nil, errors.New("--snapshot is only supported for Windows guests")
+	}
+	if options.SnapshotDiskPath != "" || options.SnapshotStatePath != "" || len(options.SnapshotDisks) > 0 {
+		return "", nil, errors.New("snapshot restore is only supported for Windows guests")
+	}
+	if options.CloudHypervisor != "" || options.VirtioFSD != "" {
+		return "", nil, errors.New("Linux VMM options are not valid for HCS Linux guests")
+	}
+	if options.AgentPath != "" {
+		return "", nil, errors.New("--agent is not supported for Linux guests on Windows; the agent is shipped in the HCS initramfs")
+	}
+	switch options.RootfsMode {
+	case "", "memory", "copy":
+	case "disk":
+		return "", nil, errors.New("--rootfs disk is not supported for Linux guests on Windows yet")
+	default:
+		return "", nil, fmt.Errorf("rootfs mode must be memory or copy on Windows, got %q", options.RootfsMode)
+	}
+	if err := validatePublish(options.Publish); err != nil {
+		return "", nil, err
+	}
+	shares, err := validateLinuxWindowsShares(options.Shares)
+	if err != nil {
+		return "", nil, err
+	}
+	return network, shares, nil
+}
+
+// validateLinuxWindowsShares validates host directories and Linux guest mount
+// paths. The Windows CLI parser defaults a share without an explicit guest path
+// to C:\\workspace (or C:\\paca\\<tag>); remap those defaults to the Linux
+// conventions /workspace and /paca/<tag>.
+func validateLinuxWindowsShares(shares []run.Share) ([]run.Share, error) {
+	if len(shares) == 0 {
+		return nil, nil
+	}
+	normalized := make([]run.Share, 0, len(shares))
+	seenTags := map[string]bool{}
+	seenMounts := map[string]bool{}
+	for index, share := range shares {
+		if share.HostPath == "" {
+			return nil, fmt.Errorf("share %d: host path is required", index+1)
+		}
+		if !isWindowsDriveAbsolute(share.HostPath) {
+			return nil, fmt.Errorf("share host path must be an absolute Windows drive path such as C:\\dir: %s", share.HostPath)
+		}
+		host, err := filepath.Abs(share.HostPath)
+		if err != nil {
+			return nil, fmt.Errorf("share %s: %w", share.HostPath, err)
+		}
+		host = filepath.Clean(host)
+		info, err := os.Stat(host)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("share path is not a directory: %s", share.HostPath)
+		}
+		share.HostPath = host
+		share.Tag = strings.TrimSpace(share.Tag)
+		if share.Tag == "" {
+			share.Tag = sanitizeWindowsShareTag(filepath.Base(host))
+		}
+		if !validWindowsShareTag(share.Tag) {
+			return nil, fmt.Errorf("share tag %q must contain only letters, digits, '.', '_' or '-'", share.Tag)
+		}
+		if strings.EqualFold(share.Tag, "paca-root") {
+			return nil, errors.New("share tag paca-root is reserved for the guest transport")
+		}
+		tagKey := strings.ToLower(share.Tag)
+		if seenTags[tagKey] {
+			return nil, fmt.Errorf("duplicate share tag %q", share.Tag)
+		}
+		seenTags[tagKey] = true
+		defaultMount := "/workspace"
+		if index > 0 {
+			defaultMount = "/paca/" + share.Tag
+		}
+		mount := strings.TrimSpace(share.MountPoint)
+		if mount == "" || mount == `C:\workspace` || strings.EqualFold(mount, `C:\paca\`+share.Tag) {
+			mount = defaultMount
+		}
+		if !strings.HasPrefix(mount, "/") {
+			return nil, fmt.Errorf("Linux guest mount path must be an absolute path such as /workspace: %s", share.MountPoint)
+		}
+		for _, segment := range strings.Split(mount, "/") {
+			if segment == ".." {
+				return nil, fmt.Errorf("Linux guest mount path must not contain '..': %s", share.MountPoint)
+			}
+		}
+		cleaned := path.Clean(mount)
+		if cleaned == "/" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+			return nil, fmt.Errorf("Linux guest mount path is not allowed: %s", share.MountPoint)
+		}
+		for _, reserved := range []string{"/proc", "/sys", "/dev", "/run"} {
+			if cleaned == reserved || strings.HasPrefix(cleaned, reserved+"/") {
+				return nil, fmt.Errorf("Linux guest mount path %s is reserved", cleaned)
+			}
+		}
+		if seenMounts[cleaned] {
+			return nil, fmt.Errorf("duplicate guest mount path %s", cleaned)
+		}
+		seenMounts[cleaned] = true
+		share.MountPoint = cleaned
+		normalized = append(normalized, share)
+	}
+	return normalized, nil
 }
 
 func linuxWindowsResources(img image.Image, requestedCPU, requestedMemory int) (int, int, error) {
@@ -200,11 +287,58 @@ func prepareLinuxHCSTransport(img image.Image, runDir string) (string, []string,
 	return transport, names, nil
 }
 
-func linuxHCSCmdline(layers []string) string {
-	return "console=ttyS0,115200 earlyprintk=serial panic=-1 rdinit=/init" +
+type linuxHCSShareSpec struct {
+	Tag        string `json:"tag"`
+	Port       int    `json:"port"`
+	MountPoint string `json:"mountPoint"`
+	ReadOnly   bool   `json:"readOnly"`
+}
+
+type linuxHCSShareSpecFile struct {
+	Shares []linuxHCSShareSpec `json:"shares"`
+}
+
+// writeLinuxHCSShareSpec stages the extra host-share mount table in the
+// transport share. paca-init reads it after extracting the rootfs and mounts
+// each Plan9 share before chrooting. The transport uses 50001, so user shares
+// start at 50002, matching buildLinuxConfig's index-based port assignment.
+func writeLinuxHCSShareSpec(transport string, shares []run.Share) error {
+	target := filepath.Join(transport, "paca-shares.json")
+	if len(shares) == 0 {
+		_ = os.Remove(target)
+		return nil
+	}
+	file := linuxHCSShareSpecFile{Shares: make([]linuxHCSShareSpec, 0, len(shares))}
+	for index, share := range shares {
+		file.Shares = append(file.Shares, linuxHCSShareSpec{
+			Tag:        share.Tag,
+			Port:       linuxHCSSharePort + 1 + index,
+			MountPoint: share.MountPoint,
+			ReadOnly:   share.ReadOnly,
+		})
+	}
+	data, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(target, data, 0o644)
+}
+
+func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int) string {
+	cmdline := "console=ttyS0,115200 earlyprintk=serial panic=-1 rdinit=/init" +
 		" paca.agent=1 paca.vsock_port=" + fmt.Sprintf("%d", image.LinuxAgentPort) +
 		" paca.share_tag=paca-root paca.share_port=" + fmt.Sprintf("%d", linuxHCSSharePort) +
 		" paca.rootfs_layers=" + strings.Join(layers, ",")
+	if network == "nat" {
+		if prefix <= 0 {
+			prefix = 24
+		}
+		cmdline += " paca.net=1 paca.net_transport=hcn paca.net_ip=" + ip + "/" + fmt.Sprintf("%d", prefix) +
+			" paca.net_gateway=" + gateway + " paca.net_dns=" + gateway + ",8.8.8.8"
+	} else {
+		cmdline += " paca.net=0"
+	}
+	return cmdline
 }
 
 func linuxTransportLayers(runDir string) ([]string, error) {
@@ -231,15 +365,36 @@ func newLinuxHCSMachine(runDir string, state run.State, img image.Image, transpo
 	if err != nil {
 		return nil, err
 	}
+	network := "none"
+	if state.Network != nil && *state.Network != "" {
+		network = *state.Network
+	}
+	ip, gateway, prefix := "", "", 0
+	if network == "nat" {
+		if state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" || state.EndpointID == "" || state.MACAddress == "" {
+			return nil, errors.New("nat run state is missing endpoint or guest address")
+		}
+		ip, gateway, prefix = *state.GuestIP, state.GuestGateway, state.GuestPrefix
+	}
+	shares := make([]hypervisor.Share, 0, len(state.Shares))
+	if len(state.Shares) == 0 {
+		shares = append(shares, hypervisor.Share{HostPath: transport, Tag: "paca-root", ReadOnly: true})
+	} else {
+		for _, share := range state.Shares {
+			shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: share.ReadOnly})
+		}
+	}
 	return hcs.NewMachine(hypervisor.Spec{
 		Directory:     runDir,
 		KernelPath:    kernel,
 		InitramfsPath: initramfs,
-		KernelCmdline: linuxHCSCmdline(layers),
+		KernelCmdline: linuxHCSCmdline(layers, network, ip, gateway, prefix),
 		CPUCount:      cpu,
 		MemoryBytes:   uint64(memory) << 20,
-		Network:       "none",
-		Shares:        []hypervisor.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}},
+		Network:       network,
+		EndpointID:    state.EndpointID,
+		MACAddress:    state.MACAddress,
+		Shares:        shares,
 		SerialLog:     filepath.Join(runDir, "serial.log"),
 	})
 }
@@ -293,7 +448,7 @@ func linuxHCSExecRequest(img image.Image, options RunOptions, command []string) 
 }
 
 func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
-	network, err := validateLinuxWindowsRunOptions(options)
+	network, shares, err := validateLinuxWindowsRunOptions(options)
 	if err != nil {
 		return 0, err
 	}
@@ -352,8 +507,32 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if err != nil {
 		return 0, err
 	}
+	if err := writeLinuxHCSShareSpec(transport, shares); err != nil {
+		return 0, err
+	}
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
 		return 0, err
+	}
+	var endpoint *hcn.EndpointInfo
+	if network == "nat" {
+		mac, err := newWindowsMACAddress()
+		if err != nil {
+			return 0, fmt.Errorf("generate MAC address: %w", err)
+		}
+		ep, err := prepareWindowsNATEndpoint(homeDir, name, mac)
+		if err != nil {
+			return 0, err
+		}
+		endpoint = &ep
+		defer func() { _ = deleteWindowsNATEndpoint(ep.ID) }()
+		options.Log(fmt.Sprintf("network nat %s (gateway %s)", ep.IP, ep.Gateway))
+	}
+	for _, share := range shares {
+		mode := ""
+		if share.ReadOnly {
+			mode = " (read-only)"
+		}
+		options.Log(fmt.Sprintf("share %s%s %s -> %s", share.Tag, mode, share.HostPath, share.MountPoint))
 	}
 	state := run.NewState(name, target, img.Dir, runDir, image.LinuxAgentPort)
 	state.PID = int32(os.Getpid())
@@ -362,8 +541,16 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	state.MemoryMiB = &memory
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
-	state.Shares = []run.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}}
+	state.Shares = append([]run.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}}, shares...)
 	state.Publish = options.Publish
+	if endpoint != nil {
+		state.MACAddress = endpoint.MACAddress
+		state.EndpointID = endpoint.ID
+		ip := endpoint.IP
+		state.GuestIP = &ip
+		state.GuestGateway = endpoint.Gateway
+		state.GuestPrefix = endpoint.PrefixLength
+	}
 	if err := state.Save(); err != nil {
 		return 0, err
 	}
@@ -419,9 +606,12 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 }
 
 func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.State, error) {
-	network, err := validateLinuxWindowsCreateOptions(options)
+	network, shares, err := validateLinuxWindowsCreateOptions(options)
 	if err != nil {
 		return run.State{}, err
+	}
+	if options.Pool && options.PoolSlot == "" && network != "none" {
+		return run.State{}, errors.New("--pool is only supported with --network none on Linux guests")
 	}
 	if options.BootTimeout <= 0 {
 		options.BootTimeout = 60 * time.Second
@@ -453,6 +643,14 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	if _, err := os.Stat(runDir); err == nil {
 		return run.State{}, fmt.Errorf("run %q already exists (use `paca rm %s` first)", name, name)
 	}
+	if options.Pool && options.PoolSlot == "" {
+		if pooled, ok, err := ClaimPoolSlot(homeDir, imageName, name, options); err != nil {
+			return run.State{}, err
+		} else if ok {
+			startPoolFill(homeDir, imageName, options, options.PoolTarget)
+			return pooled, nil
+		}
+	}
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return run.State{}, err
 	}
@@ -466,8 +664,30 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	if err != nil {
 		return run.State{}, err
 	}
+	if err := writeLinuxHCSShareSpec(transport, shares); err != nil {
+		return run.State{}, err
+	}
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
 		return run.State{}, err
+	}
+	var endpoint *hcn.EndpointInfo
+	endpointOwned := false
+	if network == "nat" {
+		mac, err := newWindowsMACAddress()
+		if err != nil {
+			return run.State{}, fmt.Errorf("generate MAC address: %w", err)
+		}
+		ep, err := prepareWindowsNATEndpoint(homeDir, name, mac)
+		if err != nil {
+			return run.State{}, err
+		}
+		endpoint = &ep
+		endpointOwned = true
+		defer func() {
+			if endpointOwned {
+				_ = deleteWindowsNATEndpoint(ep.ID)
+			}
+		}()
 	}
 	state := run.NewState(name, imageName, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
@@ -475,8 +695,26 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	state.MemoryMiB = &memory
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
-	state.Shares = []run.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}}
+	state.Shares = append([]run.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}}, shares...)
 	state.Publish = options.Publish
+	if options.PoolSlot != "" {
+		state.PoolSlot = options.PoolSlot
+		state.PoolImage = imageName
+	}
+	if options.Pool || options.PoolSlot != "" {
+		state.PoolTarget = options.PoolTarget
+		if state.PoolTarget <= 0 {
+			state.PoolTarget = HostCapabilities().MaxGuests
+		}
+	}
+	if endpoint != nil {
+		state.MACAddress = endpoint.MACAddress
+		state.EndpointID = endpoint.ID
+		ip := endpoint.IP
+		state.GuestIP = &ip
+		state.GuestGateway = endpoint.Gateway
+		state.GuestPrefix = endpoint.PrefixLength
+	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
 	}
@@ -493,7 +731,9 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 		_ = killWindowsDaemon(pid)
 		return run.State{}, err
 	}
+	endpointOwned = false
 	cleanup = false
+	startPoolFill(homeDir, imageName, options, options.PoolTarget)
 	if latest, err := run.Load(runDir); err == nil {
 		state = latest
 	}
@@ -512,8 +752,23 @@ func daemonLinuxWindows(runDir string, bootTimeout time.Duration, parentPID int3
 	if img.Config.OS != "linux" {
 		return fmt.Errorf("image %s is %s, not linux", img.Name, img.Config.OS)
 	}
-	if state.Network != nil && *state.Network != "" && *state.Network != "none" {
-		return fmt.Errorf("Linux guests on Windows only support --network none, got %q", *state.Network)
+	network := "none"
+	if state.Network != nil && *state.Network != "" {
+		var err error
+		network, err = validateWindowsNetwork(*state.Network)
+		if err != nil {
+			return fmt.Errorf("Linux guests on Windows support only none or nat, got %q", *state.Network)
+		}
+	}
+	if network == "nat" {
+		if state.EndpointID == "" || state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" {
+			return errors.New("nat run state is missing endpoint or guest address")
+		}
+		defer func() {
+			if err := deleteWindowsNATEndpoint(state.EndpointID); err != nil {
+				fmt.Fprintf(os.Stderr, "paca: cleanup NAT endpoint %s: %v\n", state.EndpointID, err)
+			}
+		}()
 	}
 	if bootTimeout <= 0 {
 		bootTimeout = 60 * time.Second
@@ -901,7 +1156,7 @@ func commitLinuxWindows(homeDir, runName, imageName string, force bool, state ru
 	}
 	var stderr strings.Builder
 	status, execErr := Exec(homeDir, runName, ExecOptions{
-		Command: []string{"/bin/sh", "-c", commitLinuxHCSArchive},
+		Command: []string{"/bin/sh", "-c", linuxHCSCommitCommand(state.Shares)},
 		Cwd:     "/",
 		User:    "root",
 		Timeout: time.Hour,

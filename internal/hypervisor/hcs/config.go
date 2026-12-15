@@ -393,6 +393,11 @@ func buildLinuxConfig(o Options) computeSystem {
 		}
 		devices.Plan9 = plan9
 	}
+	if o.EndpointID != "" {
+		devices.NetworkAdapters = map[string]networkAdapter{
+			"Default": {EndpointID: o.EndpointID, MACAddress: o.MACAddress},
+		}
+	}
 	return computeSystem{
 		SchemaVersion:                     schemaVersion{Major: 2, Minor: 5},
 		Owner:                             o.Owner,

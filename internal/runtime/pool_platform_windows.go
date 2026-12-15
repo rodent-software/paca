@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -23,7 +24,23 @@ func lockPoolFile(file *os.File) (func(), error) {
 	}, nil
 }
 
-func poolImageFingerprintFiles() []string { return []string{"disk.vhdx"} }
+func poolImageFingerprintFiles(imageDir string) []string {
+	if _, err := os.Stat(filepath.Join(imageDir, "disk.vhdx")); err == nil {
+		return []string{"disk.vhdx"}
+	}
+	entries, err := os.ReadDir(filepath.Join(imageDir, "rootfs-layers"))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".tar.gz") {
+			names = append(names, filepath.ToSlash(filepath.Join("rootfs-layers", entry.Name())))
+		}
+	}
+	sort.Strings(names)
+	return names
+}
 
 func prepareHostFingerprint(w byteWriter) {
 	version := windows.RtlGetVersion()

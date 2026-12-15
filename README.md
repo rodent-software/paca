@@ -52,7 +52,7 @@ The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 |---|---|---|
 | macOS on Apple silicon | macOS, `linux/arm64` rootfs | `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish) |
 | Linux with KVM | Linux rootfs | `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push |
-| Windows with Hyper-V | Windows, `linux/amd64` rootfs | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc`/`ip`, warm pool, opt-in vTPM (`--vtpm`/`build.vtpm`), explicit snapshot restore (`paca snapshot`, `--snapshot`) and Pacafile builds with step caching through HCS and HvSocket; prepared VHDX import only; HCN NAT networking, VSMB host directory shares and agent-tunnelled `--publish`. Linux rootfs guests (`paca assets install-linux`, `run`/`create`/`exec`/`cp`/`commit`) and Linux Pacafile builds run over HCS direct kernel boot with streamed rootfs layers (`--network none`; step caching disabled) |
+| Windows with Hyper-V | Windows, `linux/amd64` rootfs | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc`/`ip`, warm pool, opt-in vTPM (`--vtpm`/`build.vtpm`), explicit snapshot restore (`paca snapshot`, `--snapshot`) and Pacafile builds with step caching through HCS and HvSocket; prepared VHDX import only; HCN NAT networking, VSMB host directory shares and agent-tunnelled `--publish`. Linux rootfs guests (`paca assets install-linux`, `run`/`create`/`exec`/`cp`/`commit`, HCN NAT and `ip`, Plan9 `--share`, warm pool) and Linux Pacafile builds run over HCS direct kernel boot with streamed rootfs layers (step caching disabled; snapshots/disk rootfs still in #124) |
 
 macOS guests run only on Apple hardware. `paca run` works for `linux/arm64`
 rootfs images on macOS; macOS disk images use `paca create` and `paca exec`.
@@ -150,8 +150,8 @@ The artifact and Pacafile layers are importable as libraries:
 
 Paca does not import OCI images, run Docker or Podman containers, emulate one
 guest OS inside another, or run macOS guests off Apple hardware. Build caching
-over a remote store, Linux networking/shares/pool on Windows HCS (#124), and
-Windows guests on KVM/VZ (#116) are later work. The project is
+over a remote store, Linux snapshot restore, disk rootfs and step caching on
+Windows HCS (#124), and Windows guests on KVM/VZ (#116) are later work. The project is
 in public alpha: the macOS, Linux and Windows paths are usable, the interfaces
 can still change, and Windows vTPM and snapshot restore are opt-in while the
 warm pool remains the default fast path.
