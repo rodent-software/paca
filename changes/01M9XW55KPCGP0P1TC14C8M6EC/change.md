@@ -3,7 +3,7 @@ title: "Support linux/amd64 VZ guests on Intel Macs"
 state: open
 author: keenan
 base: main
-head: a13cd63bf6780602c6dd7338ff02669a3cf7674d
+head: f737f7ac6a975db2315a11932feeb2fe99dde782
 head_ref: issue/intel-mac-linux-guests
 created: 2026-12-15T22:11:19Z
 ---
