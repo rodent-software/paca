@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: vTPM and GuestState preparation"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T17:28:34Z
 labels:
