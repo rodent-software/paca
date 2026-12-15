@@ -3,7 +3,7 @@ title: "Linux rootfs guests and Linux image builds on Windows HCS"
 state: open
 author: keenan
 base: main
-head: 42c1b105d4601a345e82a3cfdb6a5b46d798c9e4
+head: 760196912e10b4b207b8e5f452d04b2d2c814012
 head_ref: windows-linux-build
 created: 2026-12-15T22:09:32Z
 ---
