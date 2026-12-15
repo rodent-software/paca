@@ -25,6 +25,7 @@ type Spec struct {
 	HardwareModel string
 	ECID          string
 	MACAddress    string
+	EndpointID    string
 	CPUCount      int
 	MemoryBytes   uint64
 	Network       string // "none" or "nat"

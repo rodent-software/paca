@@ -65,8 +65,14 @@ type processor struct {
 }
 
 type devices struct {
-	Scsi     map[string]scsi `json:"Scsi,omitempty"`
-	HvSocket *hvSocketDevice `json:"HvSocket,omitempty"`
+	Scsi            map[string]scsi           `json:"Scsi,omitempty"`
+	NetworkAdapters map[string]networkAdapter `json:"NetworkAdapters,omitempty"`
+	HvSocket        *hvSocketDevice           `json:"HvSocket,omitempty"`
+}
+
+type networkAdapter struct {
+	EndpointID string `json:"EndpointId"`
+	MACAddress string `json:"MacAddress"`
 }
 
 type scsi struct {
@@ -91,8 +97,8 @@ type hvSocketService struct {
 	ConnectSecurityDescriptor string `json:"ConnectSecurityDescriptor,omitempty"`
 }
 
-// Options describe one HCS VM. Only Gen2, SCSI boot, Secure Boot and HvSocket
-// with no network adapter are needed for the first Windows runtime slice.
+// Options describe one HCS VM: Gen2 Secure Boot, SCSI disk, HvSocket agent
+// channel and an optional HCN network adapter.
 type Options struct {
 	ID                 string
 	Owner              string
@@ -103,6 +109,8 @@ type Options struct {
 	SecurityDescriptor string
 	SecureBoot         string
 	SecureBootTemplate string
+	EndpointID         string
+	MACAddress         string
 }
 
 func (o *Options) setDefaults() {
@@ -147,6 +155,9 @@ func (o Options) validate() error {
 	}
 	if o.SecureBoot != "Apply" && o.SecureBoot != "Skip" {
 		return fmt.Errorf("secure boot must be Apply or Skip, got %q", o.SecureBoot)
+	}
+	if (o.EndpointID == "") != (o.MACAddress == "") {
+		return fmt.Errorf("network adapter needs both EndpointID and MACAddress")
 	}
 	return nil
 }
@@ -199,6 +210,11 @@ func buildConfig(o Options) computeSystem {
 	}
 	if o.SecureBoot == "Skip" {
 		cfg.VirtualMachine.Chipset.Uefi.SecureBootTemplateID = ""
+	}
+	if o.EndpointID != "" {
+		cfg.VirtualMachine.Devices.NetworkAdapters = map[string]networkAdapter{
+			"Default": {EndpointID: o.EndpointID, MACAddress: o.MACAddress},
+		}
 	}
 	return cfg
 }

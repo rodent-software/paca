@@ -46,7 +46,7 @@ func HostCapabilities() Capabilities {
 		CPUs:        runtime.NumCPU(),
 		MemoryBytes: installedMemoryBytes(),
 		MaxGuests:   2,
-		Network:     []string{"none"},
+		Network:     []string{"none", "nat"},
 		Limits:      true,
 		Services:    false,
 		Root:        false,

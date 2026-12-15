@@ -410,6 +410,9 @@ func PoolFill(homeDir, imageName string, options CreateOptions, target int) erro
 	if poolDrainRequested(homeDir) {
 		return errors.New("warm pool is draining; retry after the drain finishes")
 	}
+	if !poolNetworkAllowed(options.Network) {
+		return fmt.Errorf("network %q is not supported by the warm pool on this host", options.Network)
+	}
 	profile, err := poolProfileFor(homeDir, imageName, options)
 	if err != nil {
 		return err

@@ -196,8 +196,10 @@ func validateWindowsBuild(plan pacafile.Plan, secretSources map[string]string) e
 	if plan.Platform.Arch != "" && plan.Platform.Arch != goruntime.GOARCH {
 		return fmt.Errorf("Windows guest is %s, host is %s", plan.Platform.Arch, goruntime.GOARCH)
 	}
-	if plan.File.Build.Network != "" && plan.File.Build.Network != "none" {
-		return fmt.Errorf("build.network %q is not supported for Windows guests yet; use none", plan.File.Build.Network)
+	switch plan.File.Build.Network {
+	case "", "none", "nat":
+	default:
+		return fmt.Errorf("build.network %q is not supported for Windows guests; use none or nat", plan.File.Build.Network)
 	}
 	if plan.File.Build.User != "" {
 		return fmt.Errorf("guest user selection is not supported on Windows yet")

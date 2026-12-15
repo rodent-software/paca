@@ -33,6 +33,10 @@ func TestValidateWindowsBuildRejectsUnsupportedBeforeBoot(t *testing.T) {
 	}
 
 	plan.File.Build.Network = "nat"
+	if err := validateWindowsBuild(plan, nil); err != nil {
+		t.Fatalf("nat network rejected: %v", err)
+	}
+	plan.File.Build.Network = "bridge"
 	if err := validateWindowsBuild(plan, nil); err == nil || !strings.Contains(err.Error(), "build.network") {
 		t.Fatalf("network error = %v", err)
 	}
@@ -76,7 +80,7 @@ func TestValidateWindowsBuildRejectsUnsupportedBeforeBoot(t *testing.T) {
 func TestExecuteRejectsUnsupportedBeforeCreatingState(t *testing.T) {
 	homeDir := t.TempDir()
 	plan := windowsPlan([]pacafile.Step{{Run: func() *string { s := "echo hi"; return &s }()}})
-	plan.File.Build.Network = "nat"
+	plan.File.Build.Network = "bridge"
 	if err := Execute(plan, homeDir, nil, filepath.Join(homeDir, "Pacafile.lock"), false, false, Options{}); err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("Execute error = %v", err)
 	}

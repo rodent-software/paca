@@ -27,8 +27,15 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 	if spec.DiskPath == "" {
 		return nil, errors.New("hcs: disk path is required")
 	}
-	if spec.Network != "" && spec.Network != "none" {
-		return nil, fmt.Errorf("hcs: network %q is not supported yet; use none", spec.Network)
+	switch spec.Network {
+	case "", "none":
+		spec.Network = "none"
+	case "nat":
+		if spec.EndpointID == "" || spec.MACAddress == "" {
+			return nil, errors.New("hcs: nat network requires an endpoint ID and MAC address")
+		}
+	default:
+		return nil, fmt.Errorf("hcs: network %q is not supported; use none or nat", spec.Network)
 	}
 	if spec.CPUCount <= 0 {
 		spec.CPUCount = defaultCPUCount
@@ -101,11 +108,13 @@ func (m *machine) Start(ctx context.Context) error {
 		return err
 	}
 	opts := Options{
-		ID:        m.id,
-		Owner:     m.owner,
-		DiskPath:  m.spec.DiskPath,
-		MemoryMiB: m.spec.MemoryBytes >> 20,
-		CPUs:      uint32(m.spec.CPUCount),
+		ID:         m.id,
+		Owner:      m.owner,
+		DiskPath:   m.spec.DiskPath,
+		MemoryMiB:  m.spec.MemoryBytes >> 20,
+		CPUs:       uint32(m.spec.CPUCount),
+		EndpointID: m.spec.EndpointID,
+		MACAddress: m.spec.MACAddress,
 	}
 	opts.setDefaults()
 	if err := opts.validate(); err != nil {

@@ -15,7 +15,7 @@ import (
 
 func TestRunRejectsUnsupportedNetworkBeforeBoot(t *testing.T) {
 	homeDir := t.TempDir()
-	_, err := Run(context.Background(), homeDir, "missing", RunOptions{Network: "nat"}, nil)
+	_, err := Run(context.Background(), homeDir, "missing", RunOptions{Network: "bridge"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("Run = %v", err)
 	}
@@ -26,7 +26,7 @@ func TestRunRejectsUnsupportedNetworkBeforeBoot(t *testing.T) {
 
 func TestCreateRejectsUnsupportedFlagsBeforeBoot(t *testing.T) {
 	homeDir := t.TempDir()
-	if _, err := Create(homeDir, "missing", CreateOptions{Network: "nat"}); err == nil || !strings.Contains(err.Error(), "not supported") {
+	if _, err := Create(homeDir, "missing", CreateOptions{Network: "bridge"}); err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("Create network = %v", err)
 	}
 	if _, err := Create(homeDir, "missing", CreateOptions{Shares: []run.Share{{HostPath: `C:\tmp`, Tag: "x"}}}); err == nil || !strings.Contains(err.Error(), "shares") {
@@ -97,5 +97,36 @@ func TestWindowsPublishValidationBeforeBoot(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(statErr) {
 		t.Fatalf("rejected publish created runs directory: %v", statErr)
+	}
+}
+
+func TestValidateWindowsNetwork(t *testing.T) {
+	for input, want := range map[string]string{"": "none", "none": "none", "nat": "nat"} {
+		got, err := validateWindowsNetwork(input)
+		if err != nil || got != want {
+			t.Fatalf("validateWindowsNetwork(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	if _, err := validateWindowsNetwork("bridge"); err == nil || !strings.Contains(err.Error(), "none or nat") {
+		t.Fatalf("validateWindowsNetwork(bridge) = %v", err)
+	}
+}
+
+func TestWindowsGuestNetworkScript(t *testing.T) {
+	script := windowsGuestNetworkScript("192.168.42.2", "192.168.42.1", 24)
+	for _, want := range []string{"$ip = '192.168.42.2'", "$prefix = 24", "$gateway = '192.168.42.1'", "New-NetIPAddress"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("script missing %q:\n%s", want, script)
+		}
+	}
+}
+
+func TestCreateRejectsPoolWithNATBeforeBoot(t *testing.T) {
+	homeDir := t.TempDir()
+	if _, err := Create(homeDir, "missing", CreateOptions{Network: "nat", Pool: true}); err == nil || !strings.Contains(err.Error(), "--pool is only supported") {
+		t.Fatalf("Create pool+nat = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected create created runs directory: %v", statErr)
 	}
 }

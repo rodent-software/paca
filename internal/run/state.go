@@ -37,6 +37,9 @@ type State struct {
 	MACAddress      string            `json:"macAddress"`
 	AgentPort       uint32            `json:"agentPort"`
 	GuestIP         *string           `json:"guestIP,omitempty"`
+	GuestGateway    string            `json:"guestGateway,omitempty"`
+	GuestPrefix     int               `json:"guestPrefix,omitempty"`
+	EndpointID      string            `json:"endpointID,omitempty"`
 	Publish         []string          `json:"publish,omitempty"`
 	Shares          []Share           `json:"shares,omitempty"`
 	Network         *string           `json:"network,omitempty"`

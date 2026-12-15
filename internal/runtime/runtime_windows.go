@@ -27,6 +27,7 @@ import (
 
 	"rodent.software/paca/internal/control"
 	"rodent.software/paca/internal/guest"
+	"rodent.software/paca/internal/hcn"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/hypervisor"
 	"rodent.software/paca/internal/hypervisor/hcs"
@@ -108,12 +109,11 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if options.Kernel != "" || options.Initramfs != "" || options.CloudHypervisor != "" || options.VirtioFSD != "" {
 		return 0, errors.New("Linux VMM options are not valid for Windows guests")
 	}
-	if options.Network == "" {
-		options.Network = "none"
+	network, err := validateWindowsNetwork(options.Network)
+	if err != nil {
+		return 0, err
 	}
-	if options.Network != "none" {
-		return 0, fmt.Errorf("network %q is not supported for Windows guests yet; use none", options.Network)
-	}
+	options.Network = network
 	if err := validatePublish(options.Publish); err != nil {
 		return 0, err
 	}
@@ -167,23 +167,49 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
 		return 0, err
 	}
-	network := options.Network
+	var endpoint *hcn.EndpointInfo
+	if network == "nat" {
+		mac, err := newWindowsMACAddress()
+		if err != nil {
+			return 0, fmt.Errorf("generate MAC address: %w", err)
+		}
+		ep, err := prepareWindowsNATEndpoint(homeDir, name, mac)
+		if err != nil {
+			return 0, err
+		}
+		endpoint = &ep
+		defer func() { _ = deleteWindowsNATEndpoint(ep.ID) }()
+	}
 	state := run.NewState(name, target, img.Dir, runDir, img.Agent.Port)
 	state.PID = int32(os.Getpid())
 	state.Network = &network
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
+	if endpoint != nil {
+		state.MACAddress = endpoint.MACAddress
+		state.EndpointID = endpoint.ID
+		ip := endpoint.IP
+		state.GuestIP = &ip
+		state.GuestGateway = endpoint.Gateway
+		state.GuestPrefix = endpoint.PrefixLength
+	}
 	if err := state.Save(); err != nil {
 		return 0, err
 	}
 
-	machine, err := hcs.NewMachine(hypervisor.Spec{
+	spec := hypervisor.Spec{
 		Directory:   runDir,
 		DiskPath:    disk,
 		CPUCount:    cpu,
 		MemoryBytes: uint64(memoryMiB) << 20,
-		Network:     "none",
-	})
+		Network:     network,
+	}
+	if endpoint != nil {
+		spec.EndpointID = endpoint.ID
+		spec.MACAddress = endpoint.MACAddress
+		options.Log(fmt.Sprintf("network nat %s (gateway %s)", endpoint.IP, endpoint.Gateway))
+	}
+	machine, err := hcs.NewMachine(spec)
 	if err != nil {
 		return 0, err
 	}
@@ -194,6 +220,11 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, err
 	}
 	defer func() { _ = machine.Stop(context.Background()) }()
+	if network == "nat" {
+		if err := configureWindowsGuestNetwork(machine, state.AgentPort, *state.GuestIP, state.GuestGateway, state.GuestPrefix, options.BootTimeout); err != nil {
+			return 0, err
+		}
+	}
 
 	conn, err := machine.AgentConn(ctx, state.AgentPort, options.BootTimeout)
 	if err != nil {
@@ -349,10 +380,13 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if options.Kernel != "" || options.Initramfs != "" || options.CloudHypervisor != "" || options.VirtioFSD != "" {
 		return run.State{}, errors.New("Linux VMM options are not valid for Windows guests")
 	}
-	if options.Network == "" || options.Network == "none" {
-		// default
-	} else {
-		return run.State{}, fmt.Errorf("network %q is not supported for Windows guests yet; use none", options.Network)
+	network, err := validateWindowsNetwork(options.Network)
+	if err != nil {
+		return run.State{}, err
+	}
+	options.Network = network
+	if options.Pool && options.PoolSlot == "" && network != "none" {
+		return run.State{}, errors.New("--pool is only supported with --network none on Windows guests")
 	}
 	if len(options.Shares) != 0 {
 		return run.State{}, errors.New("shares are not implemented on Windows yet; use `paca cp` instead")
@@ -407,12 +441,38 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
 		return run.State{}, err
 	}
-	network := "none"
+	var endpoint *hcn.EndpointInfo
+	endpointOwned := false
+	if network == "nat" {
+		mac, err := newWindowsMACAddress()
+		if err != nil {
+			return run.State{}, fmt.Errorf("generate MAC address: %w", err)
+		}
+		ep, err := prepareWindowsNATEndpoint(homeDir, name, mac)
+		if err != nil {
+			return run.State{}, err
+		}
+		endpoint = &ep
+		endpointOwned = true
+		defer func() {
+			if endpointOwned {
+				_ = deleteWindowsNATEndpoint(ep.ID)
+			}
+		}()
+	}
 	state := run.NewState(name, imageName, img.Dir, runDir, img.Agent.Port)
 	state.Network = &network
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
+	if endpoint != nil {
+		state.MACAddress = endpoint.MACAddress
+		state.EndpointID = endpoint.ID
+		ip := endpoint.IP
+		state.GuestIP = &ip
+		state.GuestGateway = endpoint.Gateway
+		state.GuestPrefix = endpoint.PrefixLength
+	}
 	if options.PoolSlot != "" {
 		state.PoolSlot = options.PoolSlot
 		state.PoolImage = imageName
@@ -439,6 +499,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		_ = killWindowsDaemon(pid)
 		return run.State{}, err
 	}
+	endpointOwned = false
 	cleanup = false
 	startPoolFill(homeDir, imageName, options, options.PoolTarget)
 	if latest, err := run.Load(runDir); err == nil {
@@ -518,8 +579,23 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	if img.Config.OS != "windows" {
 		return fmt.Errorf("image %s is %s, not windows", img.Name, img.Config.OS)
 	}
-	if state.Network != nil && *state.Network != "" && *state.Network != "none" {
-		return fmt.Errorf("network %q is not supported for Windows guests yet", *state.Network)
+	network := "none"
+	if state.Network != nil && *state.Network != "" {
+		var err error
+		network, err = validateWindowsNetwork(*state.Network)
+		if err != nil {
+			return err
+		}
+	}
+	if network == "nat" {
+		if state.EndpointID == "" || state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" {
+			return errors.New("nat run state is missing endpoint or guest address")
+		}
+		defer func() {
+			if err := deleteWindowsNATEndpoint(state.EndpointID); err != nil {
+				fmt.Fprintf(os.Stderr, "paca: cleanup NAT endpoint %s: %v\n", state.EndpointID, err)
+			}
+		}()
 	}
 	cpu := img.Config.CPUCount
 	if state.CPUCount != nil && *state.CPUCount > 0 {
@@ -539,13 +615,18 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 		bootTimeout = 180 * time.Second
 	}
 
-	machine, err := hcs.NewMachine(hypervisor.Spec{
+	spec := hypervisor.Spec{
 		Directory:   runDir,
 		DiskPath:    filepath.Join(runDir, "disk.vhdx"),
 		CPUCount:    cpu,
 		MemoryBytes: uint64(memoryMiB) << 20,
-		Network:     "none",
-	})
+		Network:     network,
+	}
+	if network == "nat" {
+		spec.EndpointID = state.EndpointID
+		spec.MACAddress = state.MACAddress
+	}
+	machine, err := hcs.NewMachine(spec)
 	if err != nil {
 		return err
 	}
@@ -603,6 +684,11 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	}
 	if err := waitWindowsAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 		return err
+	}
+	if network == "nat" {
+		if err := configureWindowsGuestNetwork(machine, state.AgentPort, *state.GuestIP, state.GuestGateway, state.GuestPrefix, bootTimeout); err != nil {
+			return err
+		}
 	}
 	forwards, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, func(message string) {
 		fmt.Fprintln(os.Stderr, message)
@@ -845,15 +931,15 @@ func Stop(homeDir, name string, force bool) error {
 	for time.Now().Before(deadline) {
 		latest, err := Find(homeDir, name)
 		if err != nil && errors.Is(err, os.ErrNotExist) {
-			return nil
+			return deleteWindowsNATEndpoint(state.EndpointID)
 		}
 		if err == nil && !latest.IsAlive() {
-			return nil
+			return deleteWindowsNATEndpoint(state.EndpointID)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	if force {
-		return nil
+		return deleteWindowsNATEndpoint(state.EndpointID)
 	}
 	return fmt.Errorf("run %q did not stop", name)
 }
@@ -960,6 +1046,12 @@ func GC(homeDir string, dryRun bool) error {
 	if err != nil {
 		return err
 	}
+	activeEndpoints := map[string]bool{}
+	for _, state := range states {
+		if state.IsAlive() && state.EndpointID != "" {
+			activeEndpoints[strings.ToLower(state.EndpointID)] = true
+		}
+	}
 	for _, state := range states {
 		if state.IsAlive() {
 			continue
@@ -968,10 +1060,20 @@ func GC(homeDir string, dryRun bool) error {
 			fmt.Printf("would remove %s\n", state.Name)
 			continue
 		}
+		if state.EndpointID != "" {
+			if err := deleteWindowsNATEndpoint(state.EndpointID); err != nil {
+				return err
+			}
+		}
 		if err := os.RemoveAll(state.RunDirectory); err != nil {
 			return err
 		}
 		fmt.Printf("removed %s\n", state.Name)
+	}
+	if !dryRun {
+		if err := hcn.CleanupOrphanNATEndpoints(homeDir, activeEndpoints); err != nil {
+			return fmt.Errorf("cleanup NAT endpoints: %w", err)
+		}
 	}
 	return nil
 }
@@ -983,7 +1085,7 @@ func IP(homeDir, name string) (string, error) {
 		return "", err
 	}
 	if state.GuestIP == nil || *state.GuestIP == "" {
-		return "", fmt.Errorf("run %q has no guest address; Windows networking is not implemented yet", name)
+		return "", fmt.Errorf("run %q has no guest address; start it with --network nat", name)
 	}
 	return *state.GuestIP, nil
 }

@@ -1,9 +1,10 @@
 # Windows on Hyper-V
 
 Paca runs Windows VHDX images on a Windows 11 host with Hyper-V enabled through
-HCS, using an HvSocket agent channel and no guest network adapter. The guest
-agent is `paca-agent.exe`, installed as Windows service `paca-agent` and
-listening on the stable HvSocket service GUID documented in
+HCS, using an HvSocket agent channel. Guests boot with no network adapter by
+default; `--network nat` attaches an HCN NAT adapter. The guest agent is
+`paca-agent.exe`, installed as Windows service `paca-agent` and listening on
+the stable HvSocket service GUID documented in
 [spikes/hyperv.md](spikes/hyperv.md).
 
 ## Host requirements
@@ -12,9 +13,15 @@ listening on the stable HvSocket service GUID documented in
   `vmms` running).
 - Membership in `Hyper-V Administrators` is sufficient for the runtime and
   builder on the tested build. No full elevation is required for HCS create,
-  start, stop, HvSocket connect, `Set-VHD` or `Merge-VHD`.
+  start, stop, HvSocket connect, `Set-VHD`, `Merge-VHD`, or HCN network and
+  endpoint operations through `computenetwork.dll`. The HNS PowerShell
+  cmdlets (`Get-HnsNetwork`) can return `Access is denied` from the same
+  Medium-IL token; Paca uses the HCN DLL API directly instead.
 - The tested host floor is Windows 11 Pro build 26300 with Secure Boot
   templates. Windows Server is expected to work but has not been validated.
+- The host firewall still applies to guest connections to host-side services.
+  Paca does not create firewall rules; use a host port/service already allowed
+  by the firewall or add an explicit rule from an elevated session.
 - vTPM is not required for the prepared Windows 11 image used by this path.
   HCS vTPM needs prepared `GuestState` files created from an elevated session;
   that remains a follow-up.
@@ -66,6 +73,8 @@ With a prepared image in the local store or `<home>/vms`:
 paca capabilities
 paca run win-base -- cmd.exe /c echo hello
 paca create win-base --name win --publish 8080:80
+paca create win-base --name nat --network nat
+paca ip nat
 paca create win-base --name warm --pool --pool-target 1
 paca pool status
 paca pool fill --image win-base --slots 1
@@ -80,18 +89,52 @@ paca gc
 ```
 
 Each run creates a differencing VHDX under `<home>/runs/<name>`, boots a Gen2
-HCS compute system with Secure Boot and no network adapter, and connects to the
-agent over HvSocket. `paca cp` transfers files and directories through the
-agent using the guest's built-in `tar.exe`; no host path is shared into the
-guest. Killing the VM host process terminates the HCS system through
+HCS compute system with Secure Boot, and connects to the agent over HvSocket.
+Without `--network`, there is no network adapter; `--network nat` adds an HCN
+NAT adapter as described below. `paca cp` transfers files and directories
+through the agent using the guest's built-in `tar.exe`; no host path is shared
+into the guest. Killing the VM host process terminates the HCS system through
 `ShouldTerminateOnLastHandleClosed`; `paca gc` removes the orphaned run
-directory.
+directory and its NAT endpoint.
 
 `--publish <host-port>:<guest-port>` listens on `127.0.0.1` on the host and
 forwards accepted connections through a fresh HvSocket agent connection to
 the guest service on `127.0.0.1:<guest-port>`. It works with the guest's
-loopback interface and does not require a guest network adapter, for both
-`run` and `create`.
+loopback interface, does not require a guest network adapter, and works with
+or without `--network nat`, for both `run` and `create`.
+
+## NAT networking
+
+`--network nat` (on `paca run`, `paca create`, and Pacafile `build.network`)
+uses the HCN API (`computenetwork.dll`) directly:
+
+- One shared NAT network named `paca-nat` (stable GUID
+  `7a6d0b9c-4c2e-4f1b-9a3d-2e8b6c1f5d42`) is created on first use on a free
+  `/24` from `192.168.42.0/24`, `192.168.142.0/24`, `192.168.242.0/24` or
+  `172.31.253.0/24`, choosing one that does not overlap a host IPv4 subnet.
+  The gateway is the subnet's `.1` address.
+- Each run gets a static HCN endpoint (`paca-<home-tag>-<run>`) with a
+  generated `02-15-5D-...` MAC and the first free address from `.2` upwards.
+  The endpoint is attached to the HCS VM as `NetworkAdapters.Default`.
+- After the agent is ready, Paca configures the guest adapter through the
+  agent with the static address, prefix, default gateway and DNS
+  (`<gateway>`, `8.8.8.8`), sets the connection profile to Private, and
+  verifies the address is present before the run is reported ready.
+- `paca ip <run>` returns the assigned address and `paca ps` shows it. The run
+  state records the endpoint ID, MAC, IP, gateway and prefix.
+- `paca stop`, `paca rm`, `paca run` cleanup and the VM host daemon delete the
+  endpoint; `paca gc` deletes endpoints for dead runs and any orphaned endpoint
+  created by this Paca home. The shared network and its host vEthernet adapter
+  are deleted when the last endpoint on it is removed. No firewall policy is
+  created or left behind.
+
+The guest can reach the internet through the host NAT path and host-side
+services on ports the host firewall allows. On the test host a guest reached
+`http://example.com` and `https://example.com` (HTTP 200), resolved DNS, and
+read the host OpenSSH banner on `192.168.42.1:22`; an arbitrary Node listener
+on port 19090 was blocked by the host firewall until a rule is allowed from an
+elevated session. With a live NAT network, the host has a
+`vEthernet (paca-nat)` adapter at the gateway address.
 
 ## Warm pool
 
@@ -115,7 +158,8 @@ leased slot is removed. A slot profile is keyed by the image fingerprint
 (config, agent marker and VHDX identity), host build, CPU count and memory;
 a mismatched image cold-boots instead of claiming. Pool slots are eligible for
 the `none` network only and are not used when `--publish` or `--share` is
-requested, because those attach to a specific run.
+requested, because those attach to a specific run. `--pool` with
+`--network nat` and `paca pool fill --network nat` are rejected before boot.
 
 `paca capabilities` reports `warm pool true` and a conservative
 `maxGuests` of 2. Without `--pool-target`, the pool targets up to 2 idle
@@ -125,10 +169,9 @@ where only one warm guest fits comfortably. Set `PACA_POOL=1` to default
 waits for in-flight starts, stops idle slots, leaves leased jobs alone, and
 removes the marker; a fill refused while draining can be retried afterwards.
 
-Not implemented yet: guest networking (`--network nat` and `ip`), host
-directory shares (`--share`), and snapshot restore. Those options fail before
-boot with a clear error. The warm pool is the current fast path for the
-Windows p95 budget.
+Not implemented yet: host directory shares (`--share`) and snapshot restore.
+Those options fail before boot with a clear error. The warm pool is the
+current fast path for the Windows p95 budget.
 
 ## Pacafile builds
 
@@ -182,8 +225,9 @@ Windows builder semantics:
   it and copies it back after the step succeeds.
 - Step-level `cache: true` is not implemented for Windows yet; the step runs and
   the builder logs that caching is unavailable. `--no-cache` is accepted.
+- `build.network: nat` uses the NAT path above; `none` remains the default.
 - Unsupported steps fail before boot: guest `user` selection, `copy.mode`,
-  `copy.owner`, `reboot`, `build.network: nat` and `--share`.
+  `copy.owner`, `reboot` and `--share`.
 - `from` follows the same digest pinning and `--require-pinned` policy as the
   Linux and macOS builders. Tagged bases resolve and write the digest to the
   lockfile; release builds can require a pinned base.
@@ -212,3 +256,11 @@ smoke rather than a full benchmark harness. Draining while a background refill
 was still booting waited 28 s for that start to finish and then stopped it
 cleanly. A full Pacafile build with the 16 GiB VHDX took about 3.5 minutes,
 dominated by flattening/copying the base and saving the VHDX artifact.
+
+With `--network nat`, a cold `paca run` echo command took 38.6 s and a timed-out
+4 s run took 42.8 s including boot and guest network setup (versus about 31 s
+without an adapter). Two concurrent NAT creates got distinct addresses
+(`192.168.42.2` and `192.168.42.3`); stopping one removed only its endpoint and
+kept the shared network for the other, and stopping the second removed the
+network and `vEthernet (paca-nat)` adapter. Killing a run's VM host process left
+the endpoint until `paca gc`, which removed it and the network.

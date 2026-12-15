@@ -52,11 +52,11 @@ The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 |---|---|---|
 | macOS on Apple silicon | macOS, `linux/arm64` rootfs | `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish) |
 | Linux with KVM | Linux rootfs | `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push |
-| Windows with Hyper-V | Windows | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc`, warm pool and Pacafile builds through HCS and HvSocket; prepared VHDX import only; agent-tunnelled `--publish`; no NAT networking or snapshot yet |
+| Windows with Hyper-V | Windows | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc`/`ip`, warm pool and Pacafile builds through HCS and HvSocket; prepared VHDX import only; HCN NAT networking and agent-tunnelled `--publish`; no host shares or snapshot yet |
 
 macOS guests run only on Apple hardware. `paca run` works for `linux/arm64`
 rootfs images on macOS; macOS disk images use `paca create` and `paca exec`.
-Windows support runs from source on Windows 11 with Hyper-V; NAT networking, snapshots and packaged Windows installers are follow-ups.
+Windows support runs from source on Windows 11 with Hyper-V; host shares, snapshots and packaged Windows installers are follow-ups.
 
 Linux is the speed proof. On the pinned development host, cold boot to the first
 command measured p50 395 ms and p95 409 ms, with eight VMs in the density smoke.
@@ -147,10 +147,10 @@ The artifact and Pacafile layers are importable as libraries:
 
 Paca does not import OCI images, run Docker or Podman containers, emulate one
 guest OS inside another, or run macOS guests off Apple hardware. Build caching
-over a remote store, Windows networking/snapshots and Windows guests on KVM/VZ
+over a remote store, Windows host shares/snapshots and Windows guests on KVM/VZ
 are later work. The project is in public alpha: the macOS and Linux paths are
-usable, the interfaces can still change, and Windows NAT networking and
-snapshots are not ready.
+usable, the interfaces can still change, and Windows host shares and snapshots
+are not ready.
 
 ## License
 

@@ -83,3 +83,31 @@ func TestOptionsValidate(t *testing.T) {
 		t.Fatal("validate accepted an empty disk path")
 	}
 }
+
+func TestBuildConfigWithNetworkAdapter(t *testing.T) {
+	cfg := buildConfig(Options{
+		ID:         "paca-test",
+		DiskPath:   `C:\paca-test\disk.vhdx`,
+		MemoryMiB:  2048,
+		CPUs:       2,
+		EndpointID: "0f4a8230-769f-4584-af94-9cecc9e6c1bb",
+		MACAddress: "02-15-5D-FA-A5-A1",
+	})
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	for _, want := range []string{
+		`"NetworkAdapters":{"Default":{"EndpointId":"0f4a8230-769f-4584-af94-9cecc9e6c1bb","MacAddress":"02-15-5D-FA-A5-A1"}}`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Fatalf("document missing %s:\n%s", want, doc)
+		}
+	}
+	o := Options{ID: "id", DiskPath: `C:\disk.vhdx`, MemoryMiB: 512, CPUs: 1, EndpointID: "only-endpoint"}
+	o.setDefaults()
+	if err := o.validate(); err == nil {
+		t.Fatal("validate accepted endpoint without MAC")
+	}
+}
