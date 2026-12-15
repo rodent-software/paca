@@ -63,8 +63,13 @@ specific and cannot run on Linux KVM or macOS VZ.
 With a prepared image in the local store or `<home>/vms`:
 
 ```sh
+paca capabilities
 paca run win-base -- cmd.exe /c echo hello
 paca create win-base --name win --publish 8080:80
+paca create win-base --name warm --pool --pool-target 1
+paca pool status
+paca pool fill --image win-base --slots 1
+paca pool drain
 paca exec win -- cmd.exe /c ver
 paca cp ./payload.txt win:C:\Windows\Temp\payload.txt
 paca cp win:C:\Windows\Temp\payload.txt ./payload.txt
@@ -88,9 +93,42 @@ the guest service on `127.0.0.1:<guest-port>`. It works with the guest's
 loopback interface and does not require a guest network adapter, for both
 `run` and `create`.
 
+## Warm pool
+
+`paca create --pool` adopts an idle pre-booted HCS guest instead of booting a
+new one. A slot is a normal run directory with a booted VM and ready agent. The
+claim writes an alias run state pointing at the slot's run directory, so
+`exec`, `cp`, `ps`, `stop` and `rm` work unchanged. The claim output reports
+`warm pool <slot>`.
+
+```sh
+paca pool fill --image win-base --slots 1
+paca create win-base --name job --pool --pool-target 1
+paca pool status
+paca pool status --json
+paca pool drain
+```
+
+`paca pool fill` boots idle slots in the foreground. `paca create --pool`
+also replenishes asynchronously in the background after a claim or after a
+leased slot is removed. A slot profile is keyed by the image fingerprint
+(config, agent marker and VHDX identity), host build, CPU count and memory;
+a mismatched image cold-boots instead of claiming. Pool slots are eligible for
+the `none` network only and are not used when `--publish` or `--share` is
+requested, because those attach to a specific run.
+
+`paca capabilities` reports `warm pool true` and a conservative
+`maxGuests` of 2. Without `--pool-target`, the pool targets up to 2 idle
+slots (and never exceeds the guest cap); pass `--pool-target 1` on a host
+where only one warm guest fits comfortably. Set `PACA_POOL=1` to default
+`create` to the warm pool. `paca pool drain` marks the pool as draining,
+waits for in-flight starts, stops idle slots, leaves leased jobs alone, and
+removes the marker; a fill refused while draining can be retried afterwards.
+
 Not implemented yet: guest networking (`--network nat` and `ip`), host
-directory shares (`--share`), snapshots, and a warm pool. Those options
-fail before boot with a clear error.
+directory shares (`--share`), and snapshot restore. Those options fail before
+boot with a clear error. The warm pool is the current fast path for the
+Windows p95 budget.
 
 ## Pacafile builds
 
@@ -157,8 +195,20 @@ the exact base and output digests.
 
 ## Measurements on the test host
 
-On `rodent-2` (Windows 11 Pro 10.0.26300, 20 logical CPUs, 32 GiB RAM, prepared
-Windows 11 Enterprise Evaluation 26100.1742 x64 VHDX), cold boot to a command is
-about 31 s. A full Pacafile build with the 16 GiB VHDX took about 3.5 minutes,
-dominated by flattening/copying the base and saving the VHDX artifact. Snapshot
-restore and a warm pool for the p95 ≤ 2 s target are not implemented yet.
+On `rodent-2` (Windows 11 Pro 10.0.26300, 20 logical CPUs, 32 GiB RAM,
+prepared Windows 11 Enterprise Evaluation 26100.1742 x64 VHDX), cold boot to a
+command is about 31 s. Filling one warm slot took 32.4 s (the same guest boot,
+background refill after a claim was comparable). Three warmed claim smoke
+samples with `--slots 1 --pool-target 1` measured:
+
+| Sample | Claim `create --pool` | First `exec` | Total to first output |
+|---|---|---|---|
+| 1 | 221 ms | 291 ms | 513 ms |
+| 2 | 174 ms | 190 ms | 365 ms |
+| 3 | 178 ms | 212 ms | 390 ms |
+
+All three were below the 2 s warm-path target, though this is a three-sample
+smoke rather than a full benchmark harness. Draining while a background refill
+was still booting waited 28 s for that start to finish and then stopped it
+cleanly. A full Pacafile build with the 16 GiB VHDX took about 3.5 minutes,
+dominated by flattening/copying the base and saving the VHDX artifact.

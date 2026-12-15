@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || windows
 
 package runtime
 
@@ -9,15 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
@@ -25,9 +21,10 @@ import (
 )
 
 const (
-	poolDirName  = "pool"
-	poolLockName = "lock"
-	poolFillLog  = "fill.log"
+	poolDirName   = "pool"
+	poolLockName  = "lock"
+	poolFillLog   = "fill.log"
+	poolDrainName = "drain"
 
 	poolStateStarting = "starting"
 	poolStateIdle     = "idle"
@@ -59,6 +56,11 @@ func poolRoot(homeDir string) string     { return filepath.Join(homeDir, poolDir
 func poolSlotsDir(homeDir string) string { return filepath.Join(poolRoot(homeDir), "slots") }
 func poolLockPath(homeDir string) string { return filepath.Join(poolRoot(homeDir), poolLockName) }
 
+func poolDrainRequested(homeDir string) bool {
+	_, err := os.Stat(filepath.Join(poolRoot(homeDir), poolDrainName))
+	return err == nil
+}
+
 func withPoolLock(homeDir string, fn func() error) error {
 	if err := os.MkdirAll(poolSlotsDir(homeDir), 0o755); err != nil {
 		return err
@@ -68,10 +70,11 @@ func withPoolLock(homeDir string, fn func() error) error {
 		return err
 	}
 	defer file.Close()
-	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
+	unlock, err := lockPoolFile(file)
+	if err != nil {
 		return err
 	}
-	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
+	defer unlock()
 	return fn()
 }
 
@@ -145,7 +148,7 @@ func PoolFingerprint(imageDir string) (string, error) {
 			return "", err
 		}
 	}
-	for _, name := range []string{"disk.img", "nvram.bin"} {
+	for _, name := range poolImageFingerprintFiles() {
 		info, err := os.Stat(filepath.Join(imageDir, name))
 		if err != nil {
 			return "", err
@@ -157,12 +160,6 @@ func PoolFingerprint(imageDir string) (string, error) {
 
 type byteWriter interface{ Write([]byte) (int, error) }
 
-func prepareHostFingerprint(w byteWriter) {
-	model, _ := unix.Sysctl("hw.model")
-	build, _ := unix.Sysctl("kern.osversion")
-	fmt.Fprintf(w, "paca-pool-v1\x00%s\x00%s\x00%s\x00", model, build, HostCapabilities().Arch)
-}
-
 func poolProfileFor(homeDir, imageName string, options CreateOptions) (poolProfile, error) {
 	imageDir := home.ImageDir(homeDir, imageName)
 	img, err := image.Load(imageDir)
@@ -173,10 +170,7 @@ func poolProfileFor(homeDir, imageName string, options CreateOptions) (poolProfi
 	if err != nil {
 		return poolProfile{}, err
 	}
-	network := options.Network
-	if network == "" || network == "bridge" {
-		network = "nat"
-	}
+	network := normalizePoolNetwork(options.Network)
 	cpu := options.CPUCount
 	if cpu <= 0 {
 		cpu = img.Config.CPUCount
@@ -185,10 +179,7 @@ func poolProfileFor(homeDir, imageName string, options CreateOptions) (poolProfi
 	if memory <= 0 {
 		memory = int(img.Config.MemorySize >> 20)
 	}
-	host := ""
-	model, _ := unix.Sysctl("hw.model")
-	build, _ := unix.Sysctl("kern.osversion")
-	host = model + "\x00" + build
+	host := poolHostIdentity()
 	return poolProfile{
 		Image: imageName, Fingerprint: fingerprint, Host: host,
 		Network: network, CPU: cpu, MemoryMiB: memory,
@@ -214,12 +205,7 @@ func poolEligible(options CreateOptions) bool {
 	if len(options.Shares) > 0 || len(options.Publish) > 0 {
 		return false
 	}
-	switch options.Network {
-	case "", "none", "nat", "bridge":
-		return true
-	default:
-		return false
-	}
+	return poolNetworkAllowed(options.Network)
 }
 
 // cleanPoolLocked discards records whose slot is gone or no longer usable.
@@ -421,6 +407,9 @@ func PoolStatus(homeDir string) ([]PoolSlot, error) {
 // full pool is two guests. It reserves a "starting" record first so two fills
 // cannot race past the cap.
 func PoolFill(homeDir, imageName string, options CreateOptions, target int) error {
+	if poolDrainRequested(homeDir) {
+		return errors.New("warm pool is draining; retry after the drain finishes")
+	}
 	profile, err := poolProfileFor(homeDir, imageName, options)
 	if err != nil {
 		return err
@@ -443,6 +432,10 @@ func PoolFill(homeDir, imageName string, options CreateOptions, target int) erro
 		var evict *PoolSlot
 		stop := false
 		err := withPoolLock(homeDir, func() error {
+			if poolDrainRequested(homeDir) {
+				stop = true
+				return nil
+			}
 			if err := cleanPoolLocked(homeDir); err != nil {
 				return err
 			}
@@ -540,14 +533,6 @@ func PoolFill(homeDir, imageName string, options CreateOptions, target int) erro
 	}
 }
 
-func poolVMHostProcess(pid int32) bool {
-	if pid <= 0 {
-		return false
-	}
-	out, err := exec.Command("/bin/ps", "-p", strconv.Itoa(int(pid)), "-o", "command=").Output()
-	return err == nil && strings.Contains(string(out), "__vmhost")
-}
-
 func nextPoolName(homeDir string, profile poolProfile) string {
 	base := "pool-" + profile.key()[:8]
 	for index := 0; index < 1000; index++ {
@@ -561,39 +546,78 @@ func nextPoolName(homeDir string, profile poolProfile) string {
 	return fmt.Sprintf("%s-%d", base, time.Now().UnixNano())
 }
 
-// PoolDrain removes idle slots. A leased slot belongs to a job and is left for
-// that job's removal.
+// PoolDrain cancels pending fills and removes idle slots. A leased slot belongs
+// to a job and is left for that job's removal. In-flight starts are allowed to
+// finish so their VMs can be stopped cleanly, and no new fill work starts while
+// the drain marker exists.
 func PoolDrain(homeDir string) (int, error) {
-	slots, err := PoolStatus(homeDir)
-	if err != nil {
+	if err := os.MkdirAll(poolRoot(homeDir), 0o755); err != nil {
 		return 0, err
 	}
+	marker := filepath.Join(poolRoot(homeDir), poolDrainName)
+	if err := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644); err != nil {
+		return 0, err
+	}
+	defer os.Remove(marker)
+
+	deadline := time.Now().Add(3 * time.Minute)
 	removed := 0
-	for _, slot := range slots {
-		if slot.State != poolStateIdle {
+	for {
+		var idle []PoolSlot
+		starting := false
+		err := withPoolLock(homeDir, func() error {
+			if err := cleanPoolLocked(homeDir); err != nil {
+				return err
+			}
+			slots, err := readPoolSlotsLocked(homeDir)
+			if err != nil {
+				return err
+			}
+			for _, slot := range slots {
+				switch slot.State {
+				case poolStateStarting:
+					starting = true
+				case poolStateIdle:
+					idle = append(idle, slot)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return removed, err
+		}
+		if len(idle) == 0 && !starting {
+			return removed, nil
+		}
+		if len(idle) == 0 {
+			if time.Now().After(deadline) {
+				return removed, errors.New("warm pool drain timed out waiting for a starting slot")
+			}
+			time.Sleep(500 * time.Millisecond)
 			continue
 		}
-		if err := Stop(homeDir, slot.Slot, true); err != nil {
-			return removed, err
+		for _, slot := range idle {
+			if err := Stop(homeDir, slot.Slot, true); err != nil {
+				return removed, err
+			}
+			state, loadErr := run.Load(slot.RunDirectory)
+			if loadErr == nil {
+				state.PoolSlot = slot.Slot
+			} else {
+				state = run.State{PoolSlot: slot.Slot, RunDirectory: slot.RunDirectory}
+			}
+			if err := os.RemoveAll(slot.RunDirectory); err != nil {
+				return removed, err
+			}
+			ReleasePoolSlot(homeDir, slot.Slot, state)
+			removed++
 		}
-		state, loadErr := run.Load(slot.RunDirectory)
-		if loadErr == nil {
-			state.PoolSlot = slot.Slot
-		} else {
-			state = run.State{PoolSlot: slot.Slot, RunDirectory: slot.RunDirectory}
-		}
-		if err := os.RemoveAll(slot.RunDirectory); err != nil {
-			return removed, err
-		}
-		ReleasePoolSlot(homeDir, slot.Slot, state)
-		removed++
 	}
-	return removed, nil
 }
 
 // startPoolFill replenishes asynchronously after a checkout or cold start.
 func startPoolFill(homeDir, imageName string, options CreateOptions, target int) {
-	if !options.Pool || options.PoolSlot != "" || !poolEligible(options) {
+	if !options.Pool || options.PoolSlot != "" || !poolEligible(options) || poolDrainRequested(homeDir) {
 		return
 	}
 	executable, err := os.Executable()
@@ -620,13 +644,5 @@ func startPoolFill(homeDir, imageName string, options CreateOptions, target int)
 	if options.MemoryMiB > 0 {
 		args = append(args, "--memory", strconv.Itoa(options.MemoryMiB))
 	}
-	cmd := exec.Command(executable, args...)
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	cmd.Stdin = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		return
-	}
-	go func() { _ = cmd.Wait() }()
+	_ = poolStartDetached(executable, args, logFile)
 }

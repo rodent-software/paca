@@ -55,6 +55,13 @@ type CreateOptions struct {
 	// WatchParent makes the VM host daemon stop the guest if the creating
 	// process exits. Builders use it so a killed build does not leave a VM.
 	WatchParent bool
+	// Pool enables adopting an idle pre-booted warm-pool slot.
+	Pool bool
+	// PoolTarget is the number of idle slots to maintain; zero uses the host
+	// default.
+	PoolTarget int
+	// PoolSlot is set only by the pool filler.
+	PoolSlot string
 }
 
 // ExecOptions are the flags accepted by `paca exec` on Windows.
@@ -376,6 +383,14 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if _, err := os.Stat(runDir); err == nil {
 		return run.State{}, fmt.Errorf("run %q already exists (use `paca rm %s` first)", name, name)
 	}
+	if options.Pool && options.PoolSlot == "" {
+		if pooled, ok, err := ClaimPoolSlot(homeDir, imageName, name, options); err != nil {
+			return run.State{}, err
+		} else if ok {
+			startPoolFill(homeDir, imageName, options, options.PoolTarget)
+			return pooled, nil
+		}
+	}
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return run.State{}, err
 	}
@@ -398,6 +413,16 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
+	if options.PoolSlot != "" {
+		state.PoolSlot = options.PoolSlot
+		state.PoolImage = imageName
+	}
+	if options.Pool || options.PoolSlot != "" {
+		state.PoolTarget = options.PoolTarget
+		if state.PoolTarget <= 0 {
+			state.PoolTarget = HostCapabilities().MaxGuests
+		}
+	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
 	}
@@ -415,6 +440,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return run.State{}, err
 	}
 	cleanup = false
+	startPoolFill(homeDir, imageName, options, options.PoolTarget)
 	if latest, err := run.Load(runDir); err == nil {
 		state = latest
 	}
@@ -855,7 +881,34 @@ func Remove(homeDir, name string, force bool) error {
 	if err := Stop(homeDir, name, force); err != nil {
 		return err
 	}
-	return os.RemoveAll(state.RunDirectory)
+	if err := os.RemoveAll(state.RunDirectory); err != nil {
+		return err
+	}
+	releasePoolSlot := state.PoolSlot != ""
+	wasLeased := state.PoolLease != ""
+	ReleasePoolSlot(homeDir, name, state)
+	alias := home.RunDir(homeDir, name)
+	if alias != state.RunDirectory {
+		_ = os.RemoveAll(alias)
+	}
+	if releasePoolSlot && wasLeased {
+		target := state.PoolTarget
+		if target <= 0 {
+			target = 1
+		}
+		options := CreateOptions{Network: "none", Pool: true, PoolTarget: target}
+		if state.Network != nil {
+			options.Network = *state.Network
+		}
+		if state.CPUCount != nil {
+			options.CPUCount = *state.CPUCount
+		}
+		if state.MemoryMiB != nil {
+			options.MemoryMiB = *state.MemoryMiB
+		}
+		startPoolFill(homeDir, state.Image, options, target)
+	}
+	return nil
 }
 
 // ListEntry is the JSON shape `paca ps --format json` exposes.
@@ -874,7 +927,14 @@ func List(homeDir string) ([]ListEntry, []run.State, error) {
 		return nil, nil, err
 	}
 	entries := make([]ListEntry, 0, len(states))
+	visible := make([]run.State, 0, len(states))
 	for _, state := range states {
+		// Idle warm-pool slots are host bookkeeping, not jobs. A leased slot is
+		// visible through its alias entry.
+		if state.PoolSlot != "" && state.PoolLease == "" {
+			continue
+		}
+		visible = append(visible, state)
 		status := "stopped"
 		pid := int32(0)
 		if state.IsAlive() {
@@ -891,7 +951,7 @@ func List(homeDir string) ([]ListEntry, []run.State, error) {
 		}
 		entries = append(entries, ListEntry{ID: state.Name, PID: pid, Status: status, Bundle: bundle, Created: state.CreatedAt})
 	}
-	return entries, states, nil
+	return entries, visible, nil
 }
 
 // GC removes runs whose VM host is gone.

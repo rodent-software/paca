@@ -140,7 +140,7 @@ Usage:
 
 This Go binary implements the Paca image model, the macOS VZ lifecycle and warm
 pool, the Linux rootfs microVM (KVM, and arm64 VZ on macOS), and the embedded
-guest agents. Windows/HCS commands are still being ported.`)
+guest agents, and the Windows HCS runtime with its warm pool.`)
 }
 
 func buildCommand(args []string) {

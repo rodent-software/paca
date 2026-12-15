@@ -42,12 +42,51 @@ func sessionCommand(command string, args []string) {
 		err = ipCommand(args)
 	case "__vmhost":
 		err = vmhostCommand(args)
+	case "capabilities":
+		err = capabilitiesCommand(args)
+	case "pool":
+		err = poolCommand(args)
+	case "__poolfill":
+		err = poolFillCommand(args)
 	default:
 		err = fmt.Errorf("unknown command %q", command)
 	}
 	if err != nil {
 		fail(err)
 	}
+}
+
+func capabilitiesCommand(args []string) error {
+	asJSON := false
+	for _, arg := range args {
+		switch {
+		case arg == "--json":
+			asJSON = true
+		case strings.HasPrefix(arg, "-"):
+			return fmt.Errorf("unknown option %q", arg)
+		default:
+			return errors.New("usage: paca capabilities [--json]")
+		}
+	}
+	caps := runtime.HostCapabilities()
+	if asJSON {
+		data, err := json.MarshalIndent(caps, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(data))
+		return nil
+	}
+	fmt.Printf("backend    %s\n", caps.Backend)
+	fmt.Printf("host       %s/%s, %d CPUs, %s memory\n",
+		caps.OS, caps.Arch, caps.CPUs, humanBytes(int64(caps.MemoryBytes)))
+	fmt.Printf("guests     %d concurrent Windows\n", caps.MaxGuests)
+	fmt.Printf("network    %s\n", strings.Join(caps.Network, ", "))
+	fmt.Printf("limits     %v (cpu, memory)\n", caps.Limits)
+	fmt.Printf("services   %v\n", caps.Services)
+	fmt.Printf("root       %v\n", caps.Root)
+	fmt.Printf("warm pool  %v\n", caps.Pool)
+	return nil
 }
 
 func nextValue(args []string, index *int, name string) error {
@@ -172,10 +211,13 @@ func createCommand(args []string) error {
 		image, name, network, homePath string
 		boot                           = 60
 		memory, cpu                    int
+		poolTarget                     int
+		pool                           bool
 		shares                         []run.Share
 		publish                        []string
 		options                        runtime.CreateOptions
 	)
+	pool = os.Getenv("PACA_POOL") != "" && os.Getenv("PACA_POOL") != "0"
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--name":
@@ -237,6 +279,23 @@ func createCommand(args []string) error {
 				return err
 			}
 			cpu = value
+		case args[i] == "--pool":
+			pool = true
+		case args[i] == "--pool-target":
+			if err := nextValue(args, &i, "--pool-target"); err != nil {
+				return err
+			}
+			value, err := strconv.Atoi(args[i])
+			if err != nil {
+				return err
+			}
+			poolTarget = value
+		case strings.HasPrefix(args[i], "--pool-target="):
+			value, err := strconv.Atoi(strings.TrimPrefix(args[i], "--pool-target="))
+			if err != nil {
+				return err
+			}
+			poolTarget = value
 		case args[i] == "--share":
 			if err := nextValue(args, &i, "--share"); err != nil {
 				return err
@@ -331,11 +390,17 @@ func createCommand(args []string) error {
 	options.CPUCount = cpu
 	options.Shares = shares
 	options.Publish = publish
+	options.Pool = pool
+	options.PoolTarget = poolTarget
 	state, err := runtime.Create(dir, image, options)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("created %s (pid %d, image %s)\n", state.Name, state.PID, state.Image)
+	if state.PoolSlot != "" {
+		fmt.Printf("created %s (pid %d, image %s, warm pool %s)\n", state.Name, state.PID, state.Image, state.PoolSlot)
+	} else {
+		fmt.Printf("created %s (pid %d, image %s)\n", state.Name, state.PID, state.Image)
+	}
 	for _, share := range state.Shares {
 		if share.Tag == "paca-root" {
 			continue

@@ -295,7 +295,10 @@ The HCS/HvSocket spike has been replaced by the product path under
   the guest around steps. Unsupported features fail before boot.
 - `--publish <host>:<guest>` forwards host loopback connections through the
   agent to guest loopback, with no guest network adapter.
-- Not implemented yet: `--network nat`/guest `ip`, shares, snapshots/warm pool,
+- `paca create --pool`, `paca pool fill/status/drain` and `paca capabilities`
+  implement a pre-booted warm pool; warmed claim to first output measured
+  365–513 ms across three smoke samples on `rodent-2`.
+- Not implemented yet: `--network nat`/guest `ip`, shares, snapshots,
   step-level caching, and vTPM state-file preparation. `paca cp` uses the agent
   and the guest's built-in `tar.exe`; it does not expose host paths to the
   guest. See [../windows.md](../windows.md) for the base-image and builder
