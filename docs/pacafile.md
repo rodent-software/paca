@@ -94,8 +94,10 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
   local target.
 - `platform` is optional. When omitted, Paca uses the host OS and
   architecture. Guest boot mode is derived from the OS, so there is no `boot`
-  field. Set `platform` to fail early on the wrong host; `darwin`, `x86_64` and
-  `aarch64` are accepted and canonicalized.
+  field. Set `platform` to fail early on the wrong host; on Windows, a Linux
+  build must set `platform: {os: linux, arch: amd64}` explicitly because the
+  host default is Windows. `darwin`, `x86_64` and `aarch64` are accepted and
+  canonicalized.
 - `run` uses the step `shell`, then `build.shell`, then `/bin/sh -ec`.
 - `copy` copies from the build context into the guest. `mode` is octal and
   `owner` is `user` or `user:group`.
@@ -105,8 +107,10 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
 - `cache: true` marks a step as a cache checkpoint. Linux stores incremental
   rootfs layers; macOS stores host-local APFS clones of the guest disk and
   NVRAM; Windows stores host-local paused HCS saved state plus a differencing
-  VHDX chain. Steps with secrets or cache mounts are not cached. It is not
-  valid on `reboot`.
+  VHDX chain. Steps with secrets or cache mounts are not cached. On Windows,
+  Linux builds disable step caching and log that clearly; `build.caches` are
+  not supported for Linux guests on Windows yet, and `build.network` must be
+  `none`. It is not valid on `reboot`.
 - `build.vtpm: true` is Windows-only. It boots the Windows builder guest with
   an ephemeral HCS vTPM and Secure Boot and records `"vtpm": true` in the
   output image config. Step caching is disabled and logged for vTPM builds.
@@ -159,7 +163,11 @@ A macOS build boots a clone of the prepared base, provisions it, commits the
 disk/NVRAM, and saves the result. A Windows build boots a differencing clone of
 the prepared VHDX base (with a vTPM and Secure Boot when `build.vtpm: true`),
 runs the steps through the HvSocket agent, flattens the committed disk, and
-saves the Paca VHDX artifact; see [windows.md](windows.md) for base-image
+saves the Paca VHDX artifact. On Windows, a Linux plan runs in an HCS Linux
+guest: rootfs layers stay as gzip tar files on the host, are extracted into
+guest tmpfs, steps run through the product AF_VSOCK agent, and the committed
+rootfs is normalized and streamed back as a normal Paca rootfs-layer artifact;
+see [windows.md](windows.md) for Linux asset installation, base-image
 preparation, supported step semantics and current limits.
 
 Build secrets use `--secret id=env:VAR` or `--secret id=file:/path`. They are
@@ -175,7 +183,9 @@ the paused HCS saved state (`state.vmrs`) and differencing `disk.vhdx` under
 the builder restores the saved state instead of booting Windows on a hit.
 Declared caches are copied in/out of the Windows guest through the agent. Linux
 rootfs output layers normalize file timestamps, so an unchanged build produces
-a stable artifact digest.
+a stable artifact digest. For Linux guests on Windows, caching is disabled
+(logged), `build.caches` is rejected, and only `build.network: none` is
+accepted.
 
 ## Publishing
 
@@ -279,6 +289,11 @@ paca image import mac-base --disk ./disk.img --nvram ./nvram.bin --os macos --ar
 paca image import win-base --disk ./disk.vhdx --os windows --arch amd64
 paca image prepare win-base
 ```
+
+Linux base images on Windows are streamed rootfs layers imported with
+`paca image import <name> --os linux --arch amd64 --rootfs-tar <file>` (or built
+in a guest); `--rootfs <dir>` is rejected because NTFS cannot hold symlinks and
+POSIX modes faithfully. See [windows.md](windows.md).
 
 Windows base images use local VHDX import only for now. The VHDX must already
 have `paca-agent.exe` installed as service `paca-agent`; `paca image prepare`

@@ -392,7 +392,8 @@ Limits and productization work (all tracked in #124):
 Status: **passes on `rodent-2`** (Windows 11 Pro 10.0.26300, non-elevated
 `Hyper-V Administrators` token) as of 2026-12-15. This proves Linux rootfs
 image building on Windows can be done with an HCS Linux builder guest; the
-productized builder is tracked in #127 (and the guest runtime in #124).
+product path is implemented in #127 (see [windows.md](../windows.md)), with
+broader Linux guest networking/shares/pool work tracked in #124.
 
 Why guest-side: on Windows without symlink privilege or Developer Mode,
 `paca image import --os linux --rootfs-tar alpine-minirootfs.tar.gz` fails with

@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	linuxBuilderVersion   = "linux-v3"
-	macosBuilderVersion   = "paca-macos-vz-v4"
-	windowsBuilderVersion = "windows-hcs-v1"
+	linuxBuilderVersion           = "linux-v3"
+	windowsHCSLinuxBuilderVersion = "windows-hcs-linux-v1"
+	macosBuilderVersion           = "paca-macos-vz-v4"
+	windowsBuilderVersion         = "windows-hcs-v1"
 )
 
 func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Step, index int, log io.Writer) error {
@@ -206,6 +207,9 @@ func envPairs(base, step map[string]string) []string {
 func builderProvenance(plan pacafile.Plan) (name, version string) {
 	switch plan.Backend {
 	case "linux-rootfs":
+		if plan.HostOS == "windows" {
+			return plan.Backend, windowsHCSLinuxBuilderVersion
+		}
 		return plan.Backend, linuxBuilderVersion
 	case "macos-vz":
 		return plan.Backend, macosBuilderVersion

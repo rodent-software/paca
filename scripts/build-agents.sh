@@ -18,6 +18,8 @@ build_agent darwin arm64 paca-agent-darwin-arm64
 build_agent windows amd64 paca-agent-windows-amd64.exe
 build_agent linux amd64 paca-agent-linux-amd64
 build_agent linux arm64 paca-agent-linux-arm64
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -trimpath -ldflags '-s -w' -o "$out/paca-init-linux-amd64" ./cmd/paca-init
 
 go test -tags paca_embedded_agents ./internal/agentbin
 host="${PACA_GO_OUT:-$root/.build/paca-go}"

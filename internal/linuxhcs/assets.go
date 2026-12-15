@@ -1,0 +1,521 @@
+// Package linuxhcs prepares the kernel and initramfs used by Paca's Linux
+// guests on Windows HCS. The host cannot extract Linux rootfs trees onto NTFS,
+// so the product initramfs boots a direct Linux kernel, mounts a Plan9
+// transport share, and extracts rootfs layers inside the guest.
+package linuxhcs
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"rodent.software/paca/internal/agentbin"
+)
+
+const (
+	// DefaultAlpineRepo is the Alpine v3.22 x86_64 main repository containing
+	// linux-virt and its kernel modules.
+	DefaultAlpineRepo = "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64"
+	KernelAssetName   = "vmlinuz"
+	InitramfsName     = "paca-initramfs.cpio.gz"
+	assetsManifest    = "paca-hcs-assets.json"
+)
+
+// Ordered kernel modules needed by the HCS Linux guest: AF_VSOCK on Hyper-V,
+// 9p over fd transport, and overlayfs.
+var hcsModules = []string{
+	"vsock",
+	"hv_sock",
+	"netfs",
+	"9pnet",
+	"9pnet_fd",
+	"9p",
+	"overlay",
+}
+
+// Assets are the resolved kernel and initramfs paths.
+type Assets struct {
+	KernelPath    string
+	InitramfsPath string
+}
+
+// InstallOptions control asset installation.
+type InstallOptions struct {
+	RepoURL string
+	Force   bool
+	Log     func(string)
+	Client  *http.Client
+}
+
+// Manifest records how the installed assets were produced.
+type Manifest struct {
+	Repo            string   `json:"repo"`
+	Package         string   `json:"package"`
+	Version         string   `json:"version"`
+	KernelVersion   string   `json:"kernelVersion"`
+	KernelSHA256    string   `json:"kernelSha256"`
+	InitramfsSHA256 string   `json:"initramfsSha256"`
+	Modules         []string `json:"modules"`
+	InstalledAt     string   `json:"installedAt,omitempty"`
+}
+
+// AssetDir returns the Linux assets directory under a Paca home.
+func AssetDir(homeDir string) string {
+	return filepath.Join(homeDir, "assets", "linux")
+}
+
+// Resolve finds the kernel and initramfs for a Linux HCS guest. Explicit flags
+// and environment variables override the installed assets.
+func Resolve(homeDir, kernelFlag, initramfsFlag string) (Assets, error) {
+	kernel := firstValue(kernelFlag, os.Getenv("PACA_LINUX_KERNEL"), filepath.Join(AssetDir(homeDir), KernelAssetName))
+	initramfs := firstValue(initramfsFlag, os.Getenv("PACA_LINUX_INITRAMFS"), filepath.Join(AssetDir(homeDir), InitramfsName))
+	if err := requireAssetFile(kernel, "Linux kernel"); err != nil {
+		return Assets{}, fmt.Errorf("%w; run `paca assets install-linux`", err)
+	}
+	if err := requireAssetFile(initramfs, "Linux HCS initramfs"); err != nil {
+		return Assets{}, fmt.Errorf("%w; run `paca assets install-linux`", err)
+	}
+	kernelAbs, err := filepath.Abs(kernel)
+	if err != nil {
+		return Assets{}, err
+	}
+	initramfsAbs, err := filepath.Abs(initramfs)
+	if err != nil {
+		return Assets{}, err
+	}
+	return Assets{KernelPath: kernelAbs, InitramfsPath: initramfsAbs}, nil
+}
+
+func firstValue(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func requireAssetFile(path, label string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("%s missing at %s: %w", label, path, err)
+	}
+	if info.IsDir() || info.Size() == 0 {
+		return fmt.Errorf("%s %s is not a non-empty file", label, path)
+	}
+	return nil
+}
+
+// Install downloads Alpine's linux-virt kernel and modules and builds the
+// product HCS initramfs with the embedded Linux agent and paca-init binaries.
+func Install(ctx context.Context, homeDir string, options InstallOptions) (Assets, error) {
+	log := options.Log
+	if log == nil {
+		log = func(string) {}
+	}
+	repo := options.RepoURL
+	if repo == "" {
+		repo = os.Getenv("PACA_ALPINE_HCS_REPO")
+	}
+	if repo == "" {
+		repo = DefaultAlpineRepo
+	}
+	repo = strings.TrimRight(repo, "/")
+	dir := AssetDir(homeDir)
+	kernelPath := filepath.Join(dir, KernelAssetName)
+	initramfsPath := filepath.Join(dir, InitramfsName)
+	if !options.Force {
+		if _, err := Resolve(homeDir, "", ""); err == nil {
+			log("Linux HCS assets already installed under " + dir)
+			return Resolve(homeDir, "", "")
+		}
+	}
+	initBinary, err := agentbin.LinuxInitAMD64Binary()
+	if err != nil {
+		return Assets{}, fmt.Errorf("no embedded Linux paca-init: %w; build Paca with scripts/build-agents.sh", err)
+	}
+	agentBinary, err := agentbin.LinuxAMD64.Binary()
+	if err != nil {
+		return Assets{}, fmt.Errorf("no embedded Linux agent: %w; build Paca with scripts/build-agents.sh", err)
+	}
+	client := options.Client
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Minute}
+	}
+
+	log("fetching Alpine package index from " + repo)
+	version, err := fetchPackageVersion(ctx, client, repo, "linux-virt")
+	if err != nil {
+		return Assets{}, err
+	}
+	packageURL := repo + "/linux-virt-" + version + ".apk"
+	log("fetching " + packageURL)
+	kernelData, kernelVersion, modules, err := fetchLinuxVirt(ctx, client, packageURL, hcsModules)
+	if err != nil {
+		return Assets{}, err
+	}
+	initramfsData, err := buildInitramfs(initBinary, agentBinary, kernelVersion, modules)
+	if err != nil {
+		return Assets{}, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Assets{}, err
+	}
+	if err := writeFileAtomic(kernelPath, kernelData, 0o644); err != nil {
+		return Assets{}, err
+	}
+	if err := writeFileAtomic(initramfsPath, initramfsData, 0o644); err != nil {
+		return Assets{}, err
+	}
+	manifest := Manifest{
+		Repo:            repo,
+		Package:         "linux-virt",
+		Version:         version,
+		KernelVersion:   kernelVersion,
+		KernelSHA256:    hexSum(kernelData),
+		InitramfsSHA256: hexSum(initramfsData),
+		Modules:         append([]string(nil), hcsModules...),
+		InstalledAt:     time.Now().UTC().Format(time.RFC3339),
+	}
+	manifestData, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return Assets{}, err
+	}
+	if err := writeFileAtomic(filepath.Join(dir, assetsManifest), manifestData, 0o644); err != nil {
+		return Assets{}, err
+	}
+	log(fmt.Sprintf("installed Linux kernel %s (%s) and product initramfs", kernelVersion, manifest.KernelSHA256[:12]))
+	return Assets{KernelPath: kernelPath, InitramfsPath: initramfsPath}, nil
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+func hexSum(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func fetchPackageVersion(ctx context.Context, client *http.Client, repo, packageName string) (string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, repo+"/APKINDEX.tar.gz", nil)
+	if err != nil {
+		return "", err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("fetch Alpine package index: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("fetch Alpine package index: HTTP %d", response.StatusCode)
+	}
+	gz, err := gzip.NewReader(response.Body)
+	if err != nil {
+		return "", fmt.Errorf("decode Alpine package index: %w", err)
+	}
+	defer gz.Close()
+	reader := tar.NewReader(gz)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("read Alpine package index: %w", err)
+		}
+		if path.Base(strings.TrimPrefix(header.Name, "./")) != "APKINDEX" {
+			continue
+		}
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			return "", err
+		}
+		version, err := parsePackageVersion(data, packageName)
+		if err != nil {
+			return "", err
+		}
+		return version, nil
+	}
+	return "", errors.New("Alpine package index has no APKINDEX entry")
+}
+
+func parsePackageVersion(index []byte, packageName string) (string, error) {
+	for _, paragraph := range strings.Split(strings.ReplaceAll(string(index), "\r\n", "\n"), "\n\n") {
+		name, version := "", ""
+		for _, line := range strings.Split(paragraph, "\n") {
+			switch {
+			case strings.HasPrefix(line, "P:"):
+				name = strings.TrimPrefix(line, "P:")
+			case strings.HasPrefix(line, "V:"):
+				version = strings.TrimPrefix(line, "V:")
+			}
+		}
+		if name == packageName && version != "" {
+			return version, nil
+		}
+	}
+	return "", fmt.Errorf("Alpine package index has no %s package", packageName)
+}
+
+type moduleFile struct {
+	guestPath string
+	data      []byte
+}
+
+func fetchLinuxVirt(ctx context.Context, client *http.Client, packageURL string, needed []string) ([]byte, string, []moduleFile, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, packageURL, nil)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("download %s: %w", packageURL, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, "", nil, fmt.Errorf("download %s: HTTP %d", packageURL, response.StatusCode)
+	}
+	gz, err := gzip.NewReader(response.Body)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("decode %s: %w", packageURL, err)
+	}
+	defer gz.Close()
+	reader := tar.NewReader(gz)
+	wanted := make(map[string]bool, len(needed))
+	for _, name := range needed {
+		wanted[name] = true
+	}
+	found := map[string]moduleFile{}
+	var kernel []byte
+	var kernelVersion string
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("read %s: %w", packageURL, err)
+		}
+		name := filepath.ToSlash(strings.TrimPrefix(header.Name, "./"))
+		if name == "boot/vmlinuz-virt" {
+			kernel, err = io.ReadAll(reader)
+			if err != nil {
+				return nil, "", nil, err
+			}
+			continue
+		}
+		if !strings.HasPrefix(name, "lib/modules/") || !(strings.HasSuffix(name, ".ko.gz") || strings.HasSuffix(name, ".ko")) {
+			continue
+		}
+		parts := strings.Split(name, "/")
+		if len(parts) < 4 {
+			continue
+		}
+		if kernelVersion == "" {
+			kernelVersion = parts[2]
+		}
+		base := path.Base(name)
+		moduleName := strings.TrimSuffix(strings.TrimSuffix(base, ".gz"), ".ko")
+		if !wanted[moduleName] {
+			continue
+		}
+		if _, seen := found[moduleName]; seen {
+			continue
+		}
+		raw, err := io.ReadAll(reader)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		if strings.HasSuffix(name, ".ko.gz") {
+			moduleGz, err := gzip.NewReader(bytes.NewReader(raw))
+			if err != nil {
+				return nil, "", nil, fmt.Errorf("decode module %s: %w", name, err)
+			}
+			raw, err = io.ReadAll(moduleGz)
+			moduleGz.Close()
+			if err != nil {
+				return nil, "", nil, fmt.Errorf("decode module %s: %w", name, err)
+			}
+		}
+		found[moduleName] = moduleFile{guestPath: "/" + strings.TrimSuffix(name, ".gz"), data: raw}
+	}
+	if len(kernel) == 0 {
+		return nil, "", nil, errors.New("linux-virt package has no boot/vmlinuz-virt")
+	}
+	if kernelVersion == "" {
+		return nil, "", nil, errors.New("linux-virt package has no kernel modules")
+	}
+	modules := make([]moduleFile, 0, len(needed))
+	for _, name := range needed {
+		module, ok := found[name]
+		if !ok {
+			return nil, "", nil, fmt.Errorf("linux-virt package is missing kernel module %s", name)
+		}
+		modules = append(modules, module)
+	}
+	return kernel, kernelVersion, modules, nil
+}
+
+type cpioEntry struct {
+	name    string
+	mode    uint32
+	data    []byte
+	dirMode bool
+}
+
+func buildInitramfs(initBinary, agentBinary []byte, kernelVersion string, modules []moduleFile) ([]byte, error) {
+	if len(initBinary) == 0 || len(agentBinary) == 0 {
+		return nil, errors.New("initramfs needs paca-init and paca-agent binaries")
+	}
+	entries := map[string]cpioEntry{}
+	addDir := func(name string) {
+		if name == "" || name == "." {
+			return
+		}
+		entries[name] = cpioEntry{name: name, mode: 0040755, dirMode: true}
+	}
+	addFile := func(name string, mode uint32, data []byte) {
+		entries[name] = cpioEntry{name: name, mode: mode, data: data}
+	}
+	for _, dir := range []string{"dev", "etc", "proc", "sys", "lib", "lib/modules", "lib/modules/" + kernelVersion} {
+		addDir(dir)
+	}
+	addFile("init", 0100755, initBinary)
+	addFile("paca-agent", 0100755, agentBinary)
+	var moduleManifest strings.Builder
+	guestPaths := make([]string, 0, len(modules))
+	for _, module := range modules {
+		guestPath := path.Clean(module.guestPath)
+		moduleManifest.WriteString(guestPath + "\n")
+		guestPaths = append(guestPaths, guestPath)
+		for dir := path.Dir(guestPath); dir != "/" && dir != "."; dir = path.Dir(dir) {
+			addDir(strings.TrimPrefix(dir, "/"))
+		}
+		addFile(strings.TrimPrefix(guestPath, "/"), 0100644, module.data)
+	}
+	addFile("etc/paca-modules", 0100644, []byte(moduleManifest.String()))
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	ordered := make([]cpioEntry, 0, len(names))
+	for _, name := range names {
+		ordered = append(ordered, entries[name])
+	}
+	return encodeInitramfs(ordered)
+}
+
+func encodeInitramfs(entries []cpioEntry) ([]byte, error) {
+	var buffer bytes.Buffer
+	if err := writeCPIO(&buffer, entries); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&out, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	gz.Header.ModTime = time.Time{}
+	gz.Header.OS = 255
+	if _, err := gz.Write(buffer.Bytes()); err != nil {
+		gz.Close()
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func writeCPIO(w io.Writer, entries []cpioEntry) error {
+	writeHeader := func(name string, mode, size uint32, ino uint32) error {
+		fields := []uint32{
+			ino, mode, 0, 0, 1, 0, size, 0, 0, 0, 0,
+			uint32(len(name) + 1), 0,
+		}
+		var header strings.Builder
+		header.WriteString("070701")
+		for _, field := range fields {
+			fmt.Fprintf(&header, "%08X", field)
+		}
+		if _, err := io.WriteString(w, header.String()); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(w, name); err != nil {
+			return err
+		}
+		if _, err := w.Write([]byte{0}); err != nil {
+			return err
+		}
+		padded := (110 + len(name) + 1 + 3) &^ 3
+		if padding := padded - (110 + len(name) + 1); padding > 0 {
+			if _, err := w.Write(make([]byte, padding)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var ino uint32 = 1
+	for _, entry := range entries {
+		size := uint32(len(entry.data))
+		if err := writeHeader(entry.name, entry.mode, size, ino); err != nil {
+			return err
+		}
+		ino++
+		if size > 0 {
+			if _, err := w.Write(entry.data); err != nil {
+				return err
+			}
+		}
+		if padding := (4 - int(size%4)) % 4; padding > 0 {
+			if _, err := w.Write(make([]byte, padding)); err != nil {
+				return err
+			}
+		}
+	}
+	if err := writeHeader("TRAILER!!!", 0, 0, ino); err != nil {
+		return err
+	}
+	return nil
+}

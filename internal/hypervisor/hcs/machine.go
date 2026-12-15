@@ -15,27 +15,52 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Microsoft/go-winio/pkg/guid"
+
 	"rodent.software/paca/internal/hvsocket"
 	"rodent.software/paca/internal/hypervisor"
 )
 
-// NewMachine returns an HCS machine for a Windows VHDX disk.
+// NewMachine returns an HCS machine for a Windows VHDX disk or a Linux guest
+// booted with a direct kernel and initramfs.
 func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 	if spec.Directory == "" {
 		return nil, errors.New("hcs: run directory is required")
 	}
-	if spec.DiskPath == "" {
+	linux := spec.KernelPath != ""
+	if linux {
+		if spec.DiskPath != "" {
+			return nil, errors.New("hcs: Linux guests use a kernel and initramfs, not a disk")
+		}
+		if spec.EnableTPM {
+			return nil, errors.New("hcs: vTPM is not supported for Linux guests")
+		}
+	} else if spec.DiskPath == "" {
 		return nil, errors.New("hcs: disk path is required")
 	}
 	switch spec.Network {
 	case "", "none":
 		spec.Network = "none"
 	case "nat":
-		if spec.EndpointID == "" || spec.MACAddress == "" {
+		if !linux && (spec.EndpointID == "" || spec.MACAddress == "") {
 			return nil, errors.New("hcs: nat network requires an endpoint ID and MAC address")
+		}
+		if linux {
+			return nil, errors.New("hcs: nat networking is not implemented for Linux guests yet")
 		}
 	default:
 		return nil, fmt.Errorf("hcs: network %q is not supported; use none or nat", spec.Network)
+	}
+	if linux && len(spec.Shares) == 0 {
+		return nil, errors.New("hcs: Linux guests need at least one Plan9 share")
+	}
+	if linux && len(spec.Shares) > 1 {
+		return nil, errors.New("hcs: Linux guests support one Plan9 transport share")
+	}
+	for _, share := range spec.Shares {
+		if share.Tag != "" && (share.Tag == "." || share.Tag == ".." || strings.ContainsAny(share.Tag, "/\\:\x00")) {
+			return nil, fmt.Errorf("hcs: invalid Plan9 share name %q", share.Tag)
+		}
 	}
 	if spec.CPUCount <= 0 {
 		spec.CPUCount = defaultCPUCount
@@ -51,11 +76,21 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 		base = "run"
 	}
 	id := "paca-" + sanitizeID(base) + "-" + fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	if linux {
+		// HCS Linux compute systems require a GUID ID; the guest RuntimeId is
+		// this GUID and the host addresses AF_VSOCK through it.
+		generated, err := guid.NewV4()
+		if err != nil {
+			return nil, fmt.Errorf("hcs: generate Linux compute system id: %w", err)
+		}
+		id = generated.String()
+	}
 	return &machine{
 		spec:  spec,
 		id:    id,
 		owner: defaultOwner,
 		state: "created",
+		linux: linux,
 	}, nil
 }
 
@@ -83,6 +118,7 @@ type machine struct {
 	spec  hypervisor.Spec
 	id    string
 	owner string
+	linux bool
 
 	mu        sync.Mutex
 	system    *hcsSystemHandle
@@ -90,6 +126,9 @@ type machine struct {
 	state     string
 	started   bool
 	stopped   bool
+	startedAt time.Time
+
+	serial *serialCapture
 }
 
 func (m *machine) Start(ctx context.Context) error {
@@ -101,11 +140,33 @@ func (m *machine) Start(ctx context.Context) error {
 	if m.started {
 		return errors.New("hcs: machine already started")
 	}
-	if _, err := os.Stat(m.spec.DiskPath); err != nil {
+	if m.linux {
+		if _, err := os.Stat(m.spec.KernelPath); err != nil {
+			return fmt.Errorf("hcs: Linux kernel: %w", err)
+		}
+		if m.spec.InitramfsPath != "" {
+			if _, err := os.Stat(m.spec.InitramfsPath); err != nil {
+				return fmt.Errorf("hcs: Linux initramfs: %w", err)
+			}
+		}
+		for _, share := range m.spec.Shares {
+			info, err := os.Stat(share.HostPath)
+			if err != nil {
+				return fmt.Errorf("hcs: Plan9 share %s: %w", share.HostPath, err)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("hcs: Plan9 share %s is not a directory", share.HostPath)
+			}
+		}
+	} else if _, err := os.Stat(m.spec.DiskPath); err != nil {
 		return fmt.Errorf("hcs: disk: %w", err)
 	}
 	if err := os.MkdirAll(m.spec.Directory, 0o755); err != nil {
 		return err
+	}
+	serialPipe := ""
+	if m.linux {
+		serialPipe = `\\.\pipe\paca-linux-serial-` + m.id
 	}
 	opts := Options{
 		ID:               m.id,
@@ -120,6 +181,11 @@ func (m *machine) Start(ctx context.Context) error {
 		EnableTPM:        m.spec.EnableTPM,
 		GuestStatePath:   m.spec.GuestStatePath,
 		RuntimeStatePath: m.spec.RuntimeStatePath,
+		Linux:            m.linux,
+		KernelPath:       m.spec.KernelPath,
+		InitramfsPath:    m.spec.InitramfsPath,
+		KernelCmdline:    m.spec.KernelCmdline,
+		SerialPipe:       serialPipe,
 	}
 	opts.setDefaults()
 	if err := opts.validate(); err != nil {
@@ -176,6 +242,10 @@ func (m *machine) Start(ctx context.Context) error {
 	m.runtimeID = runtimeID
 	m.state = "running"
 	m.started = true
+	m.startedAt = time.Now()
+	if m.linux && m.spec.SerialLog != "" {
+		m.serial = startSerialCapture(serialPipe, m.spec.SerialLog)
+	}
 	cleanup = false
 	return nil
 }
@@ -198,9 +268,11 @@ func waitForRuntimeID(sys *hcsSystemHandle, timeout time.Duration) (string, erro
 	return "", errors.New("HCS properties did not include RuntimeId")
 }
 
-func (m *machine) AgentConn(ctx context.Context, _ uint32, timeout time.Duration) (net.Conn, error) {
+func (m *machine) AgentConn(ctx context.Context, port uint32, timeout time.Duration) (net.Conn, error) {
 	m.mu.Lock()
 	runtimeID := m.runtimeID
+	startedAt := m.startedAt
+	linux := m.linux
 	m.mu.Unlock()
 	if runtimeID == "" {
 		return nil, errors.New("hcs: machine has no runtime ID")
@@ -209,6 +281,17 @@ func (m *machine) AgentConn(ctx context.Context, _ uint32, timeout time.Duration
 		timeout = 60 * time.Second
 	}
 	deadline := time.Now().Add(timeout)
+	if linux && !startedAt.IsZero() {
+		// The Linux hv_sock endpoint needs about a second after HCS start before
+		// a host dial succeeds; early dials stall and short retries do not help.
+		if wait := time.Second - time.Since(startedAt); wait > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(wait):
+			}
+		}
+	}
 	var lastErr error
 	for {
 		if err := ctx.Err(); err != nil {
@@ -218,7 +301,17 @@ func (m *machine) AgentConn(ctx context.Context, _ uint32, timeout time.Duration
 			return nil, err
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		conn, err := hvsocket.Dial(attemptCtx, runtimeID)
+		var conn net.Conn
+		var err error
+		if linux {
+			portValue := port
+			if portValue == 0 {
+				portValue = 1024
+			}
+			conn, err = hvsocket.DialVsock(attemptCtx, runtimeID, portValue)
+		} else {
+			conn, err = hvsocket.Dial(attemptCtx, runtimeID)
+		}
 		cancel()
 		if err == nil {
 			return conn, nil
@@ -303,10 +396,15 @@ func (m *machine) Stop(ctx context.Context) error {
 	}
 	system := m.system
 	id := m.id
+	serial := m.serial
+	m.serial = nil
 	m.system = nil
 	m.stopped = true
 	m.state = "stopped"
 	m.mu.Unlock()
+	if serial != nil {
+		serial.Close()
+	}
 
 	timeout := 30 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
@@ -353,12 +451,17 @@ func waitForSystemGone(id string, timeout time.Duration) error {
 func (m *machine) Close() error {
 	m.mu.Lock()
 	system := m.system
+	serial := m.serial
+	m.serial = nil
 	m.system = nil
 	if !m.stopped {
 		m.stopped = true
 		m.state = "stopped"
 	}
 	m.mu.Unlock()
+	if serial != nil {
+		serial.Close()
+	}
 	if system == nil {
 		return nil
 	}

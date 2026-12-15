@@ -16,6 +16,9 @@ var linuxAMD64Agent []byte
 //go:embed bin/paca-agent-linux-arm64
 var linuxARM64Agent []byte
 
+//go:embed bin/paca-init-linux-amd64
+var linuxInitAMD64 []byte
+
 func binary(platform Platform) ([]byte, error) {
 	switch platform {
 	case Darwin:
@@ -30,5 +33,7 @@ func binary(platform Platform) ([]byte, error) {
 		return nil, platform.Validate()
 	}
 }
+
+func linuxInitAMD64Binary() ([]byte, error) { return linuxInitAMD64, nil }
 
 func available() bool { return true }

@@ -88,6 +88,10 @@ func main() {
 		initCommand(os.Args[2:])
 	case "agent":
 		agentCommand(os.Args[2:])
+	case "assets":
+		if err := assetsCommand(os.Args[2:]); err != nil {
+			fail(err)
+		}
 	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "capabilities", "pool", "__vmhost", "__poolfill":
 		sessionCommand(os.Args[1], os.Args[2:])
 	case "snapshot":
@@ -124,6 +128,7 @@ Usage:
   paca init [path]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
+  paca assets install-linux [--home <path>] [--force] [--repo <url>]
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--user <user>] [--snapshot <name>]
@@ -146,8 +151,9 @@ Usage:
   paca capabilities [--json]
 
 This Go binary implements the Paca image model, the macOS VZ lifecycle and warm
-pool, the Linux rootfs microVM (KVM, and arm64 VZ on macOS), and the embedded
-guest agents, and the Windows HCS runtime with its warm pool.`)
+pool, the Linux rootfs microVM (KVM, arm64 VZ on macOS, and amd64 HCS on
+Windows), the embedded guest agents, and the Windows HCS runtime with its warm
+pool.`)
 }
 
 func buildCommand(args []string) {
@@ -944,7 +950,7 @@ func imagePull(args []string) {
 		fail(err)
 	}
 	target := home.ImageDir(dir, name)
-	source, err := image.Materialize(ctx, manifest, name, target, force, store, func(message string) {
+	source, err := image.MaterializeLocal(ctx, manifest, name, target, force, store, func(message string) {
 		fmt.Fprintln(os.Stderr, message)
 	})
 	if err != nil {

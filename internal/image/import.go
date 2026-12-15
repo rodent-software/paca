@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -119,22 +120,36 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 		MachineIdentifier: options.MachineIdentifier,
 	}
 	if options.Boot == "rootfs" {
-		rootfs := filepath.Join(tmp, "rootfs")
-		if err := os.MkdirAll(rootfs, 0o755); err != nil {
-			return Image{}, err
-		}
-		if options.RootfsDir != "" {
-			if err := copyTree(options.RootfsDir, rootfs); err != nil {
+		if runtime.GOOS == "windows" {
+			if options.RootfsDir != "" {
+				return Image{}, errors.New("importing a Linux rootfs directory on Windows would lose symlinks and POSIX modes; use --rootfs-tar or build the image inside a guest")
+			}
+			layerDir := filepath.Join(tmp, RootfsLayersDirectory)
+			if err := os.MkdirAll(layerDir, 0o755); err != nil {
 				return Image{}, err
 			}
-		}
-		if options.RootfsTar != "" {
-			if err := rootfsImportError("tar", extractRootfsFile(options.RootfsTar, rootfs)); err != nil {
+			layerPath := filepath.Join(layerDir, "0000.tar.gz")
+			if err := rootfsImportError("tar", normalizeRootfsTarFile(options.RootfsTar, layerPath)); err != nil {
 				return Image{}, err
 			}
-		}
-		if err := ensureRootfsDirs(rootfs); err != nil {
-			return Image{}, err
+		} else {
+			rootfs := filepath.Join(tmp, "rootfs")
+			if err := os.MkdirAll(rootfs, 0o755); err != nil {
+				return Image{}, err
+			}
+			if options.RootfsDir != "" {
+				if err := copyTree(options.RootfsDir, rootfs); err != nil {
+					return Image{}, err
+				}
+			}
+			if options.RootfsTar != "" {
+				if err := rootfsImportError("tar", extractRootfsFile(options.RootfsTar, rootfs)); err != nil {
+					return Image{}, err
+				}
+			}
+			if err := ensureRootfsDirs(rootfs); err != nil {
+				return Image{}, err
+			}
 		}
 	} else {
 		name := "disk.img"

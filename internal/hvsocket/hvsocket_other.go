@@ -17,3 +17,7 @@ func Listen() (net.Listener, error) {
 func Dial(context.Context, string) (net.Conn, error) {
 	return nil, errors.New("hvsocket is only available on Windows")
 }
+
+func DialVsock(context.Context, string, uint32) (net.Conn, error) {
+	return nil, errors.New("hvsocket is only available on Windows")
+}

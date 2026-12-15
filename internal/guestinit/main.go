@@ -51,13 +51,37 @@ func Main() {
 	tag := cmdlineString("paca.share_tag", "")
 	overlay := cmdlineString("paca.overlay", "1") != "0"
 	scratch := cmdlineString("paca.scratch", "0") == "1"
+	archiveLayers := splitLayers(cmdlineString("paca.rootfs_layers", ""))
 	if cmdlineString("paca.agent", "") != "1" {
 		log.Fatalf("paca.agent=1 is required")
 	}
 
 	agentPath := "/paca-agent"
-	if tag != "" {
-		root, err := mountShare(tag, overlay)
+	switch {
+	case len(archiveLayers) > 0:
+		if tag == "" {
+			log.Fatalf("paca.share_tag is required with paca.rootfs_layers")
+		}
+		share, err := mountShare(tag, true, false)
+		if err != nil {
+			log.Fatalf("mount transport share %q: %v", tag, err)
+		}
+		root, err := prepareArchivedRootfs(share, archiveLayers, scratch)
+		if err != nil {
+			log.Fatalf("prepare archived rootfs: %v", err)
+		}
+		if err := bindPseudoFilesystems(root); err != nil {
+			log.Fatalf("bind pseudo filesystems: %v", err)
+		}
+		if err := unix.Chroot(root); err != nil {
+			log.Fatalf("chroot %s: %v", root, err)
+		}
+		if err := unix.Chdir("/"); err != nil {
+			log.Fatalf("chdir /: %v", err)
+		}
+		agentPath = "/usr/local/bin/paca-agent"
+	case tag != "":
+		root, err := mountShare(tag, overlay, true)
 		if err != nil {
 			log.Fatalf("mount share %q: %v", tag, err)
 		}
@@ -83,6 +107,12 @@ func Main() {
 		if err := writeResolvConf(cmdlineString("paca.net_dns", "192.168.127.1")); err != nil {
 			log.Printf("resolv.conf: %v", err)
 		}
+	}
+	if os.Getenv("PATH") == "" {
+		_ = os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	}
+	if os.Getenv("HOME") == "" {
+		_ = os.Setenv("HOME", "/root")
 	}
 
 	args := []string{"paca-agent", "-port", strconv.Itoa(port)}
@@ -176,12 +206,22 @@ func loadModules(withNetwork bool) {
 	}
 }
 
-func mountShare(tag string, readOnly bool) (string, error) {
+func splitLayers(value string) []string {
+	var layers []string
+	for _, field := range strings.Split(value, ",") {
+		if field = strings.TrimSpace(field); field != "" {
+			layers = append(layers, field)
+		}
+	}
+	return layers
+}
+
+func mountShare(tag string, readOnly, requireEnv bool) (string, error) {
 	if err := os.MkdirAll(shareMount, 0o755); err != nil {
 		return "", err
 	}
 	if port := cmdlineInt("paca.share_port", 0); port > 0 {
-		return mountPlan9Share(tag, port, readOnly)
+		return mountPlan9Share(tag, port, readOnly, requireEnv)
 	}
 	flags := uintptr(0)
 	if readOnly {
@@ -198,8 +238,10 @@ func mountShare(tag string, readOnly bool) (string, error) {
 	if last != nil {
 		return "", last
 	}
-	if err := requireFileInRoot(shareMount, "usr/bin/env"); err != nil {
-		return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, err)
+	if requireEnv {
+		if err := requireFileInRoot(shareMount, "usr/bin/env"); err != nil {
+			return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, err)
+		}
 	}
 	return shareMount, nil
 }
@@ -208,7 +250,7 @@ func mountShare(tag string, readOnly bool) (string, error) {
 // AF_VSOCK connection to the Hyper-V host (CID 2). HCS exposes each Plan9
 // share on its own vsock port; the guest connects and hands the socket to the
 // kernel's 9p fd transport.
-func mountPlan9Share(aname string, port int, readOnly bool) (string, error) {
+func mountPlan9Share(aname string, port int, readOnly, requireEnv bool) (string, error) {
 	flags := uintptr(0)
 	if readOnly {
 		flags = unix.MS_RDONLY
@@ -220,11 +262,13 @@ func mountPlan9Share(aname string, port int, readOnly bool) (string, error) {
 			err = unix.Mount(aname, shareMount, "9p", flags, plan9MountOptions(int(socket.Fd()), aname))
 			if err == nil {
 				plan9ShareSocket = socket
-				if checkErr := requireFileInRoot(shareMount, "usr/bin/env"); checkErr != nil {
-					_ = unix.Unmount(shareMount, 0)
-					plan9ShareSocket = nil
-					_ = socket.Close()
-					return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, checkErr)
+				if requireEnv {
+					if checkErr := requireFileInRoot(shareMount, "usr/bin/env"); checkErr != nil {
+						_ = unix.Unmount(shareMount, 0)
+						plan9ShareSocket = nil
+						_ = socket.Close()
+						return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, checkErr)
+					}
 				}
 				return shareMount, nil
 			}

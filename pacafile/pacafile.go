@@ -628,11 +628,17 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 	switch platform.OS {
 	case "linux":
 		plan.Backend = "linux-rootfs"
-		if hostOS != "linux" {
-			return Plan{}, fmt.Errorf("linux guest builds require a linux host, host is %s/%s", hostOS, hostArch)
-		}
-		if hostArch != platform.Arch {
-			return Plan{}, fmt.Errorf("linux guest is %s, host is %s", platform.Arch, hostArch)
+		if hostOS == "windows" {
+			if hostArch != "amd64" || platform.Arch != "amd64" {
+				return Plan{}, fmt.Errorf("linux guests on Windows HCS are amd64 only, guest is %s and host is %s", platform.Arch, hostArch)
+			}
+		} else {
+			if hostOS != "linux" {
+				return Plan{}, fmt.Errorf("linux guest builds require a linux host or Windows HCS, host is %s/%s", hostOS, hostArch)
+			}
+			if hostArch != platform.Arch {
+				return Plan{}, fmt.Errorf("linux guest is %s, host is %s", platform.Arch, hostArch)
+			}
 		}
 	case "macos":
 		plan.Backend = "macos-vz"

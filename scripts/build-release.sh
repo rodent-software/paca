@@ -47,6 +47,10 @@ build_agent darwin arm64 paca-agent-darwin-arm64
 build_agent windows amd64 paca-agent-windows-amd64.exe
 build_agent linux amd64 paca-agent-linux-amd64
 build_agent linux arm64 paca-agent-linux-arm64
+echo "building Linux guest init"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+	go build -trimpath -ldflags '-s -w -buildid=' \
+	-o internal/agentbin/bin/paca-init-linux-amd64 ./cmd/paca-init
 
 host_ldflags="-s -w -buildid= -X main.version=$version"
 case "$(uname -s)" in

@@ -99,17 +99,36 @@ func SaveWithOptions(ctx context.Context, img Image, ref artifact.Reference, sto
 		return "", err
 	}
 	if img.IsRootfs() {
-		layerPath, size, err := archiveRootfs(img.RootfsPath())
+		layers, err := img.RootfsLayers()
 		if err != nil {
 			return "", err
 		}
-		defer os.Remove(layerPath)
-		layer, err := putFile(ctx, store, artifact.MediaTypeRootfsLayer, layerPath, size)
-		if err != nil {
-			return "", err
+		if len(layers) > 0 {
+			for _, layerPath := range layers {
+				info, err := os.Stat(layerPath)
+				if err != nil {
+					return "", err
+				}
+				layer, err := putFile(ctx, store, artifact.MediaTypeRootfsLayer, layerPath, info.Size())
+				if err != nil {
+					return "", err
+				}
+				manifest.Blobs = append(manifest.Blobs, layer)
+				log(fmt.Sprintf("rootfs layer %s (%d bytes)", layer.Digest, layer.Size))
+			}
+		} else {
+			layerPath, size, err := archiveRootfs(img.RootfsPath())
+			if err != nil {
+				return "", err
+			}
+			defer os.Remove(layerPath)
+			layer, err := putFile(ctx, store, artifact.MediaTypeRootfsLayer, layerPath, size)
+			if err != nil {
+				return "", err
+			}
+			manifest.Blobs = append(manifest.Blobs, layer)
+			log(fmt.Sprintf("rootfs layer %s (%d bytes)", layer.Digest, layer.Size))
 		}
-		manifest.Blobs = append(manifest.Blobs, layer)
-		log(fmt.Sprintf("rootfs layer %s (%d bytes)", layer.Digest, layer.Size))
 	} else {
 		diskPath := img.DiskPath()
 		info, err := os.Stat(diskPath)

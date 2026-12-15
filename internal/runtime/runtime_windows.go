@@ -105,6 +105,11 @@ func (o ExecOptions) Environment() map[string]string {
 // Run boots a Windows VHDX image on Hyper-V/HCS and runs one command through
 // the HvSocket agent. It is the one-shot `paca run` path.
 func Run(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
+	if target != "" {
+		if img, err := image.Load(home.ImageDir(homeDir, target)); err == nil && img.Config.OS == "linux" {
+			return runLinuxWindows(ctx, homeDir, target, options, command)
+		}
+	}
 	if options.Stdout == nil {
 		options.Stdout = os.Stdout
 	}
@@ -456,6 +461,11 @@ func windowsRandomSuffix() string {
 // Create clones a prepared image, starts its HCS VM host daemon and waits for
 // the guest agent.
 func Create(homeDir, imageName string, options CreateOptions) (run.State, error) {
+	if imageName != "" {
+		if img, err := image.Load(home.ImageDir(homeDir, imageName)); err == nil && img.Config.OS == "linux" {
+			return createLinuxWindows(homeDir, imageName, options)
+		}
+	}
 	if options.RootfsMode != "" {
 		return run.State{}, errors.New("--rootfs is only valid for Linux rootfs images")
 	}
@@ -725,6 +735,9 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	img, err := image.Load(runDir)
 	if err != nil {
 		return err
+	}
+	if img.Config.OS == "linux" {
+		return daemonLinuxWindows(runDir, bootTimeout, parentPID)
 	}
 	if img.Config.OS != "windows" {
 		return fmt.Errorf("image %s is %s, not windows", img.Name, img.Config.OS)
@@ -1321,7 +1334,13 @@ func Copy(homeDir, source, destination string, timeout time.Duration) error {
 		timeout = time.Hour
 	}
 	if sourceGuest {
+		if isLinuxWindowsRun(homeDir, sourceRun) {
+			return linuxCopyOutWindows(homeDir, sourceRun, sourcePath, destination, timeout)
+		}
 		return windowsCopyOut(homeDir, sourceRun, sourcePath, destination, timeout)
+	}
+	if isLinuxWindowsRun(homeDir, destRun) {
+		return linuxCopyInWindows(homeDir, destRun, destPath, source, timeout)
 	}
 	return windowsCopyIn(homeDir, destRun, destPath, source, timeout)
 }
@@ -1653,6 +1672,9 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 	runImage, err := image.Load(state.RunDirectory)
 	if err != nil {
 		return fmt.Errorf("load run image: %w", err)
+	}
+	if runImage.Config.OS == "linux" {
+		return commitLinuxWindows(homeDir, runName, imageName, force, state, runImage)
 	}
 	if runImage.Config.OS != "windows" {
 		return fmt.Errorf("%s is %s, not a Windows run", runName, runImage.Config.OS)

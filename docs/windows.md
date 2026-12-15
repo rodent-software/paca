@@ -510,6 +510,146 @@ the disk contains normal Windows boot state, so two builds of the same Pacafile
 are content-equivalent but have different manifest digests. The lock records
 the exact base and output digests.
 
+## Linux guests and Linux image builds
+
+Windows/HCS can also run `linux/amd64` rootfs images and build Linux rootfs
+Pacafiles. NTFS cannot faithfully hold a Linux rootfs for an unprivileged user
+(symlinks and POSIX modes are lost; `paca image import --rootfs <dir>` is
+rejected for that reason), so Paca keeps rootfs layers as gzip tar files on the
+host and extracts them inside a Linux HCS guest.
+
+Install the Linux guest assets once:
+
+```sh
+paca assets install-linux
+```
+
+This downloads Alpine 3.22 `linux-virt` and its `hv_sock`/9p/overlayfs modules,
+then builds `<home>/assets/linux/paca-initramfs.cpio.gz` from the embedded
+Linux `paca-init` and `paca-agent` binaries built by `scripts/build-agents.sh`.
+The kernel is written to `<home>/assets/linux/vmlinuz`; checksums, package
+version and module list are recorded in `paca-hcs-assets.json`. `--force`
+re-installs, and `--repo` overrides the Alpine package repository. Runtime
+resolution also accepts `--kernel`/`--initramfs` flags and
+`PACA_LINUX_KERNEL`/`PACA_LINUX_INITRAMFS`.
+
+Import, run and inspect a Linux rootfs image:
+
+```sh
+paca image import alpine --os linux --arch amd64 --rootfs-tar alpine-minirootfs.tar.gz
+paca image inspect alpine --json
+paca run alpine -- /bin/sh -c 'uname -s; cat /etc/os-release; ls -l /etc/os-release'
+```
+
+`--rootfs-tar` accepts a plain or gzip tar. On Windows it is validated and
+normalized into `rootfs-layers/0000.tar.gz` under the local image directory
+without extracting files. `paca image list`/`inspect` report the streamed layer
+size and driver `hcs`.
+
+A Linux Pacafile must name the Linux platform explicitly on a Windows host
+(omitting `platform` still means the host, Windows):
+
+```yaml
+version: v1alpha2
+name: linux-hcs-test
+platform:
+  os: linux
+  arch: amd64
+from: paca://local/alpine-base:latest
+context:
+  dir: C:/work/context
+build:
+  network: none
+  steps:
+    - copy:
+        from: hello.txt
+        to: /etc/hello.txt
+        mode: "0644"
+    - run: |
+        echo built-by-paca > /etc/built-marker
+        ln -s /etc/built-marker /etc/built-link
+        chmod 0755 /usr/local/bin/paca-tool
+```
+
+```sh
+paca image save alpine --to paca://local/alpine-base:latest
+paca build -f Pacafile -t paca://local/linux-hcs-built:latest
+paca image pull paca://local/linux-hcs-built:latest --name built --force
+paca run built -- /bin/sh -c 'readlink /etc/built-link; cat /etc/built-marker'
+```
+
+`copy`, `run`, `secrets`, timeouts and context follow the Linux builder
+semantics. Secrets are streamed into the guest only for their step and removed
+before the next step; they do not appear in the output layer. The build writes
+the same Paca rootfs-layer artifact format as Linux and macOS (one gzip tar
+layer plus config/agent marker/annotations), records `builderVersion:
+windows-hcs-linux-v1` in `Pacafile.lock`, and `--push` uses the normal remote
+store path. Rootfs layers normalize entry names and mtimes, so an unchanged
+build produces the same layer digest. `paca create`/`exec`/`cp`/`stop`/`rm`
+and `paca image commit` work for Linux runs on Windows; committed artifacts also
+keep `/tmp` and `/var/tmp` as sticky directories.
+
+How a Linux HCS boot works:
+
+- HCS boots the Alpine kernel directly (`Chipset.LinuxKernelDirect`, schema
+  2.5) with the product initramfs and one Plan9 transport share containing
+  `rootfs.0000.tar.gz` (and later layers) copied from the local image.
+- The guest `paca-init` mounts the Plan9 share over AF_VSOCK, extracts the
+  layers into a guest tmpfs (real symlinks, modes and ownership), installs the
+  initramfs `paca-agent` into `/usr/local/bin/paca-agent`, and binds `/dev`,
+  `/proc` and `/sys` before chrooting and exec'ing the agent on AF_VSOCK port
+  1024. The host waits about one second after HCS start before the first vsock
+  dial and retries until the agent answers.
+- `paca run` and long-lived `paca create` daemons both use this path over the
+  numeric AF_VSOCK port rather than the Windows HvSocket service GUID. Each
+  compute system ID is a GUID, which HCS uses as the guest RuntimeId.
+- `paca cp`, build context/secrets and step output go through the agent.
+  Commit exports `/` as a tar stream, validates and normalizes it on the host
+  into the local layer representation, and stops the run.
+
+Current Linux-on-Windows limits (broader runtime work stays in #124):
+
+- Only `--network none` is supported. `--network nat`, `--share`, `--vtpm`,
+  `--snapshot`, `--pool`, `--rootfs disk` and Linux VMM flags are rejected
+  before a run or HCS system is created. `--publish` works through the agent
+  loopback forwarder because it needs no guest network adapter.
+- `--rootfs` accepts `memory` or `copy` (both extract layers in guest tmpfs);
+  `--rootfs disk` is not implemented yet.
+- Step caching is disabled for Linux builds on Windows and logs `paca: step
+  caching is disabled for Linux builds on Windows` when caching is enabled.
+  `--no-cache` is effectively the same. `build.caches` declarations are
+  rejected; `build.network` must be `none`.
+- Local rootfs images are layer archives, not extracted trees. `paca image
+  import --rootfs <dir>` is rejected on Windows; use `--rootfs-tar` or build
+  inside a guest. `paca cp` from a Linux guest to a Windows host extracts
+  regular files/directories and does not preserve guest symlinks or POSIX
+  ownership on NTFS; artifacts and in-guest operations do preserve them.
+- Kernel/module installation needs network access to the Alpine repository the
+  first time `paca assets install-linux` runs (or provide `--kernel`/
+  `--initramfs` assets from another host). APK signatures are not verified;
+  the installer records SHA-256 checksums in `paca-hcs-assets.json`.
+
+Measured on `rodent-2` (Windows 11 Pro 10.0.26300, non-elevated `Hyper-V
+Administrators`) with the Alpine 3.22 `linux-virt` 6.12.122-r0 kernel:
+
+- `paca assets install-linux` produced an 11,867,136-byte kernel and a
+  3,002,202-byte initramfs; `paca run alpine` booted to the first command in
+  **1.253 s** and executed in **5 ms**.
+- A Linux Pacafile build with `copy`, `run`, a symlink, a 0755 tool, a second
+  cached step and a context file completed through HCS; the output layer was
+  5,462,663 bytes and a repeated unchanged build produced the same 8.2 MB
+  manifest digest (`sha256:7db4d255...cc40` on the same target). A separate
+  build with a secret and directory copy checked the secret inside the step
+  and verified its removal afterwards.
+- The built artifact was pulled from the local store (streamed layer
+  5,450,282 bytes after retaining `/tmp`/`/var/tmp`), booted in HCS in **1.276
+  s** (exec 8 ms), and verified `hello-from-context`, `built-by-paca`, symlink
+  `/etc/built-link -> /etc/built-marker`, `paca-tool` exit 0 with mode 755,
+  and `/tmp`/`/var/tmp` mode 1777.
+- `paca create`/`exec`/`cp`/`image commit`/`run` were exercised on a Linux
+  guest; committed changes and symlinks survived, and all flows ended with
+  zero HCS compute systems.
+
 ## Measurements on the test host
 
 On `rodent-2` (Windows 11 Pro 10.0.26300, 20 logical CPUs, 32 GiB RAM,

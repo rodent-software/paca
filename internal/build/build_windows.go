@@ -28,8 +28,11 @@ import (
 // differencing clone of the prepared base VHDX, runs each step through the
 // HvSocket agent, commits the disk, and saves the result as a Paca artifact.
 func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
+	if plan.Platform.OS == "linux" {
+		return executeLinuxBuildWindows(plan, homeDir, secretSources, lockPath, cacheEnabled, push, options)
+	}
 	if plan.Platform.OS != "windows" {
-		return fmt.Errorf("the windows builder only builds Windows guests, got %s", plan.Platform.OS)
+		return fmt.Errorf("the windows builder only builds Windows and Linux guests, got %s", plan.Platform.OS)
 	}
 	if err := validateWindowsBuild(plan, secretSources); err != nil {
 		return err

@@ -37,6 +37,21 @@ func Listen() (net.Listener, error) {
 	return listener, nil
 }
 
+// DialVsock connects the host to a Linux HCS guest's AF_VSOCK port. Linux
+// guests use numeric AF_VSOCK ports rather than the Windows service GUID.
+func DialVsock(ctx context.Context, runtimeID string, port uint32) (net.Conn, error) {
+	vm, err := guid.FromString(runtimeID)
+	if err != nil {
+		return nil, fmt.Errorf("runtime id: %w", err)
+	}
+	addr := &winio.HvsockAddr{VMID: vm, ServiceID: winio.VsockServiceID(port)}
+	conn, err := winio.Dial(ctx, addr)
+	if err != nil {
+		return nil, fmt.Errorf("dial vsock %s:%d: %w", runtimeID, port, err)
+	}
+	return conn, nil
+}
+
 // Dial connects the host to the guest agent for an HCS compute-system
 // RuntimeId. The caller owns closing the returned connection.
 func Dial(ctx context.Context, runtimeID string) (net.Conn, error) {

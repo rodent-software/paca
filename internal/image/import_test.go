@@ -3,11 +3,15 @@ package image
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestImportRootfs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps rootfs layers unextracted; see TestImportRootfsTarWindows")
+	}
 	home := t.TempDir()
 	source := filepath.Join(t.TempDir(), "rootfs")
 	if err := os.MkdirAll(filepath.Join(source, "etc"), 0o755); err != nil {

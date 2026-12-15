@@ -232,7 +232,15 @@ func (i Image) Summary() Summary {
 		}
 	}
 	if i.IsRootfs() {
-		summary.DiskBytes = treeSize(i.RootfsPath())
+		if layers, err := i.RootfsLayers(); err == nil && len(layers) > 0 {
+			for _, layer := range layers {
+				if info, statErr := os.Stat(layer); statErr == nil {
+					summary.DiskBytes += info.Size()
+				}
+			}
+		} else {
+			summary.DiskBytes = treeSize(i.RootfsPath())
+		}
 	} else if info, err := os.Stat(i.DiskPath()); err == nil {
 		summary.DiskBytes = info.Size()
 	}
@@ -290,6 +298,21 @@ func treeSize(root string) int64 {
 
 // Age returns the disk modification time, used by image pruning.
 func (i Image) Age() (time.Time, error) {
+	if i.IsRootfs() {
+		if layers, err := i.RootfsLayers(); err == nil && len(layers) > 0 {
+			var newest time.Time
+			for _, layer := range layers {
+				info, statErr := os.Stat(layer)
+				if statErr != nil {
+					return time.Time{}, statErr
+				}
+				if info.ModTime().After(newest) {
+					newest = info.ModTime()
+				}
+			}
+			return newest, nil
+		}
+	}
 	info, err := os.Stat(i.DiskPath())
 	if err != nil {
 		return time.Time{}, err

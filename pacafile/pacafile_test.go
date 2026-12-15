@@ -157,6 +157,24 @@ func TestResolveRejectsWrongHost(t *testing.T) {
 	if _, err := Resolve(file, "darwin", "arm64"); err == nil {
 		t.Fatal("linux build accepted on darwin")
 	}
+	plan, err := Resolve(file, "windows", "amd64")
+	if err != nil {
+		t.Fatalf("linux build rejected on Windows: %v", err)
+	}
+	if plan.Backend != "linux-rootfs" || plan.Platform.OS != "linux" || plan.HostOS != "windows" {
+		t.Fatalf("Windows Linux plan = %+v", plan)
+	}
+	if _, err := Resolve(file, "windows", "arm64"); err == nil {
+		t.Fatal("linux/amd64 build accepted on windows/arm64")
+	}
+	arm64 := strings.Replace(text, "arch: amd64", "arch: arm64", 1)
+	armFile, err := Parse([]byte(arm64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(armFile, "windows", "amd64"); err == nil {
+		t.Fatal("linux/arm64 build accepted on Windows HCS")
+	}
 }
 
 func TestMacOSRequiresAppleHost(t *testing.T) {

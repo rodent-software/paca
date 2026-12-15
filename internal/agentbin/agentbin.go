@@ -100,5 +100,12 @@ func (p Platform) Extract(path string) error {
 	return os.Rename(tempName, path)
 }
 
+// LinuxInitAMD64Binary returns the embedded Linux amd64 product init binary.
+// It is embedded with the guest agents for the Windows HCS Linux runtime,
+// which builds the product initramfs on the host.
+func LinuxInitAMD64Binary() ([]byte, error) {
+	return linuxInitAMD64Binary()
+}
+
 // Available reports whether this build carries the agents.
 func Available() bool { return available() }

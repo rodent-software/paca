@@ -81,7 +81,7 @@ func capabilitiesCommand(args []string) error {
 	fmt.Printf("backend    %s\n", caps.Backend)
 	fmt.Printf("host       %s/%s, %d CPUs, %s memory\n",
 		caps.OS, caps.Arch, caps.CPUs, humanBytes(int64(caps.MemoryBytes)))
-	fmt.Printf("guests     %d concurrent Windows\n", caps.MaxGuests)
+	fmt.Printf("guests     %d concurrent Windows/Linux\n", caps.MaxGuests)
 	fmt.Printf("network    %s\n", strings.Join(caps.Network, ", "))
 	fmt.Printf("limits     %v (cpu, memory)\n", caps.Limits)
 	fmt.Printf("services   %v\n", caps.Services)
@@ -89,6 +89,7 @@ func capabilitiesCommand(args []string) error {
 	fmt.Printf("warm pool  %v\n", caps.Pool)
 	fmt.Printf("snapshots  %v\n", caps.Snapshot)
 	fmt.Printf("vtpm       %v\n", caps.VTPM)
+	fmt.Printf("linux      %v\n", caps.Linux)
 	return nil
 }
 

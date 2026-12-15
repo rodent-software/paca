@@ -37,6 +37,7 @@ type virtualMachine struct {
 	GuestState       *guestState       `json:"GuestState,omitempty"`
 	SecuritySettings *securitySettings `json:"SecuritySettings,omitempty"`
 	RestoreState     *restoreState     `json:"RestoreState,omitempty"`
+	Services         *services         `json:"Services,omitempty"`
 }
 
 type guestState struct {
@@ -59,7 +60,14 @@ type restoreState struct {
 }
 
 type chipset struct {
-	Uefi *uefi `json:"Uefi,omitempty"`
+	Uefi              *uefi              `json:"Uefi,omitempty"`
+	LinuxKernelDirect *linuxKernelDirect `json:"LinuxKernelDirect,omitempty"`
+}
+
+type linuxKernelDirect struct {
+	KernelFilePath string `json:"KernelFilePath"`
+	InitRdPath     string `json:"InitRdPath,omitempty"`
+	KernelCmdLine  string `json:"KernelCmdLine,omitempty"`
 }
 
 type uefi struct {
@@ -93,6 +101,28 @@ type devices struct {
 	NetworkAdapters map[string]networkAdapter `json:"NetworkAdapters,omitempty"`
 	HvSocket        *hvSocketDevice           `json:"HvSocket,omitempty"`
 	VirtualSmb      *virtualSmb               `json:"VirtualSmb,omitempty"`
+	ComPorts        map[string]comPort        `json:"ComPorts,omitempty"`
+	Plan9           *plan9Device              `json:"Plan9,omitempty"`
+}
+
+type comPort struct {
+	NamedPipe string `json:"NamedPipe,omitempty"`
+}
+
+type plan9Device struct {
+	Shares []plan9Share `json:"Shares,omitempty"`
+}
+
+type plan9Share struct {
+	Name       string `json:"Name"`
+	AccessName string `json:"AccessName"`
+	Path       string `json:"Path"`
+	Port       int32  `json:"Port"`
+	Flags      int32  `json:"Flags,omitempty"`
+}
+
+type services struct {
+	Shutdown *struct{} `json:"Shutdown,omitempty"`
 }
 
 type virtualSmb struct {
@@ -128,7 +158,9 @@ type hvSocketDevice struct {
 }
 
 type hvSocketConfig struct {
-	ServiceTable map[string]hvSocketService `json:"ServiceTable,omitempty"`
+	DefaultBindSecurityDescriptor    string                     `json:"DefaultBindSecurityDescriptor,omitempty"`
+	DefaultConnectSecurityDescriptor string                     `json:"DefaultConnectSecurityDescriptor,omitempty"`
+	ServiceTable                     map[string]hvSocketService `json:"ServiceTable,omitempty"`
 }
 
 type hvSocketService struct {
@@ -155,6 +187,13 @@ type Options struct {
 	EnableTPM          bool
 	GuestStatePath     string
 	RuntimeStatePath   string
+
+	// Linux direct-boot fields (HCS Linux guests).
+	Linux         bool
+	KernelPath    string
+	InitramfsPath string
+	KernelCmdline string
+	SerialPipe    string
 }
 
 func (o *Options) setDefaults() {
@@ -185,7 +224,14 @@ func (o Options) validate() error {
 	if o.ID == "" {
 		return fmt.Errorf("compute system ID is empty")
 	}
-	if o.DiskPath == "" {
+	if o.Linux {
+		if o.KernelPath == "" {
+			return fmt.Errorf("Linux kernel path is empty")
+		}
+		if o.EnableTPM {
+			return fmt.Errorf("vTPM is not supported for Linux HCS guests")
+		}
+	} else if o.DiskPath == "" {
 		return fmt.Errorf("disk path is empty")
 	}
 	if o.MemoryMiB == 0 {
@@ -232,6 +278,9 @@ func (o Options) validate() error {
 
 func buildConfig(o Options) computeSystem {
 	o.setDefaults()
+	if o.Linux {
+		return buildLinuxConfig(o)
+	}
 	cfg := computeSystem{
 		SchemaVersion:                     schemaVersion{Major: 2, Minor: 4},
 		Owner:                             o.Owner,
@@ -313,4 +362,53 @@ func buildConfig(o Options) computeSystem {
 		cfg.VirtualMachine.Devices.VirtualSmb = smb
 	}
 	return cfg
+}
+
+func buildLinuxConfig(o Options) computeSystem {
+	if o.SecurityDescriptor == "" {
+		o.SecurityDescriptor = defaultSecurityDescriptor
+	}
+	devices := &devices{
+		HvSocket: &hvSocketDevice{
+			HvSocketConfig: &hvSocketConfig{
+				DefaultBindSecurityDescriptor:    o.SecurityDescriptor,
+				DefaultConnectSecurityDescriptor: o.SecurityDescriptor,
+				ServiceTable:                     map[string]hvSocketService{},
+			},
+		},
+	}
+	if o.SerialPipe != "" {
+		devices.ComPorts = map[string]comPort{"0": {NamedPipe: o.SerialPipe}}
+	}
+	if len(o.Shares) > 0 {
+		plan9 := &plan9Device{Shares: make([]plan9Share, 0, len(o.Shares))}
+		for index, share := range o.Shares {
+			plan9.Shares = append(plan9.Shares, plan9Share{
+				Name:       share.Tag,
+				AccessName: share.Tag,
+				Path:       share.HostPath,
+				Port:       int32(50001 + index),
+				Flags:      4 | 8, // LinuxMetadata | CaseSensitive
+			})
+		}
+		devices.Plan9 = plan9
+	}
+	return computeSystem{
+		SchemaVersion:                     schemaVersion{Major: 2, Minor: 5},
+		Owner:                             o.Owner,
+		ShouldTerminateOnLastHandleClosed: true,
+		VirtualMachine: &virtualMachine{
+			Chipset: &chipset{LinuxKernelDirect: &linuxKernelDirect{
+				KernelFilePath: o.KernelPath,
+				InitRdPath:     o.InitramfsPath,
+				KernelCmdLine:  o.KernelCmdline,
+			}},
+			ComputeTopology: &computeTopology{
+				Memory:    &memory{Backing: "Virtual", SizeInMB: o.MemoryMiB},
+				Processor: &processor{Count: o.CPUs},
+			},
+			Devices:  devices,
+			Services: &services{Shutdown: &struct{}{}},
+		},
+	}
 }
