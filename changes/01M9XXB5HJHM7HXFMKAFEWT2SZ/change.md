@@ -3,7 +3,7 @@ title: "Linux NAT, host shares and warm pool on Windows HCS"
 state: open
 author: keenan
 base: main
-head: 4bb341eee3bcdbad6863d2a73a98df75d7ef58f2
+head: 34c337e4347aca56fc8c7c709da1ea1f56230abc
 head_ref: windows-linux-runtime
 created: 2026-12-15T22:32:04Z
 ---
