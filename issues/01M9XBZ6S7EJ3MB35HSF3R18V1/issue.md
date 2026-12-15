@@ -1,6 +1,6 @@
 ---
 title: "Windows Pacafile builder: step-level build cache"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T17:28:27Z
 labels:
