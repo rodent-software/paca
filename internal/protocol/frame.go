@@ -39,6 +39,7 @@ const (
 	FrameStart    FrameType = 17
 	FrameDial     FrameType = 18
 	FrameDialOK   FrameType = 19
+	FrameSnapshot FrameType = 20
 )
 
 func (t FrameType) String() string {
@@ -81,6 +82,8 @@ func (t FrameType) String() string {
 		return "dial"
 	case FrameDialOK:
 		return "dialOK"
+	case FrameSnapshot:
+		return "snapshot"
 	default:
 		return fmt.Sprintf("frame(%d)", uint8(t))
 	}

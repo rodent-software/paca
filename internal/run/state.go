@@ -71,8 +71,9 @@ type State struct {
 	PoolTarget int    `json:"poolTarget,omitempty"`
 	// Snapshot marks a run restored from a Windows HCS snapshot. The snapshot
 	// artifact must stay until this run directory is removed or collected.
-	Snapshot          string `json:"snapshot,omitempty"`
-	SnapshotStatePath string `json:"snapshotStatePath,omitempty"`
+	Snapshot          string   `json:"snapshot,omitempty"`
+	SnapshotStatePath string   `json:"snapshotStatePath,omitempty"`
+	SnapshotDisks     []string `json:"snapshotDisks,omitempty"`
 }
 
 func (s State) Dir() string { return s.RunDirectory }

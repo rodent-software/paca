@@ -103,8 +103,9 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
   invalid value; a typo does not silently fall back to a default.
 - `cache: true` marks a step as a cache checkpoint. Linux stores incremental
   rootfs layers; macOS stores host-local APFS clones of the guest disk and
-  NVRAM. Steps with secrets or cache mounts are not cached. It is not valid on
-  `reboot`.
+  NVRAM; Windows stores host-local paused HCS saved state plus a differencing
+  VHDX chain. Steps with secrets or cache mounts are not cached. It is not
+  valid on `reboot`.
 - Secrets are declared under `build.secrets` and referenced by step ID. They
   are mounted only for that step.
 - Caches are declared under `build.caches` and referenced by step ID.
@@ -163,11 +164,13 @@ into and out of the guest around steps through the agent). `cache: true` steps u
 the local cache; `--no-cache` bypasses it. On Linux the cache uses GNU tar
 incremental layers and a stored tar state file, so only changed rootfs files
 are written after the first layer. On macOS the fast path is an APFS clone of
-`disk.img` and `nvram.bin`, not a chunked artifact. Windows step caching is not
-implemented yet; `cache: true` logs that and runs the step. Declared caches are
-copied in/out of the Windows guest through the agent. Linux rootfs output layers
-normalize file timestamps, so an unchanged build produces a stable artifact
-digest.
+`disk.img` and `nvram.bin`, not a chunked artifact. On Windows the cache stores
+the paused HCS saved state (`state.vmrs`) and differencing `disk.vhdx` under
+`<home>/cache/build/snapshots`; cached steps require `build.network: none` and
+the builder restores the saved state instead of booting Windows on a hit.
+Declared caches are copied in/out of the Windows guest through the agent. Linux
+rootfs output layers normalize file timestamps, so an unchanged build produces
+a stable artifact digest.
 
 ## Publishing
 
@@ -196,8 +199,8 @@ file, so writing the lock cannot change the next build's digest.
 ## Step cache
 
 `cache: true` is opt-in. Entries live under `<home>/cache/build/index`; Linux
-snapshot blobs live in the artifact store, while macOS snapshots live under
-`<home>/cache/build/snapshots`.
+snapshot blobs live in the artifact store, while macOS and Windows snapshots
+live under `<home>/cache/build/snapshots`.
 
 On Linux a snapshot is a content-addressed Paca artifact containing a rootfs
 layer. The first layer is full and later layers use GNU tar listed-incremental
@@ -212,6 +215,18 @@ to an explicit file copy and logs it. The guest is shut down cleanly before
 cloning and booted again afterwards, so a cached step cannot preserve
 in-memory guest processes.
 
+On Windows a snapshot is a host-local directory containing `state.vmrs` (HCS
+`SaveType: ToFile` saved memory/device state), `disk.vhdx` (the differencing
+VHDX at save time) and `build-snapshot.json`. Snapshot IDs are synthetic local
+IDs; the record also stores the parent key, base digest, host/image
+fingerprint, CPU/memory profile and the ordered VHDX chain. A restore creates a
+fresh child VHDX parented to the saved snapshot disk and starts HCS with
+`RestoreState.SaveStateFilePath`. Windows cache snapshots currently require
+`build.network: none` and have no network adapters, shares or vTPM. Corrupt,
+missing or mismatched snapshot records/files/ancestors are treated as cache
+misses; `paca gc` cleans dead staging, stale index entries and unreferenced
+snapshots.
+
 The key covers:
 
 - the parent state (base image digest or a previous snapshot ID);
@@ -221,8 +236,11 @@ The key covers:
 
 Steps that reference secrets or declared caches are not cached by default:
 their inputs are sensitive or mutable. If a non-cacheable step changed the
-guest before a cacheable step, Paca snapshots that dirty state first so later
-cacheable steps still have a correct parent.
+guest before a cacheable step, Linux snapshots the dirty rootfs, macOS snapshots
+the dirty disk/NVRAM, and Windows advances a deterministic parent state digest
+derived from that step and its inputs; the next cached Windows snapshot
+includes the prior guest changes, so later cacheable steps remain correctly
+parented and can still hit when those uncached steps are unchanged.
 
 On a hit Paca restores the snapshot and skips the step. On a miss it runs the
 step, snapshots, stores the entry, and continues. `--no-cache` executes every

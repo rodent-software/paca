@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"rodent.software/paca/internal/build"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/protocol"
@@ -722,7 +723,10 @@ func gcCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	return runtime.GC(dir, dry)
+	if err := runtime.GC(dir, dry); err != nil {
+		return err
+	}
+	return build.CleanupWindowsBuildCache(dir, dry)
 }
 
 func ipCommand(args []string) error {

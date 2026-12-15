@@ -52,7 +52,7 @@ The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 |---|---|---|
 | macOS on Apple silicon | macOS, `linux/arm64` rootfs | `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish) |
 | Linux with KVM | Linux rootfs | `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push |
-| Windows with Hyper-V | Windows | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc`/`ip`, warm pool, explicit snapshot restore (`paca snapshot`, `--snapshot`) and Pacafile builds through HCS and HvSocket; prepared VHDX import only; HCN NAT networking, VSMB host directory shares and agent-tunnelled `--publish` |
+| Windows with Hyper-V | Windows | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc`/`ip`, warm pool, explicit snapshot restore (`paca snapshot`, `--snapshot`) and Pacafile builds with step caching through HCS and HvSocket; prepared VHDX import only; HCN NAT networking, VSMB host directory shares and agent-tunnelled `--publish` |
 
 macOS guests run only on Apple hardware. `paca run` works for `linux/arm64`
 rootfs images on macOS; macOS disk images use `paca create` and `paca exec`.
@@ -80,7 +80,8 @@ for one job and 185 ms for two concurrent jobs.
   supported host.
 - **Builds with a real cache.** Pacafiles describe the base, steps, context,
   and secrets. Linux caches incremental rootfs layers; macOS caches APFS
-  clones of the disk and NVRAM. Unchanged Linux builds keep the same digest.
+  clones of the disk and NVRAM; Windows caches paused HCS guest state plus
+  differencing VHDXs. Unchanged Linux builds keep the same digest.
 - **A warm path for CI.** The macOS warm pool claims a pre-booted guest instead
   of paying a cold boot for every job.
 

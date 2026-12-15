@@ -48,13 +48,20 @@ type CreateOptions struct {
 	Shares      []run.Share
 	Publish     []string
 	// Snapshot restores a saved Windows HCS snapshot by name instead of cold booting.
-	Snapshot        string
-	Kernel          string
-	Initramfs       string
-	CloudHypervisor string
-	VirtioFSD       string
-	AgentPath       string
-	RootfsMode      string
+	Snapshot string
+	// SnapshotDiskPath, SnapshotStatePath and SnapshotDisks restore a host-local
+	// saved-state snapshot directory (used by the Windows build cache). The chain
+	// is ordered from oldest to newest and ends with SnapshotDiskPath; Commit
+	// flattens it above the base image.
+	SnapshotDiskPath  string
+	SnapshotStatePath string
+	SnapshotDisks     []string
+	Kernel            string
+	Initramfs         string
+	CloudHypervisor   string
+	VirtioFSD         string
+	AgentPath         string
+	RootfsMode        string
 	// WatchParent makes the VM host daemon stop the guest if the creating
 	// process exits. Builders use it so a killed build does not leave a VM.
 	WatchParent bool
@@ -449,6 +456,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	options.Shares = shares
 	if options.Snapshot != "" {
+		if options.SnapshotDiskPath != "" || options.SnapshotStatePath != "" || len(options.SnapshotDisks) > 0 {
+			return run.State{}, errors.New("named snapshot and cache snapshot restore cannot be combined")
+		}
 		if options.Pool {
 			return run.State{}, errors.New("--snapshot cannot be combined with --pool")
 		}
@@ -458,6 +468,23 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		if len(shares) > 0 {
 			return run.State{}, errors.New("--snapshot cannot be combined with --share")
 		}
+	}
+	cacheSnapshot := options.SnapshotDiskPath != ""
+	if cacheSnapshot {
+		if options.Pool {
+			return run.State{}, errors.New("snapshot restore cannot be combined with --pool")
+		}
+		if network != "none" {
+			return run.State{}, errors.New("snapshot restore is only supported with --network none on Windows guests")
+		}
+		if len(shares) > 0 {
+			return run.State{}, errors.New("snapshot restore cannot be combined with --share")
+		}
+		if err := validateWindowsCacheSnapshotRestore(options.SnapshotDiskPath, options.SnapshotStatePath, options.SnapshotDisks); err != nil {
+			return run.State{}, err
+		}
+	} else if options.SnapshotStatePath != "" || len(options.SnapshotDisks) > 0 {
+		return run.State{}, errors.New("snapshot restore requires SnapshotDiskPath")
 	}
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err
@@ -514,6 +541,8 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	diskParent := img.DiskPath()
 	if snapshotRecord != nil {
 		diskParent = windowsSnapshotDiskPath(homeDir, options.Snapshot)
+	} else if cacheSnapshot {
+		diskParent = options.SnapshotDiskPath
 	}
 	if err := vhd.CreateDiffVhd(disk, diskParent, windowsDiskBlockMiB); err != nil {
 		return run.State{}, fmt.Errorf("create differencing VHDX: %w", err)
@@ -549,6 +578,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if snapshotRecord != nil {
 		state.Snapshot = options.Snapshot
 		state.SnapshotStatePath = windowsSnapshotStatePath(homeDir, options.Snapshot)
+	} else if cacheSnapshot {
+		state.SnapshotStatePath = options.SnapshotStatePath
+		state.SnapshotDisks = append([]string(nil), options.SnapshotDisks...)
 	}
 	if endpoint != nil {
 		state.MACAddress = endpoint.MACAddress
@@ -705,7 +737,7 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	}
 
 	restoreStatePath := ""
-	if state.Snapshot != "" {
+	if state.Snapshot != "" || state.SnapshotStatePath != "" {
 		if network != "none" {
 			return errors.New("snapshot runs require --network none")
 		}
@@ -713,12 +745,15 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 			return errors.New("snapshot runs cannot have shares")
 		}
 		restoreStatePath = state.SnapshotStatePath
-		if restoreStatePath == "" {
+		if restoreStatePath == "" && state.Snapshot != "" {
 			homeDir := filepath.Dir(filepath.Dir(runDir))
 			restoreStatePath = windowsSnapshotStatePath(homeDir, state.Snapshot)
 		}
+		if restoreStatePath == "" {
+			return errors.New("snapshot run is missing its saved state path")
+		}
 		if _, err := os.Stat(restoreStatePath); err != nil {
-			return fmt.Errorf("snapshot %q state: %w", state.Snapshot, err)
+			return fmt.Errorf("snapshot state: %w", err)
 		}
 	}
 	spec := hypervisor.Spec{
@@ -836,15 +871,7 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 }
 
 func windowsProcessAlive(pid int32) bool {
-	if pid <= 0 {
-		return false
-	}
-	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if err != nil {
-		return false
-	}
-	defer windows.CloseHandle(handle)
-	return true
+	return run.ProcessAlive(pid)
 }
 
 func waitWindowsAgent(ctx context.Context, machine hypervisor.Machine, port uint32, timeout time.Duration) error {
@@ -900,6 +927,36 @@ func handleWindowsControl(conn net.Conn, machine hypervisor.Machine, runDir stri
 			Ready: true, GuestIP: state.GuestIP,
 		})
 	case protocol.FrameStop:
+		_ = c.WriteJSON(protocol.FrameExit, protocol.ExitMessage{Status: 0})
+		shutdown()
+	case protocol.FrameSnapshot:
+		var request protocol.SnapshotMessage
+		if err := json.Unmarshal(frame.Payload, &request); err != nil {
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
+			return
+		}
+		if request.StatePath == "" {
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: "snapshot state path is empty"})
+			return
+		}
+		controller, ok := machine.(interface {
+			Pause(context.Context, time.Duration) error
+			Resume(context.Context, time.Duration) error
+			SaveState(context.Context, string, time.Duration) error
+		})
+		if !ok {
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: "HCS machine does not support save state"})
+			return
+		}
+		if err := controller.Pause(ctx, 30*time.Second); err != nil {
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
+			return
+		}
+		if err := controller.SaveState(ctx, request.StatePath, 2*time.Minute); err != nil {
+			_ = controller.Resume(context.Background(), 30*time.Second)
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
+			return
+		}
 		_ = c.WriteJSON(protocol.FrameExit, protocol.ExitMessage{Status: 0})
 		shutdown()
 	case protocol.FrameExec:
@@ -1614,10 +1671,14 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 	if err := copyWindowsFile(baseDisk, targetDisk); err != nil {
 		return fmt.Errorf("copy base disk: %w", err)
 	}
+	var snapshotDisks []string
 	if state.Snapshot != "" {
-		snapshotDisk := windowsSnapshotDiskPath(homeDir, state.Snapshot)
+		snapshotDisks = append(snapshotDisks, windowsSnapshotDiskPath(homeDir, state.Snapshot))
+	}
+	snapshotDisks = append(snapshotDisks, state.SnapshotDisks...)
+	for _, snapshotDisk := range snapshotDisks {
 		if _, err := os.Stat(snapshotDisk); err != nil {
-			return fmt.Errorf("snapshot %q disk: %w", state.Snapshot, err)
+			return fmt.Errorf("snapshot disk %s: %w", snapshotDisk, err)
 		}
 		snapshotMerge := filepath.Join(tmp, "snapshot.vhdx")
 		if err := copyWindowsFile(snapshotDisk, snapshotMerge); err != nil {

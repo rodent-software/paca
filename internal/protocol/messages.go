@@ -63,3 +63,8 @@ type ExitMessage struct {
 type ErrorMessage struct {
 	Message string `json:"message"`
 }
+
+// SnapshotMessage asks a Windows VM host to save paused HCS state and stop.
+type SnapshotMessage struct {
+	StatePath string `json:"statePath"`
+}

@@ -313,9 +313,9 @@ Limitations and fallback:
 - A saved snapshot is roughly the size of the guest's dirty VHDX plus memory
   state. For the tested 2 CPU / 2048 MiB prepared image it used about 535 MiB
   `state.vmrs` and 4.5 GiB `disk.vhdx`.
-- Step-level Windows build caching remains separate (#114); the snapshot store,
-  fingerprint validation, cleanup and VHDX chain handling can be reused there,
-  but the builder does not use paused snapshots yet.
+- Step-level build caching uses the same saved-state primitives in a separate
+  store under `<home>/cache/build/snapshots`; it is independent of named
+  `paca snapshot` entries and requires `build.network: none`.
 
 Measured on `rodent-2` (Windows 11 build 26300, prepared Windows 11 26100 image,
 2 CPUs, 2048 MiB, base `C:\paca-spike\base.vhdx`):
@@ -330,6 +330,10 @@ Measured on `rodent-2` (Windows 11 build 26300, prepared Windows 11 26100 image,
 | Restore first exec (n=5) | 22–25 ms |
 | Restore wall time (n=5) | 3.11–3.23 s |
 | Scope target p95 ≤ 2 s | not met by snapshot restore; warm pool remains the fast path |
+| Two-step cached Windows build, first run (172 s wall) | both steps cached; snapshot disks 4.8 GiB + 1.1 GiB, state ~562–563 MiB each |
+| Same two-step build, unchanged second run (111 s wall) | both steps skipped as cache hits; no Windows boot, restore-only then flatten/save |
+| Cache hit after non-cacheable copy step (138 s vs 160 s first run) | copy step runs, cached step skipped; boot still paid for the uncached step |
+| Context change rebuild (179 s wall) | both cache keys miss and rebuild; old cache entries retained |
 
 Verification on the prepared Windows 11 guest: a marker written by the
 snapshot setup command was read back by all restores and by a cold boot of the
@@ -340,6 +344,18 @@ non-matching image/CPU/memory snapshot, `--snapshot` with `--network nat`,
 removing a restored run, killing its daemon then running `paca gc`, and killing
 `snapshot create` mid-boot then running `paca gc` left zero HCS compute systems,
 no orphan staging directory, and no child disk.
+
+Build-cache verification on the same host/image: a two-step cached build (copy
++ cached run) logged both steps `cached` on the first run and both `cache hit`
+on an unchanged second run without booting Windows; pulling and running the
+second artifact confirmed the copied payload and that the cached step had run
+exactly once. A context change logged cache misses and rebuilt both steps; a
+second cached step produced a nested `[S1, S2]` VHDX chain whose committed
+artifact booted and read the nested payload/counter. Killing the build while
+snapshot staging was being written, then running `paca gc`, left zero HCS
+compute systems, no run directory, no `.tmp-*` staging, and existing referenced
+cache entries intact. `--no-cache` bypass and corrupt/missing entry invalidation
+are covered by unit tests.
 
 ## Pacafile builds
 
@@ -372,8 +388,8 @@ paca run win-example -- cmd.exe /c type C:\Windows\Temp\paca-build\seen.txt
 
 The builder materializes the base artifact once under
 `<home>/vms/.paca-base-<digest>`, boots a differencing clone, runs the steps
-through the agent, flushes the guest volume, stops the VM, and flattens the
-disk into a standalone VHDX. Flattening copies the prepared base VHDX, reparents
+through the agent (skipping cached steps when enabled), flushes the guest
+volume, stops the VM, and flattens the disk into a standalone VHDX. Flattening copies the prepared base VHDX, reparents
 a temporary copy of the run's differencing disk to that copy, and merges with
 the Hyper-V `Set-VHD`/`Merge-VHD` cmdlets so the sealed base image is never
 modified. The output is saved as a Paca artifact and recorded in
@@ -391,8 +407,31 @@ Windows builder semantics:
   `<home>/cache/build/<id>`. The builder does not use host shares; it copies
   the cache directory into the guest before a step that references it and
   copies it back after the step succeeds.
-- Step-level `cache: true` is not implemented for Windows yet; the step runs and
-  the builder logs that caching is unavailable. `--no-cache` is accepted.
+- Step-level `cache: true` uses the local cache at `<home>/cache/build/index`
+  and `<home>/cache/build/snapshots`. A cacheable step's key covers the base
+  image digest, the prior state/snapshot ID, the normalized step, platform,
+  builder version, context inputs, and any secret fingerprints/declared cache
+  declarations. On a miss the builder runs the step, flushes the guest
+  filesystem, pauses HCS, saves memory/device state (`state.vmrs`) and moves the
+  run's differencing VHDX (`disk.vhdx`) into an immutable snapshot directory;
+  the VM is restored from that snapshot only when a later step or commit needs
+  it. On a hit the builder validates the snapshot record, image/host
+  fingerprint, CPU/memory profile, expected parent key and full VHDX chain,
+  then skips the step without booting the guest.
+- `build.network: nat` disables step caching (logged); `build.network: none`
+  remains required for cached steps. Steps with `secrets` or declared `caches`
+  are never cached and log the same disabled message as Linux/macOS. After a
+  non-cacheable step, the next cacheable step uses a deterministic state digest
+  derived from the prior step definition and inputs as its parent; the cached
+  snapshot then includes the prior guest changes, so an unchanged copy step
+  before a cached step still hits on the next build.
+- `--no-cache` executes every step and writes no cache entries. Corrupt or
+  missing cache records, snapshot files, VHDX chain ancestors, profile
+  mismatches or CPU/memory changes are treated as cache misses and rebuilt
+  safely. `paca gc` removes dead snapshot staging directories, stale/corrupt
+  cache index entries and unreferenced snapshots while keeping referenced
+  snapshots and snapshots owned by a live build; a killed build's watched HCS
+  guest is stopped and its orphan run directory is removed by `paca gc`.
 - `build.network: nat` uses the NAT path above; `none` remains the default.
 - Unsupported steps fail before boot: guest `user` selection, `copy.mode`,
   `copy.owner` and `reboot`. The builder does not accept `--share`; use
@@ -424,7 +463,12 @@ All three were below the 2 s warm-path target, though this is a three-sample
 smoke rather than a full benchmark harness. Draining while a background refill
 was still booting waited 28 s for that start to finish and then stopped it
 cleanly. A full Pacafile build with the 16 GiB VHDX took about 3.5 minutes,
-dominated by flattening/copying the base and saving the VHDX artifact.
+dominated by flattening/copying the base and saving the VHDX artifact. With
+step caching, a two-step cached build took 172 s on the first run and 111 s on
+an unchanged second run that skipped both steps and the Windows boot; cache
+hits are still dominated by the VHDX chain flatten and artifact save, while the
+two saved-state snapshots cost the same ~3 s state save/restore as named
+snapshots.
 
 With `--network nat`, a cold `paca run` echo command took 38.6 s and a timed-out
 4 s run took 42.8 s including boot and guest network setup (versus about 31 s

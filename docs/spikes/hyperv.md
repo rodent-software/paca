@@ -318,8 +318,12 @@ The HCS/HvSocket spike has been replaced by the product path under
   exec 22–25 ms; the warm pool remains faster and is still the default. Tested
   on host build 26300 only; snapshot profiles are network `none`, no shares and
   no vTPM, and image/host fingerprint mismatch is rejected.
-- Not implemented yet: step-level caching and vTPM state-file preparation.
-  `paca cp` uses the agent and the guest's built-in `tar.exe`; it does not
-  expose host paths to the guest unless `--share` is given. See
-  [../windows.md](../windows.md) for the base-image, snapshot and builder
-  runbook.
+- The Windows Pacafile builder caches `cache: true` steps using paused HCS
+  saved state plus differencing VHDX chains under
+  `<home>/cache/build/snapshots`; a two-step cached build skipped both steps and
+  the boot on an unchanged second run (111 s vs 172 s first run, dominated by
+  commit flatten/save). See [../windows.md](../windows.md).
+- Not implemented yet: vTPM state-file preparation. `paca cp` uses the agent
+  and the guest's built-in `tar.exe`; it does not expose host paths to the
+  guest unless `--share` is given. See [../windows.md](../windows.md) for the
+  base-image, snapshot and builder runbook.

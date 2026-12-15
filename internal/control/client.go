@@ -74,6 +74,31 @@ func (c *Client) Stop(timeout time.Duration) error {
 	}
 }
 
+// Snapshot asks a Windows VM host to pause the guest, save HCS state to
+// statePath, and stop so the run disk is released.
+func (c *Client) Snapshot(statePath string, timeout time.Duration) error {
+	if timeout > 0 {
+		_ = c.raw.SetDeadline(time.Now().Add(timeout))
+	}
+	if err := c.conn.WriteJSON(protocol.FrameSnapshot, protocol.SnapshotMessage{StatePath: statePath}); err != nil {
+		return err
+	}
+	for {
+		frame, err := c.conn.ReadFrame()
+		if err != nil {
+			return err
+		}
+		switch frame.Type {
+		case protocol.FrameExit:
+			return nil
+		case protocol.FrameError:
+			var message protocol.ErrorMessage
+			_ = json.Unmarshal(frame.Payload, &message)
+			return errors.New(message.Message)
+		}
+	}
+}
+
 // ExecOptions controls one control-channel exec.
 type ExecOptions struct {
 	Stdin      io.Reader

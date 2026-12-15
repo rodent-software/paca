@@ -17,6 +17,7 @@ import (
 
 	"github.com/Microsoft/go-winio/vhd"
 
+	"rodent.software/paca/internal/control"
 	"rodent.software/paca/internal/guest"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/hypervisor"
@@ -250,6 +251,101 @@ func loadWindowsSnapshotForRestore(homeDir, name, imageName string, cpu, memoryM
 		return record, fmt.Errorf("snapshot %q was created with %d CPU(s) and %d MiB memory; pass matching --cpu and --memory", name, record.CPU, record.MemoryMiB)
 	}
 	return record, nil
+}
+
+// validateWindowsCacheSnapshotRestore checks that a cache snapshot restore has a
+// complete disk chain and saved state file before any run directory or HCS
+// system is created.
+func validateWindowsCacheSnapshotRestore(diskPath, statePath string, chain []string) error {
+	if diskPath == "" {
+		return errors.New("snapshot restore needs a disk path")
+	}
+	if statePath == "" {
+		return errors.New("snapshot restore needs a state file")
+	}
+	if len(chain) == 0 {
+		return errors.New("snapshot restore needs a disk chain")
+	}
+	if !strings.EqualFold(filepath.Clean(chain[len(chain)-1]), filepath.Clean(diskPath)) {
+		return fmt.Errorf("snapshot disk chain does not end with %s", diskPath)
+	}
+	seen := map[string]bool{}
+	for _, path := range chain {
+		if path == "" {
+			return errors.New("snapshot disk chain contains an empty path")
+		}
+		key := strings.ToLower(filepath.Clean(path))
+		if seen[key] {
+			return fmt.Errorf("snapshot disk chain repeats %s", path)
+		}
+		seen[key] = true
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("snapshot disk %s: %w", path, err)
+		}
+		if info.IsDir() {
+			return fmt.Errorf("snapshot disk %s is a directory", path)
+		}
+	}
+	info, err := os.Stat(statePath)
+	if err != nil {
+		return fmt.Errorf("snapshot state %s: %w", statePath, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("snapshot state %s is a directory", statePath)
+	}
+	return nil
+}
+
+// SnapshotRun flushes a running Windows guest, pauses it, saves HCS memory and
+// device state to statePath, and stops its VM host so the run disk is released.
+// The caller can then move the run's disk and state into an immutable snapshot
+// directory and start a new run by restoring that state on a differencing child.
+func SnapshotRun(homeDir, name, statePath string) error {
+	if statePath == "" {
+		return errors.New("snapshot state path is empty")
+	}
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return err
+	}
+	if !state.IsAlive() || !state.IsReady() {
+		return fmt.Errorf("run %q is not running", name)
+	}
+	var stderr strings.Builder
+	status, err := Exec(homeDir, name, ExecOptions{
+		Command: []string{"fsutil.exe", "volume", "flush", "C:"},
+		Timeout: 60 * time.Second,
+		Stderr:  &stderr,
+	})
+	if err != nil {
+		return fmt.Errorf("flush guest filesystem: %w", err)
+	}
+	if status != 0 {
+		return fmt.Errorf("flush guest filesystem failed with status %d: %s", status, strings.TrimSpace(stderr.String()))
+	}
+	client, err := control.Dial(state.ControlPath(), 5*time.Second)
+	if err != nil {
+		return fmt.Errorf("connect to run %q: %w", name, err)
+	}
+	defer client.Close()
+	if err := client.Snapshot(statePath, 3*time.Minute); err != nil {
+		return fmt.Errorf("save guest state: %w", err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		latest, err := run.Load(state.RunDirectory)
+		if err != nil || !latest.IsAlive() {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if latest, err := run.Load(state.RunDirectory); err == nil && latest.IsAlive() {
+		_ = killWindowsDaemon(latest.PID)
+		logTail := windowsLogTail(filepath.Join(state.RunDirectory, "vmhost.log"), 2000)
+		return fmt.Errorf("run %q did not stop after saving snapshot state: %s", name, strings.TrimSpace(logTail))
+	}
+	return fmt.Errorf("run %q did not stop after saving snapshot state", name)
 }
 
 // WindowsSnapshotCreate boots an image to the agent, optionally runs a setup

@@ -92,20 +92,43 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return fmt.Errorf("resources.memory: %w", err)
 	}
+	cpu := plan.File.Resources.CPU
+	if cpu <= 0 {
+		cpu = base.Config.CPUCount
+	}
+	if cpu <= 0 {
+		cpu = 2
+	}
+	if memory <= 0 {
+		memory = int(base.Config.MemorySize >> 20)
+	}
+	if memory <= 0 {
+		memory = 4096
+	}
 	runName := "build-" + suffix
 	committedName := "build-committed-" + suffix
 	network := plan.File.Build.Network
 	if network == "" {
 		network = "none"
 	}
-	if _, err := pacaRuntime.Create(homeDir, baseName, pacaRuntime.CreateOptions{
-		Name:        runName,
-		Network:     network,
-		CPUCount:    plan.File.Resources.CPU,
-		MemoryMiB:   memory,
-		WatchParent: true,
-	}); err != nil {
-		return err
+	var buildCache *windowsBuildCache
+	if cacheEnabled {
+		fingerprint, err := pacaRuntime.PoolFingerprint(base.Dir)
+		if err != nil {
+			return err
+		}
+		buildCache, err = newWindowsBuildCache(homeDir, windowsCacheProfile{
+			Base:        manifest.Digest,
+			Image:       baseName,
+			Fingerprint: fingerprint,
+			Host:        pacaRuntime.WindowsHostIdentity(),
+			Network:     "none",
+			CPU:         cpu,
+			MemoryMiB:   memory,
+		}, log)
+		if err != nil {
+			return err
+		}
 	}
 	finished := make(chan struct{})
 	go func() {
@@ -122,22 +145,26 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	build := &windowsBuild{
 		homeDir:       homeDir,
 		runName:       runName,
+		baseName:      baseName,
 		plan:          plan,
 		secretTargets: secretTargets,
 		secretSources: secretSources,
 		cacheTargets:  cacheTargets,
 		log:           log,
+		cpu:           cpu,
+		memoryMiB:     memory,
+		network:       network,
+		cache:         buildCache,
+		parent:        manifest.Digest,
 	}
-	for index, step := range plan.File.Build.Steps {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("build cancelled: %w", err)
-		}
-		if cacheEnabled && step.Cache {
-			fmt.Fprintf(log, "paca: step %d: step caching is not implemented on Windows yet; running step\n", index)
-		}
-		if err := build.runStep(index, step); err != nil {
-			return err
-		}
+	if err := build.runSteps(ctx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("build cancelled: %w", err)
+	}
+	if err := build.ensure(ctx); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("build cancelled: %w", err)
@@ -298,16 +325,30 @@ func ensureWindowsBaseImage(ctx context.Context, store artifact.Store, manifest 
 }
 
 type windowsBuild struct {
-	homeDir       string
-	runName       string
-	plan          pacafile.Plan
-	secretTargets map[string]string
-	secretSources map[string]string
-	cacheTargets  map[string]string
-	log           io.Writer
+	homeDir        string
+	runName        string
+	baseName       string
+	plan           pacafile.Plan
+	secretTargets  map[string]string
+	secretSources  map[string]string
+	cacheTargets   map[string]string
+	log            io.Writer
+	cpu            int
+	memoryMiB      int
+	network        string
+	cache          *windowsBuildCache
+	parent         artifact.Digest
+	parentSnapshot *windowsCacheSnapshotRecord
+	dirty          bool
+	runActive      bool
+
+	ensureRunFunc       func(context.Context) error
+	executeStepFunc     func(int, pacafile.Step) error
+	captureSnapshotFunc func(context.Context, artifact.Digest) (windowsCacheSnapshotRecord, error)
+	discardRunFunc      func(context.Context) error
 }
 
-func (b *windowsBuild) runStep(index int, step pacafile.Step) error {
+func (b *windowsBuild) executeStep(index int, step pacafile.Step) error {
 	if err := b.stageCaches(step); err != nil {
 		return fmt.Errorf("step %d cache: %w", index, err)
 	}

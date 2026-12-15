@@ -231,3 +231,56 @@ func TestSnapshotFlagsRejectedBeforeBoot(t *testing.T) {
 		t.Fatalf("rejected snapshot options created runs directory: %v", err)
 	}
 }
+
+func TestCacheSnapshotRestoreRejectedBeforeBoot(t *testing.T) {
+	homeDir := t.TempDir()
+	files := t.TempDir()
+	disk := filepath.Join(files, "disk.vhdx")
+	state := filepath.Join(files, "state.vmrs")
+	other := filepath.Join(files, "other.vhdx")
+	for _, path := range []string{disk, state, other} {
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shareHost := t.TempDir()
+	tests := map[string]CreateOptions{
+		"nat": {
+			SnapshotDiskPath: disk, SnapshotStatePath: state, SnapshotDisks: []string{disk}, Network: "nat",
+		},
+		"pool": {
+			SnapshotDiskPath: disk, SnapshotStatePath: state, SnapshotDisks: []string{disk}, Pool: true,
+		},
+		"share": {
+			SnapshotDiskPath: disk, SnapshotStatePath: state, SnapshotDisks: []string{disk},
+			Shares: []run.Share{{HostPath: shareHost, Tag: "x"}},
+		},
+		"missing disk": {
+			SnapshotDiskPath: filepath.Join(files, "missing.vhdx"), SnapshotStatePath: state,
+			SnapshotDisks: []string{filepath.Join(files, "missing.vhdx")},
+		},
+		"missing state": {
+			SnapshotDiskPath: disk, SnapshotStatePath: filepath.Join(files, "missing.vmrs"), SnapshotDisks: []string{disk},
+		},
+		"empty chain": {
+			SnapshotDiskPath: disk, SnapshotStatePath: state,
+		},
+		"wrong chain end": {
+			SnapshotDiskPath: disk, SnapshotStatePath: state, SnapshotDisks: []string{other},
+		},
+		"named conflict": {
+			Snapshot: "named", SnapshotDiskPath: disk, SnapshotStatePath: state, SnapshotDisks: []string{disk},
+		},
+		"state without disk": {
+			SnapshotStatePath: state, SnapshotDisks: []string{disk},
+		},
+	}
+	for name, options := range tests {
+		if _, err := Create(homeDir, "missing", options); err == nil || !strings.Contains(err.Error(), "snapshot") {
+			t.Fatalf("%s error = %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(err) {
+		t.Fatalf("rejected snapshot restore created runs directory: %v", err)
+	}
+}

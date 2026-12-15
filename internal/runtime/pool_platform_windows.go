@@ -36,6 +36,10 @@ func poolHostIdentity() string {
 	return fmt.Sprintf("windows\x00%d.%d.%d", version.MajorVersion, version.MinorVersion, version.BuildNumber)
 }
 
+// WindowsHostIdentity identifies the Windows host build for host-local
+// snapshot and build-cache validation.
+func WindowsHostIdentity() string { return poolHostIdentity() }
+
 func normalizePoolNetwork(network string) string {
 	if network == "" || network == "none" {
 		return "none"
