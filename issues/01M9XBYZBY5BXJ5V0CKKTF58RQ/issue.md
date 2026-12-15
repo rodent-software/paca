@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: snapshot restore"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T17:28:19Z
 labels:
