@@ -1,11 +1,15 @@
 ---
 title: "Support linux/amd64 VZ guests on Intel Macs"
-state: open
+state: merged
 author: keenan
 base: main
 head: cb6539e5cc3079c227bc6d9b142c4f54c3f962de
 head_ref: issue/intel-mac-linux-guests
 created: 2026-12-15T22:11:19Z
+merged_base: 34c337e4347aca56fc8c7c709da1ea1f56230abc
+merged_head: cb6539e5cc3079c227bc6d9b142c4f54c3f962de
+merged_by: keenan
+merged_at: 2026-12-15T23:32:03Z
 ---
 Adds Linux rootfs guest support for Intel (x86_64) Mac hosts through Virtualization.framework.
 
