@@ -58,6 +58,7 @@ static void paca_vz_set_error(char **error, NSString *message) {
     }
 }
 
+#ifdef __arm64__
 static PacaVZ *paca_vz_create(const char *disk_path,
                               const char *nvram_path,
                               const char *hardware_base64,
@@ -240,6 +241,30 @@ static PacaVZ *paca_vz_create(const char *disk_path,
         return wrapper;
     }
 }
+#else
+static PacaVZ *paca_vz_create(const char *disk_path,
+                              const char *nvram_path,
+                              const char *hardware_base64,
+                              const char *ecid_base64,
+                              unsigned int cpu_count,
+                              unsigned long long memory_size,
+                              const char *network_mode,
+                              const char *mac_address,
+                              const char *shares_json,
+                              char **error) {
+    (void)disk_path;
+    (void)nvram_path;
+    (void)hardware_base64;
+    (void)ecid_base64;
+    (void)cpu_count;
+    (void)memory_size;
+    (void)network_mode;
+    (void)mac_address;
+    (void)shares_json;
+    paca_vz_set_error(error, @"macOS guests require Apple silicon; Virtualization.framework has no x86_64 macOS boot loader");
+    return NULL;
+}
+#endif
 
 static PacaVZ *paca_vz_create_linux(const char *kernel_path,
                                     const char *initramfs_path,
@@ -272,6 +297,9 @@ static PacaVZ *paca_vz_create_linux(const char *kernel_path,
         }
 
         VZVirtualMachineConfiguration *configuration = [[VZVirtualMachineConfiguration alloc] init];
+        VZGenericPlatformConfiguration *platform = [[[VZGenericPlatformConfiguration alloc] init] autorelease];
+        platform.machineIdentifier = [[[VZGenericMachineIdentifier alloc] init] autorelease];
+        configuration.platform = platform;
         configuration.bootLoader = bootLoader;
         configuration.CPUCount = cpu_count > 0 ? cpu_count : 2;
         configuration.memorySize = memory_size > 0 ? memory_size : (512ULL << 20);

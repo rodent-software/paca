@@ -24,7 +24,12 @@ fi
 PACA_HOME=${PACA_HOME:-$HOME/.paca}
 VOLE_REMOTE=${VOLE_REMOTE:-ssh://git@rodent.software}
 VOLE_REPOS=${VOLE_REPOS:-paca}
-VOLE_LABELS=${VOLE_LABELS:-macos arm64}
+host_arch=$(uname -m)
+case "$host_arch" in
+x86_64 | amd64) host_arch=amd64 ;;
+arm64 | aarch64) host_arch=arm64 ;;
+esac
+VOLE_LABELS=${VOLE_LABELS:-macos $host_arch}
 VOLE_JOBS=${VOLE_JOBS:-2}
 RUNNER_DIR=${RUNNER_DIR:-$HOME/Library/Caches/vole-runner}
 LOG_DIR=${LOG_DIR:-$HOME/Library/Logs/vole-runner}

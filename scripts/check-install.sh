@@ -190,8 +190,11 @@ EOF
 chmod +x "$fakebin/uname" "$fakebin/curl" "$fakebin/brew"
 
 printf '#!/bin/sh\necho 0.0.0\n' >"$fixtures/paca-darwin-arm64"
-printf '%s  %s\n' "$(sha256 "$fixtures/paca-darwin-arm64")" paca-darwin-arm64 \
-	>"$fixtures/SHA256SUMS.darwin"
+printf '#!/bin/sh\necho 0.0.0\n' >"$fixtures/paca-darwin-amd64"
+{
+	printf '%s  %s\n' "$(sha256 "$fixtures/paca-darwin-arm64")" paca-darwin-arm64
+	printf '%s  %s\n' "$(sha256 "$fixtures/paca-darwin-amd64")" paca-darwin-amd64
+} >"$fixtures/SHA256SUMS.darwin"
 
 FAKE_LOG="$tmp/curl.log"
 FAKE_FIXTURES="$fixtures"
@@ -210,19 +213,22 @@ grep -Fq '/channels/stable/paca-darwin-arm64' "$tmp/curl.log" ||
 grep -Fq '/channels/stable/SHA256SUMS.darwin' "$tmp/curl.log" ||
 	fail "macOS: SHA256SUMS.darwin was not downloaded"
 
-# The macOS runtime is built on Apple silicon and no Intel asset is published.
-if FAKE_ARCH=x86_64 sh packaging/install.sh --root "$tmp/macintel" \
-	>"$tmp/macintel.log" 2>&1; then
-	fail "macOS: an Intel Mac was not refused"
-fi
-grep -q 'requires Apple silicon' "$tmp/macintel.log" ||
-	fail "macOS: an Intel Mac did not say why it was refused"
+# An Intel Mac installs the darwin/amd64 asset.
+: >"$tmp/curl.log"
+FAKE_ARCH=x86_64 sh packaging/install.sh --root "$tmp/macintel" >/dev/null
+[ -x "$tmp/macintel/usr/local/bin/paca" ] ||
+	fail "macOS: the Intel binary was not installed under --root"
+cmp -s "$fixtures/paca-darwin-amd64" "$tmp/macintel/usr/local/bin/paca" ||
+	fail "macOS: Intel install did not use the amd64 asset"
+grep -Fq '/channels/stable/paca-darwin-amd64' "$tmp/curl.log" ||
+	fail "macOS: the amd64 asset was not downloaded"
 
 # A release that carries one checksum list is accepted when the macOS-specific
 # list is absent.
 singlefixtures="$tmp/singlefixtures"
 mkdir -p "$singlefixtures"
 cp "$fixtures/paca-darwin-arm64" "$singlefixtures/"
+cp "$fixtures/paca-darwin-amd64" "$singlefixtures/"
 cp "$fixtures/SHA256SUMS.darwin" "$singlefixtures/SHA256SUMS"
 FAKE_FIXTURES=$singlefixtures sh packaging/install.sh --root "$tmp/macsingle" >/dev/null
 [ -x "$tmp/macsingle/usr/local/bin/paca" ] ||

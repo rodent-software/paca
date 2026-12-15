@@ -11,9 +11,10 @@
 #
 # Linux and Windows cross-compile with cgo off. The macOS host cannot: its
 # Virtualization.framework bridge is cgo, and the Go toolchain needs the macOS
-# SDK. This script therefore builds the Darwin binary only when it runs on
-# Darwin, which is what the release workflow's macOS job is for. It ad-hoc signs
-# the result with the entitlements Virtualization.framework requires.
+# SDK. This script therefore builds the Darwin binaries only when it runs on
+# Darwin, which is what the release workflow's macOS job is for. It builds both
+# arm64 and amd64 and ad-hoc signs each with the entitlements
+# Virtualization.framework requires.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -63,14 +64,16 @@ Linux)
 	done
 	;;
 Darwin)
-	echo "building paca-darwin-arm64"
-	CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
-		go build -trimpath -tags paca_embedded_agents -ldflags "$host_ldflags" \
-		-o "$out/paca-darwin-arm64" ./cmd/paca
-	# Virtualization.framework refuses a host without the entitlements below.
-	codesign --force --sign - --entitlements packaging/macos.entitlements \
-		"$out/paca-darwin-arm64" >/dev/null
-	codesign --verify --strict "$out/paca-darwin-arm64"
+	for arch in arm64 amd64; do
+		echo "building paca-darwin-$arch"
+		CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" \
+			go build -trimpath -tags paca_embedded_agents -ldflags "$host_ldflags" \
+			-o "$out/paca-darwin-$arch" ./cmd/paca
+		# Virtualization.framework refuses a host without the entitlements below.
+		codesign --force --sign - --entitlements packaging/macos.entitlements \
+			"$out/paca-darwin-$arch" >/dev/null
+		codesign --verify --strict "$out/paca-darwin-$arch"
+	done
 	;;
 *)
 	echo "build-release: unsupported host $(uname -s); run on Linux or macOS" >&2

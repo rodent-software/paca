@@ -35,7 +35,18 @@ fi
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
 	-o "$out/paca-net" "$root/cmd/paca-net"
 
-base_modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 crc32c_generic libcrc32c mbcache jbd2 ext4 virtio_blk virtio_mmio"
+base_modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 crc32c_generic libcrc32c mbcache jbd2 ext4 virtio_blk"
+# arm64 VZ exposes virtio over mmio; x86_64 VZ uses virtio-pci, which the
+# Alpine virt kernel builds in. The module manifest only lists loadable modules,
+# so only arm64 needs the extra module.
+case "$arch" in
+arm64) base_modules="$base_modules virtio_mmio" ;;
+amd64) ;;
+*)
+	echo "unsupported guest architecture: $arch" >&2
+	exit 2
+	;;
+esac
 # Linux guests on Windows hypervisors boot through HCS and mount the rootfs
 # from a Plan9 share over AF_VSOCK; KVM and VZ keep the virtio transports.
 if [ "$arch" = amd64 ]; then

@@ -424,7 +424,10 @@ func resolveLinuxKernel(flagValue, homeDir string) (string, error) {
 		return resolveAsset(value, "", "")
 	}
 	names := []string{"vmlinuz", "Image"}
-	if runtime.GOOS == "darwin" {
+	// Virtualization.framework on Apple silicon boots an uncompressed arm64
+	// Image. Intel Macs boot a normal x86_64 vmlinuz/bzImage, so only prefer
+	// Image when both host and guest are arm64.
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		names = []string{"Image", "vmlinuz"}
 	}
 	for _, name := range names {

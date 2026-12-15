@@ -102,7 +102,7 @@ func TestValidateLinuxGuestAcceptsRootfs(t *testing.T) {
 	}
 }
 
-func TestResolveLinuxKernelPrefersImageOnMacOS(t *testing.T) {
+func TestResolveLinuxKernelPrefersTheVZKernelForHostArch(t *testing.T) {
 	homeDir := t.TempDir()
 	dir := filepath.Join(homeDir, "assets", "linux")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -118,7 +118,7 @@ func TestResolveLinuxKernelPrefersImageOnMacOS(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "vmlinuz"
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		want = "Image"
 	}
 	if filepath.Base(path) != want {

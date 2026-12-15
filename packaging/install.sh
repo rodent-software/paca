@@ -206,9 +206,7 @@ detect() {
 		# uname's spelling of the same architecture.
 		case "$ARCH" in
 		arm64) ;;
-		# Paca's macOS runtime is a cgo bridge to Virtualization.framework and
-		# is built on Apple silicon. No Intel macOS binary is published.
-		x86_64 | amd64) die "Paca's macOS runtime requires Apple silicon; this release has no Intel macOS binary" ;;
+		x86_64 | amd64) ARCH=amd64 ;;
 		*) die "unsupported architecture: $ARCH" ;;
 		esac
 		return
@@ -405,8 +403,8 @@ install_binary() {
 	if ! fetch "$BASE_URL/$ASSET" "$tmp/paca"; then
 		die "cannot download $ASSET from $BASE_URL; this release may not publish macOS binaries"
 	fi
-	# The macOS binary is produced on a macOS runner, in a second job, so it has
-	# its own checksum list. A single-list release is accepted too.
+	# The macOS binaries are produced on a macOS runner, in a second job, so they
+	# have their own checksum list. A single-list release is accepted too.
 	sums=SHA256SUMS.darwin
 	if ! fetch "$BASE_URL/$sums" "$tmp/$sums"; then
 		sums=SHA256SUMS

@@ -2,9 +2,10 @@
 
 Paca runs Vole's macOS jobs in prepared macOS VMs. The product scope is
 microVMs for macOS, Windows and Linux guests ([scope.md](scope.md)); this note
-covers only the macOS track. The runtime also runs `linux/arm64` rootfs guests
-on macOS (see the README), but Vole's macOS jobs remain macOS images; Linux and
-Windows jobs use their own host paths as those backends land.
+covers only the macOS track. The runtime also runs Linux rootfs guests on macOS
+(`linux/arm64` on Apple silicon, `linux/amd64` on Intel Macs; see the README),
+but Vole's macOS jobs remain macOS images on Apple silicon; Linux and Windows
+jobs use their own host paths as those backends land.
 
 Paca is the backend because Vole cannot depend on Tart: it is FSL-1.1-ALv2 and
 Vole would be shipping a substantially similar product. The macOS parity
@@ -21,7 +22,8 @@ requirement is [tart-parity.md](tart-parity.md).
 - `.vole/workflows/macos-xcode.yaml` builds and runs the example Xcode package
   on the `tahoe-xcode` image.
 - This Mac is registered as a user launchd runner with `--jobs 2`, the explicit
-  repository allowlist `paca`, and the labels `macos, arm64`.
+  repository allowlist `paca`, and the labels `macos, arm64`. An Intel Mac can
+  be a runner for `linux/amd64` jobs but cannot run `macos/arm64` jobs.
 - The macOS host cap is two concurrent macOS guests. That is an Apple licence
   and Virtualization.framework limit, not a Paca scheduling choice.
 - The warm pool is implemented: `paca create --pool` adopts an idle pre-booted

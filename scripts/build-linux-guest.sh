@@ -50,7 +50,9 @@ docker cp "$build_container:/boot/config-$kver" "$out/config-$kver"
 
 # Virtualization.framework on Apple silicon boots an uncompressed arm64 Image,
 # while the Alpine package ships an EFI zboot PE with a gzip payload. Extract
-# the payload once so a macOS host can use the same built assets as KVM.
+# the payload once so an Apple silicon macOS host can use the same built assets
+# as KVM. Intel Macs use Virtualization.framework's generic x86_64 VM, which
+# boots the normal vmlinuz/bzImage directly.
 if [ "$arch" = arm64 ] && command -v perl >/dev/null 2>&1; then
 	offset=$(perl -0777 -ne 'my $i = index($_, "\x1f\x8b"); print $i < 0 ? "" : $i' "$out/vmlinuz")
 	if [ -n "$offset" ]; then

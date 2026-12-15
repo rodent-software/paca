@@ -17,14 +17,14 @@ jobs because Paca has two build environments:
 - **macOS** (`macos`) runs on an Apple silicon runner in a prepared guest. The
   Darwin host is a cgo bridge to Virtualization.framework, so it needs the macOS
   SDK and cannot be cross-compiled on Linux. This job builds
-  `paca-darwin-arm64`, ad-hoc signs it with `packaging/macos.entitlements`, and
-  writes `SHA256SUMS.darwin`.
+  `paca-darwin-arm64` and `paca-darwin-amd64`, ad-hoc signs both with
+  `packaging/macos.entitlements`, and writes `SHA256SUMS.darwin`.
 
 Vole has no job graph and no shared artifacts between jobs, so the Linux job
 cannot fold the Darwin binary into its `SHA256SUMS`. The release therefore has
 two checksum lists: `SHA256SUMS` for everything built on Linux, and
-`SHA256SUMS.darwin` for the macOS binary. `install.sh` reads the Darwin list on
-macOS, and the Homebrew formula pins the binary's checksum in Git.
+`SHA256SUMS.darwin` for the macOS binaries. `install.sh` reads the Darwin list
+on macOS, and the Homebrew formula pins the binary's checksum in Git.
 
 The release job requires bridge networking to download Go modules and pinned
 build tools, and the `RELEASE_GPG_KEY` repository secret. The macOS job needs a
@@ -123,7 +123,8 @@ A Paca release includes:
 
 - `paca-linux-amd64` and `paca-linux-arm64`, with the Darwin, Windows, and Linux
   guest agents embedded;
-- `paca-darwin-arm64`, built and ad-hoc signed on the macOS runner;
+- `paca-darwin-arm64` and `paca-darwin-amd64`, built and ad-hoc signed on the
+  macOS runner;
 - `install.sh`, the one-command installer;
 - Debian, RPM, and Arch packages for both architectures, at the release root;
 - `apt/` — a flat Debian repository: the packages, `Packages`,
@@ -139,7 +140,7 @@ A Paca release includes:
 - `paca-<version>.sbom.cdx.json` in CycloneDX JSON;
 - `SHA256SUMS` and its detached signature `SHA256SUMS.asc`, covering everything
   above;
-- `SHA256SUMS.darwin`, covering the macOS binary. It is not covered by
+- `SHA256SUMS.darwin`, covering the macOS binaries. It is not covered by
   `SHA256SUMS` and is not GPG-signed because the macOS job does not install
   GnuPG; the Homebrew formula pins its checksum in Git.
 
@@ -209,8 +210,9 @@ The tap at `https://rodent.software/homebrew-tap.git` holds formulae that instal
 the same release binaries and verify them against pinned SHA-256 checksums. A
 `paca` formula does not exist yet. To add one:
 
-1. add `Formula/paca.rb` for `paca-darwin-arm64` (Apple silicon only), with a
-   `livecheck` block against `https://rodent.software/paca`;
+1. add `Formula/paca.rb` for `paca-darwin-arm64` (Apple silicon) and
+   `paca-darwin-amd64` (Intel) with a `livecheck` block against
+   `https://rodent.software/paca`;
 2. publish a release so the artifact and `SHA256SUMS.darwin` exist;
 3. run `scripts/autobump.sh paca v0.1.0` in the tap, review the diff, and commit.
 
@@ -241,12 +243,16 @@ on a macOS runner before publishing a tag that carries the Darwin binary.
 
 ## macOS sign-off
 
-The macOS binary is ad-hoc signed so Virtualization.framework will start it, but
-it is not Developer ID signed or notarized. Before publishing a release that
-carries it, install it on an Apple silicon Mac with a fresh download and check:
+The macOS binaries are ad-hoc signed so Virtualization.framework will start
+them, but they are not Developer ID signed or notarized. Before publishing a
+release that carries them, install each on a Mac of the matching architecture
+with a fresh download and check:
 
 - `paca version` prints the release tag;
-- `paca create` boots a prepared macOS image and `paca exec` runs a command;
+- on Apple silicon, `paca create` boots a prepared macOS image and `paca exec`
+  runs a command;
+- on Intel, `scripts/macos-linux-proof.sh` passes for a `linux/amd64` rootfs
+  image;
 - Gatekeeper's quarantine prompt behaves as documented, or the binary is
   distributed through Homebrew, which does not quarantine it.
 

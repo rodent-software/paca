@@ -8,7 +8,7 @@ described at the end of this page.
 | Host | Install |
 |---|---|
 | Debian, Ubuntu, Fedora, RHEL, Rocky, AlmaLinux, Arch Linux | the packages and repositories below |
-| macOS on Apple silicon | [the install script](#install-on-macos) |
+| macOS on Apple silicon or Intel | [the install script](#install-on-macos) |
 | Windows | not part of the first alpha |
 
 ## Linux package repositories
@@ -97,8 +97,9 @@ curl -fsSL https://rodent.software/paca/channels/stable/install.sh | sh
 ```
 
 Running as root installs into `/usr/local/bin`; otherwise the binary goes into
-`~/.local/bin`. Paca's macOS runtime is a Virtualization.framework bridge built
-for Apple silicon, and no Intel macOS binary is published.
+`~/.local/bin`. The installer selects `paca-darwin-arm64` on Apple silicon and
+`paca-darwin-amd64` on Intel Macs. macOS guest images still require Apple
+silicon; Intel Macs run `linux/amd64` rootfs guests through Virtualization.framework.
 
 If Homebrew already owns a `paca` installation, the script leaves it alone and
 tells you to upgrade with Homebrew. A tap formula is a separate repository; see
@@ -107,9 +108,9 @@ tells you to upgrade with Homebrew. A tap formula is a separate repository; see
 ## Verify a direct download
 
 Every release attaches binaries and packages, plus `SHA256SUMS` and its detached
-signature `SHA256SUMS.asc`. The macOS binary is built on a macOS runner in a
-second job, so it has its own `SHA256SUMS.darwin` instead; it is not covered by
-`SHA256SUMS`.
+signature `SHA256SUMS.asc`. The macOS binaries are built on a macOS runner in a
+second job, so they have their own `SHA256SUMS.darwin` instead; it is not
+covered by `SHA256SUMS`.
 
 ```sh
 base=https://rodent.software/paca/releases/v0.1.0/artifacts
@@ -142,4 +143,6 @@ scripts/install-linux-assets.sh
 ```
 
 `virtiofsd` comes from the host package (`/usr/libexec/virtiofsd` on many
-distributions). macOS uses the Virtualization.framework that ships with the OS.
+distributions). macOS uses the Virtualization.framework that ships with the OS;
+build the guest assets for the host architecture (`linux/arm64` on Apple silicon,
+`linux/amd64` on Intel Macs).

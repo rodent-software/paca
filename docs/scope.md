@@ -41,6 +41,7 @@ latency is machine-dependent.
 | Linux guest, KVM | virtio-fs metadata on a 50k-file tree | within 2× of host |
 | macOS guest, VZ | cold boot to first command | tracked (≈6.8 s today) |
 | Linux guest, VZ (arm64) | cold boot to first command | tracked (≈0.42 s in the current S4 proof) |
+| Linux guest, VZ (amd64) | cold boot to first command | tracked (Intel Mac support) |
 | macOS guest, VZ | from snapshot or warm pool | p95 ≤ 1 s |
 | Windows guest, HCS | cold boot to first command | tracked (tens of seconds) |
 | Windows guest, HCS | from snapshot or warm pool | p95 ≤ 2 s |
@@ -72,6 +73,7 @@ Host backends:
 |---|---|---|
 | Linux x86_64/arm64 | KVM: Cloud Hypervisor (QEMU fallback); Firecracker evaluated and excluded | Chosen on guest coverage and features, not boot time alone; see S0 below |
 | macOS on Apple silicon | Virtualization.framework | The only supported and licensed way to run macOS guests, and a supported Linux guest path |
+| macOS on Intel | Virtualization.framework | Supported Linux guest path (`linux/amd64`); Apple's framework has no macOS guest boot loader on x86_64 |
 | Windows 11 Pro/Enterprise/Server | Hyper-V through HCS | The local VM API Microsoft uses for WSL, Windows Sandbox and containers |
 
 Guest support, and the order it is being built:
@@ -79,15 +81,18 @@ Guest support, and the order it is being built:
 | Host \ Guest | Linux | Windows | macOS |
 |---|---|---|---|
 | Linux (KVM) | **next** — the speed proof | later: KVM with UEFI and vTPM | not supported |
-| macOS (VZ) | **implemented** (linux/arm64 rootfs; VZLinuxBootLoader, virtio-fs, vsock NAT) | later (Windows 11 arm64) | **implemented** (Go/VZ; disk/NVRAM restore and pre-booted warm pool) |
+| macOS (VZ) | **implemented** (host-arch rootfs; VZLinuxBootLoader, virtio-fs, vsock NAT) | later (Windows 11 arm64) | **implemented** on Apple silicon (Go/VZ; disk/NVRAM restore and pre-booted warm pool) |
 | Windows (HCS) | **implemented** for `linux/amd64` rootfs (`run`/`create`/`exec`/`cp`/`commit`/`ip`, HCN NAT networking, `--share` via Plan9, `--publish`, warm pool, Linux Pacafile builds with copy/run/secrets and streamed rootfs layers; Linux snapshot/disk-rootfs/step-cache still in #124) | **implemented** (HCS lifecycle, HvSocket agent, VHDX builder with step cache, agent-tunnelled publish, HCN NAT networking, VSMB host shares, warm pool, snapshot restore, opt-in vTPM) | not supported |
 
-macOS guests run only on Apple hardware. That is both a licence term and a
-Virtualization.framework requirement, so no Linux or Windows host can offer
-one. Linux guests on macOS are arm64 only and use the same rootfs image model
-as KVM: a Paca kernel and initramfs boot through `VZLinuxBootLoader`, the image
-rootfs is shared over virtio-fs, and the agent, overlay and networking paths
-stay the same. Everything else in the matrix is a scheduling and engineering
+macOS guests run only on Apple hardware and, through Virtualization.framework,
+only on Apple silicon: that is both a licence term and a framework requirement,
+so no Linux or Windows host can offer one and the framework has no macOS guest
+boot loader on x86_64. Linux guests on macOS use the same rootfs image model as
+KVM: a Paca kernel and initramfs boot through `VZLinuxBootLoader`, the image
+rootfs is shared over
+virtio-fs, and the agent, overlay and networking paths stay the same. They use
+the host architecture, so Apple silicon runs `linux/arm64` and Intel Macs run
+`linux/amd64`. Everything else in the matrix is a scheduling and engineering
 problem, not a platform limit.
 
 Hosts refuse a guest whose platform does not match a supported cell before a
@@ -151,8 +156,8 @@ This is the Kata model and the reason Linux can be container-fast:
 
 There is no disk image and no job-tree copy in this path. Copy-in remains
 available for isolated or non-shared workloads. VZ implements the same path for
-`linux/arm64` images on Apple silicon; the hypervisor changes, the guest
-artifact shape does not.
+`linux/arm64` on Apple silicon and `linux/amd64` on Intel Macs; the hypervisor
+changes, the guest artifact shape does not.
 
 ### 2. Disk VM (macOS and Windows)
 
@@ -171,9 +176,9 @@ firmware, kernel and userland, so the fast path is:
 run can be committed without a host-visible root: Paca exports the merged tree
 through the guest agent, so a `--rootfs disk` or memory run commits the same way
 a `--rootfs copy` run does. The Paca artifact envelope is portable; the disk
-payload is platform-specific. A `linux/arm64` rootfs payload runs on arm64 KVM
-and VZ hosts, a macOS disk payload is VZ-only, and an architecture mismatch or a
-Windows image is refused before boot.
+payload is platform-specific. A `linux/<arch>` rootfs payload runs on a
+matching-arch KVM host or macOS VZ host, a macOS disk payload is Apple silicon
+VZ-only, and an architecture mismatch or a Windows image is refused before boot.
 
 ## Architecture consequences
 
@@ -231,7 +236,7 @@ microVM track is additive.
 | S1 | Linux host, Linux guest, rootfs microVM | A Paca rootfs image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core, measured before the Paca-artifact migration): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
 | S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | met for the runtime and pool: one-job warm claim+first exec p95 273 ms, two concurrent 185 ms; real signing remains #74 |
 | S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | Windows HCS runtime, agent-tunnelled `--publish`, HCN NAT networking/`ip`, VSMB host directory shares, Pacafile builder with step cache, warm pool, snapshot restore and opt-in vTPM (`--vtpm`/`build.vtpm`, secure boot + TPM 2.0 verified) met (see [windows.md](windows.md)); warmed claim-to-first-output measured 365–513 ms over 3 smoke samples on `rodent-2`; explicit snapshot restore boot measured p50 2.61 s over 5 samples, slower than the 2 s target on its own while the warm pool remains the fast path; Windows guests on KVM/VZ remain |
-| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | Linux on macOS met: `linux/arm64` rootfs runs through `paca run` and create/exec/cp with NAT and publish (`scripts/macos-linux-proof.sh`); Linux on Windows/HCS implemented for `linux/amd64` rootfs: `paca assets install-linux` builds the kernel/initramfs, `run` booted Alpine in 1.253 s, a Linux Pacafile built from a store-resolved base with copy/run/secrets and produced a streamed rootfs-layer artifact, and the pulled artifact booted again with symlinks/modes/context/tool intact; create/exec/cp/commit verified; HCN NAT and `ip` (`eth0` at 192.168.42.2, DNS/internet and publish verified), Plan9 `--share` read/write/read-only, warm pool fill 1.718 s/claim 187 ms, and `--network nat` Linux boot 1.323 s all passed with zero HCS systems left; step cache/snapshot/disk-rootfs still tracked in #124 (see [windows.md](windows.md) and [spikes/hyperv.md](spikes/hyperv.md)) |
+| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | Linux on macOS met for host architectures: `linux/<host arch>` rootfs runs through `paca run` and create/exec/cp with NAT and publish (`scripts/macos-linux-proof.sh`); Linux on Windows/HCS implemented for `linux/amd64` rootfs: `paca assets install-linux` builds the kernel/initramfs, `run` booted Alpine in 1.253 s, a Linux Pacafile built from a store-resolved base with copy/run/secrets and produced a streamed rootfs-layer artifact, and the pulled artifact booted again with symlinks/modes/context/tool intact; create/exec/cp/commit verified; HCN NAT and `ip` (`eth0` at 192.168.42.2, DNS/internet and publish verified), Plan9 `--share` read/write/read-only, warm pool fill 1.718 s/claim 187 ms, and `--network nat` Linux boot 1.323 s all passed with zero HCS systems left; step cache/snapshot/disk-rootfs still tracked in #124 (see [windows.md](windows.md) and [spikes/hyperv.md](spikes/hyperv.md)) |
 | S5 | Vole integration and cutover | One runtime per host, Vole points at it with no feature flag | planned |
 
 S0 decided the VMM and validated the budget before the portable core hardens

@@ -3,8 +3,10 @@
 package runtime
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -24,7 +26,12 @@ func writeTestImageConfig(t *testing.T, homeDir, name, contents string) {
 
 func TestCreateRejectsLinuxArchMismatchBeforeBoot(t *testing.T) {
 	homeDir := t.TempDir()
-	writeTestImageConfig(t, homeDir, "other", `{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs","cpuCount":2,"memorySize":536870912}`)
+	otherArch := "amd64"
+	if runtime.GOARCH == "amd64" {
+		otherArch = "arm64"
+	}
+	config := fmt.Sprintf(`{"version":1,"os":"linux","arch":%q,"boot":"rootfs","diskFormat":"rootfs","cpuCount":2,"memorySize":536870912}`, otherArch)
+	writeTestImageConfig(t, homeDir, "other", config)
 	_, err := Create(homeDir, "other", CreateOptions{Name: "job"})
 	if err == nil || !strings.Contains(err.Error(), "emulation is not supported") {
 		t.Fatalf("Create = %v", err)
@@ -36,7 +43,8 @@ func TestCreateRejectsLinuxArchMismatchBeforeBoot(t *testing.T) {
 
 func TestCreateRejectsLinuxBridgeNetwork(t *testing.T) {
 	homeDir := t.TempDir()
-	writeTestImageConfig(t, homeDir, "linux", `{"version":1,"os":"linux","arch":"arm64","boot":"rootfs","diskFormat":"rootfs","cpuCount":2,"memorySize":536870912}`)
+	config := fmt.Sprintf(`{"version":1,"os":"linux","arch":%q,"boot":"rootfs","diskFormat":"rootfs","cpuCount":2,"memorySize":536870912}`, runtime.GOARCH)
+	writeTestImageConfig(t, homeDir, "linux", config)
 	_, err := Create(homeDir, "linux", CreateOptions{Name: "job", Network: "bridge"})
 	if err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("Create = %v", err)

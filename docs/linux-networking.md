@@ -96,8 +96,9 @@ unix-socket side channel, so the bridge registers a
 connections in a `net.Listener`. `startLinuxNetwork` uses that listener instead
 of `<ch.vsock>_1025`; the guest still runs `paca-net` with the fixed
 `192.168.127.0/24` addresses, and `--publish` still takes the agent path. The
-base module set includes `vmw_vsock_virtio_transport` and `virtio_mmio` so the
-same initramfs boots on VZ and KVM.
+base module set includes `vmw_vsock_virtio_transport` and, on arm64,
+`virtio_mmio`; x86_64 uses the built-in virtio-pci transport. The same
+initramfs boots on VZ and KVM.
 
 ## Implementation order
 

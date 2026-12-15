@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,11 +90,11 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return createLinux(homeDir, imageName, options)
 	}
 	if img.Config.OS != "darwin" {
-		return run.State{}, fmt.Errorf("image %s is %s/%s; this macOS host runs darwin/arm64 disk images and linux/arm64 rootfs images",
-			img.Name, img.Config.OS, img.Config.Arch)
+		return run.State{}, fmt.Errorf("image %s is %s/%s; this macOS host runs darwin/arm64 disk images and linux/%s rootfs images",
+			img.Name, img.Config.OS, img.Config.Arch, runtime.GOARCH)
 	}
 	if img.Config.Arch != "arm64" {
-		return run.State{}, fmt.Errorf("image is darwin/%s; this host runs darwin/arm64 disk images", img.Config.Arch)
+		return run.State{}, fmt.Errorf("image is darwin/%s; macOS guests run only on Apple silicon and use darwin/arm64 disk images", img.Config.Arch)
 	}
 	if options.VTPM {
 		return run.State{}, errors.New("--vtpm is only supported for Windows HCS guests")
