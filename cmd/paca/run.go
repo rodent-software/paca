@@ -133,6 +133,21 @@ func runCommand(args []string) error {
 			options.Network = args[i]
 		case strings.HasPrefix(args[i], "--network="):
 			options.Network = strings.TrimPrefix(args[i], "--network=")
+		case args[i] == "--share":
+			if err := runNextValue(args, &i, "--share"); err != nil {
+				return err
+			}
+			share, err := parseShare(args[i], len(options.Shares))
+			if err != nil {
+				return err
+			}
+			options.Shares = append(options.Shares, share)
+		case strings.HasPrefix(args[i], "--share="):
+			share, err := parseShare(strings.TrimPrefix(args[i], "--share="), len(options.Shares))
+			if err != nil {
+				return err
+			}
+			options.Shares = append(options.Shares, share)
 		case args[i] == "--publish":
 			if err := runNextValue(args, &i, "--publish"); err != nil {
 				return err

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"rodent.software/paca/internal/hvsocket"
+	"rodent.software/paca/internal/hypervisor"
 )
 
 func TestBuildConfigGen2NoNetworkAndHvSocket(t *testing.T) {
@@ -81,6 +82,53 @@ func TestOptionsValidate(t *testing.T) {
 	empty.DiskPath = ""
 	if err := empty.validate(); err == nil {
 		t.Fatal("validate accepted an empty disk path")
+	}
+}
+
+func TestBuildConfigWithVirtualSmbShares(t *testing.T) {
+	cfg := buildConfig(Options{
+		ID:        "paca-test",
+		DiskPath:  `C:\paca-test\disk.vhdx`,
+		MemoryMiB: 2048,
+		CPUs:      2,
+		Shares: []hypervisor.Share{
+			{HostPath: `C:\host\work`, Tag: "work"},
+			{HostPath: `C:\host\readonly`, Tag: "ro", ReadOnly: true},
+		},
+	})
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	for _, want := range []string{
+		`"VirtualSmb":{"Shares":[`,
+		`{"Name":"work","Path":"C:\\host\\work","Options":{}}`,
+		`{"Name":"ro","Path":"C:\\host\\readonly","Options":{"ReadOnly":true}}`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Fatalf("document missing %s:\n%s", want, doc)
+		}
+	}
+}
+
+func TestOptionsValidateShares(t *testing.T) {
+	base := Options{ID: "id", DiskPath: `C:\disk.vhdx`, MemoryMiB: 512, CPUs: 1, Shares: []hypervisor.Share{{HostPath: `C:\host\dir`, Tag: "dir"}}}
+	base.setDefaults()
+	if err := base.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, shares := range map[string][]hypervisor.Share{
+		"empty path": {{Tag: "dir"}},
+		"empty tag":  {{HostPath: `C:\host\dir`}},
+		"bad tag":    {{HostPath: `C:\host\dir`, Tag: "a/b"}},
+		"duplicate":  {{HostPath: `C:\host\a`, Tag: "same"}, {HostPath: `C:\host\b`, Tag: "SAME"}},
+	} {
+		options := base
+		options.Shares = shares
+		if err := options.validate(); err == nil {
+			t.Fatalf("%s shares accepted", name)
+		}
 	}
 }
 

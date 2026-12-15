@@ -115,6 +115,7 @@ func (m *machine) Start(ctx context.Context) error {
 		CPUs:       uint32(m.spec.CPUCount),
 		EndpointID: m.spec.EndpointID,
 		MACAddress: m.spec.MACAddress,
+		Shares:     m.spec.Shares,
 	}
 	opts.setDefaults()
 	if err := opts.validate(); err != nil {

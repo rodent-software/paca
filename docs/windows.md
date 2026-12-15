@@ -2,7 +2,8 @@
 
 Paca runs Windows VHDX images on a Windows 11 host with Hyper-V enabled through
 HCS, using an HvSocket agent channel. Guests boot with no network adapter by
-default; `--network nat` attaches an HCN NAT adapter. The guest agent is
+default; `--network nat` attaches an HCN NAT adapter, and `--share` exposes
+host directories with HCS VirtualSmb and guest Bindflt. The guest agent is
 `paca-agent.exe`, installed as Windows service `paca-agent` and listening on
 the stable HvSocket service GUID documented in
 [spikes/hyperv.md](spikes/hyperv.md).
@@ -22,6 +23,11 @@ the stable HvSocket service GUID documented in
 - The host firewall still applies to guest connections to host-side services.
   Paca does not create firewall rules; use a host port/service already allowed
   by the firewall or add an explicit rule from an elevated session.
+- Host directory shares use the Windows 11 guest's built-in VSMB device and
+  Bindflt API (`bindfltapi.dll`) through a helper script sent over HvSocket.
+  No host SMB share, firewall rule, or elevation is required. The guest needs
+  the built-in `LanmanWorkstation` service, `vmsmb`, and `bindfltapi.dll`
+  (present on the tested Windows 11 image).
 - vTPM is not required for the prepared Windows 11 image used by this path.
   HCS vTPM needs prepared `GuestState` files created from an elevated session;
   that remains a follow-up.
@@ -72,9 +78,11 @@ With a prepared image in the local store or `<home>/vms`:
 ```sh
 paca capabilities
 paca run win-base -- cmd.exe /c echo hello
+paca run win-base --share 'C:\work' -- cmd.exe /c dir C:\workspace
 paca create win-base --name win --publish 8080:80
 paca create win-base --name nat --network nat
 paca ip nat
+paca create win-base --name shared --share 'C:\work:work:C:\workspace:ro'
 paca create win-base --name warm --pool --pool-target 1
 paca pool status
 paca pool fill --image win-base --slots 1
@@ -93,9 +101,9 @@ HCS compute system with Secure Boot, and connects to the agent over HvSocket.
 Without `--network`, there is no network adapter; `--network nat` adds an HCN
 NAT adapter as described below. `paca cp` transfers files and directories
 through the agent using the guest's built-in `tar.exe`; no host path is shared
-into the guest. Killing the VM host process terminates the HCS system through
-`ShouldTerminateOnLastHandleClosed`; `paca gc` removes the orphaned run
-directory and its NAT endpoint.
+unless `--share` is given. Killing the VM host process terminates the HCS
+system through `ShouldTerminateOnLastHandleClosed`; `paca gc` removes the
+orphaned run directory and its NAT endpoint.
 
 `--publish <host-port>:<guest-port>` listens on `127.0.0.1` on the host and
 forwards accepted connections through a fresh HvSocket agent connection to
@@ -136,6 +144,50 @@ on port 19090 was blocked by the host firewall until a rule is allowed from an
 elevated session. With a live NAT network, the host has a
 `vEthernet (paca-nat)` adapter at the gateway address.
 
+## Host directory shares
+
+`--share <host>[:<tag>][:<guest-path>][:ro]` on `paca run` and `paca create`
+exposes a local host directory as a live Windows guest filesystem view. The
+mechanism is HCS VirtualSmb (`Devices.VirtualSmb` in the HCS document) plus the
+guest's built-in VSMB redirector and Bindflt API; it does not use SMB over the
+network, host SMB shares, or a guest network adapter.
+
+- `<host>` must be an existing absolute local Windows drive directory, for
+  example `C:\work` (`D:\data`), not a relative path or UNC path.
+- `<tag>` is the share name visible in the guest. It defaults to the sanitized
+  host directory basename. Tags are limited to letters, digits, `.`, `_` and
+  `-`, must be unique case-insensitively, and must be at most 64 characters.
+  Host paths are never sent to the guest; the guest only receives the tag and
+  mount path.
+- `<guest-path>` must be an absolute drive path such as `C:\workspace`, not a
+  drive root, and must not contain `..`. The first share defaults to
+  `C:\workspace`; later shares default to `C:\paca\<tag>`. The mount path must
+  not exist or must be an empty directory in the guest; a non-empty path fails
+  with a clear error before the run is reported ready.
+- `:ro` makes the share read-only; writes from the guest fail with access
+  denied. Without it, guest writes are immediately visible on the host and host
+  changes are immediately visible in the guest. This is a live directory view,
+  not a copy or snapshot.
+- Paca ships a short PowerShell helper to the guest through the agent for each
+  boot; it initializes VSMB, maps each share with `BfSetupFilter`, and removes
+  the helper file. Shares are part of the HCS compute system and VM state
+  (`run.json` stores host path, tag, guest mount path and read-only mode);
+  starting, stopping, removing, timing out, or killing the VM releases the
+  share mappings. `paca create` prints shares in its output. No host share,
+  mount, firewall rule, or other host state outlives the VM.
+- Shares work with `--network none` or `--network nat`, `--publish`, and
+  `paca cp`. Shares are not pool-eligible: `paca create --pool --share ...`
+  cold-boots and does not claim or refill a warm slot. `--share` is supported
+  for one-shot Windows `paca run`; Linux one-shot runs reject it and use
+  `paca create --share` instead.
+
+On the tested Windows 11 guest (build 26100), the share helper added about 5 s
+to boot (36.7 s for a `paca run` reading a shared file, versus about 31 s
+without). Read/write and read-only shares, live host updates, guest writes
+visible on the host, multiple simultaneous shares, timeout/removal cleanup, a
+killed VM host followed by `paca gc`, and the clear non-empty mount-path error
+were verified live.
+
 ## Warm pool
 
 `paca create --pool` adopts an idle pre-booted HCS guest instead of booting a
@@ -158,8 +210,9 @@ leased slot is removed. A slot profile is keyed by the image fingerprint
 (config, agent marker and VHDX identity), host build, CPU count and memory;
 a mismatched image cold-boots instead of claiming. Pool slots are eligible for
 the `none` network only and are not used when `--publish` or `--share` is
-requested, because those attach to a specific run. `--pool` with
-`--network nat` and `paca pool fill --network nat` are rejected before boot.
+requested, because those attach to a specific run; `--pool` with `--share`
+cold-boots without claiming. `--pool` with `--network nat` and
+`paca pool fill --network nat` are rejected before boot.
 
 `paca capabilities` reports `warm pool true` and a conservative
 `maxGuests` of 2. Without `--pool-target`, the pool targets up to 2 idle
@@ -169,9 +222,9 @@ where only one warm guest fits comfortably. Set `PACA_POOL=1` to default
 waits for in-flight starts, stops idle slots, leaves leased jobs alone, and
 removes the marker; a fill refused while draining can be retried afterwards.
 
-Not implemented yet: host directory shares (`--share`) and snapshot restore.
-Those options fail before boot with a clear error. The warm pool is the
-current fast path for the Windows p95 budget.
+Not implemented yet: snapshot restore. Snapshot options fail before boot with
+a clear error. The warm pool is the current fast path for the Windows p95
+budget.
 
 ## Pacafile builds
 
@@ -220,14 +273,15 @@ Windows builder semantics:
   context through the agent.
 - Secrets are copied into the guest for one step and removed afterwards.
 - Declared caches are persistent host directories under
-  `<home>/cache/build/<id>`. Because Windows guests have no host share, the
-  builder copies the cache directory into the guest before a step that references
-  it and copies it back after the step succeeds.
+  `<home>/cache/build/<id>`. The builder does not use host shares; it copies
+  the cache directory into the guest before a step that references it and
+  copies it back after the step succeeds.
 - Step-level `cache: true` is not implemented for Windows yet; the step runs and
   the builder logs that caching is unavailable. `--no-cache` is accepted.
 - `build.network: nat` uses the NAT path above; `none` remains the default.
 - Unsupported steps fail before boot: guest `user` selection, `copy.mode`,
-  `copy.owner`, `reboot` and `--share`.
+  `copy.owner` and `reboot`. The builder does not accept `--share`; use
+  `paca create --share` for interactive shared-directory runs.
 - `from` follows the same digest pinning and `--require-pinned` policy as the
   Linux and macOS builders. Tagged bases resolve and write the digest to the
   lockfile; release builds can require a pinned base.
@@ -264,3 +318,10 @@ without an adapter). Two concurrent NAT creates got distinct addresses
 kept the shared network for the other, and stopping the second removed the
 network and `vEthernet (paca-nat)` adapter. Killing a run's VM host process left
 the endpoint until `paca gc`, which removed it and the network.
+
+With `--share`, a cold `paca run` reading a host file took 36.7 s to boot
+(exec 49 ms). A two-share `paca create` (read/write `C:\workspace` plus a
+read-only `C:\ro`) showed host edits live in the guest, wrote guest changes
+through to the host, and denied guest writes to the read-only share. Removing
+the run left zero HCS compute systems and no run directory; killing the VM host
+followed by `paca gc` did the same.

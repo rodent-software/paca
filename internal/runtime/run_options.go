@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"rodent.software/paca/internal/run"
 )
 
 // RunOptions are the flags accepted by `paca run` for a one-shot guest run.
@@ -26,6 +28,7 @@ type RunOptions struct {
 	Timing          bool
 	RootfsMode      string // Linux: "memory" (tmpfs overlay), "disk" (ext4 upper) or "copy"
 	Network         string // "none" (default) or "nat"
+	Shares          []run.Share
 	Publish         []string
 	Stdout          io.Writer
 	Stderr          io.Writer

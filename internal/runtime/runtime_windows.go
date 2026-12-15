@@ -117,6 +117,11 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if err := validatePublish(options.Publish); err != nil {
 		return 0, err
 	}
+	shares, err := validateWindowsShares(options.Shares)
+	if err != nil {
+		return 0, err
+	}
+	options.Shares = shares
 	if options.User != "" {
 		return 0, errors.New("guest user selection is not implemented on Windows yet")
 	}
@@ -183,6 +188,8 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	state := run.NewState(name, target, img.Dir, runDir, img.Agent.Port)
 	state.PID = int32(os.Getpid())
 	state.Network = &network
+	state.Shares = shares
+	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
 	if endpoint != nil {
@@ -203,6 +210,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		CPUCount:    cpu,
 		MemoryBytes: uint64(memoryMiB) << 20,
 		Network:     network,
+		Shares:      windowsHypervisorShares(shares),
 	}
 	if endpoint != nil {
 		spec.EndpointID = endpoint.ID
@@ -222,6 +230,18 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	defer func() { _ = machine.Stop(context.Background()) }()
 	if network == "nat" {
 		if err := configureWindowsGuestNetwork(machine, state.AgentPort, *state.GuestIP, state.GuestGateway, state.GuestPrefix, options.BootTimeout); err != nil {
+			return 0, err
+		}
+	}
+	if len(shares) > 0 {
+		for _, share := range shares {
+			mode := ""
+			if share.ReadOnly {
+				mode = " (read-only)"
+			}
+			options.Log(fmt.Sprintf("share %s%s %s -> %s", share.Tag, mode, share.HostPath, share.MountPoint))
+		}
+		if err := configureWindowsGuestShares(machine, state.AgentPort, shares, options.BootTimeout); err != nil {
 			return 0, err
 		}
 	}
@@ -388,9 +408,11 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if options.Pool && options.PoolSlot == "" && network != "none" {
 		return run.State{}, errors.New("--pool is only supported with --network none on Windows guests")
 	}
-	if len(options.Shares) != 0 {
-		return run.State{}, errors.New("shares are not implemented on Windows yet; use `paca cp` instead")
+	shares, err := validateWindowsShares(options.Shares)
+	if err != nil {
+		return run.State{}, err
 	}
+	options.Shares = shares
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err
 	}
@@ -462,6 +484,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	state := run.NewState(name, imageName, img.Dir, runDir, img.Agent.Port)
 	state.Network = &network
+	state.Shares = shares
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
@@ -614,6 +637,10 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	if bootTimeout <= 0 {
 		bootTimeout = 180 * time.Second
 	}
+	shares, err := validateWindowsShares(state.Shares)
+	if err != nil {
+		return err
+	}
 
 	spec := hypervisor.Spec{
 		Directory:   runDir,
@@ -621,6 +648,7 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 		CPUCount:    cpu,
 		MemoryBytes: uint64(memoryMiB) << 20,
 		Network:     network,
+		Shares:      windowsHypervisorShares(shares),
 	}
 	if network == "nat" {
 		spec.EndpointID = state.EndpointID
@@ -687,6 +715,11 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	}
 	if network == "nat" {
 		if err := configureWindowsGuestNetwork(machine, state.AgentPort, *state.GuestIP, state.GuestGateway, state.GuestPrefix, bootTimeout); err != nil {
+			return err
+		}
+	}
+	if len(shares) > 0 {
+		if err := configureWindowsGuestShares(machine, state.AgentPort, shares, bootTimeout); err != nil {
 			return err
 		}
 	}

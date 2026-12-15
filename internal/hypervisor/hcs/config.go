@@ -4,8 +4,10 @@ package hcs
 
 import (
 	"fmt"
+	"strings"
 
 	"rodent.software/paca/internal/hvsocket"
+	"rodent.software/paca/internal/hypervisor"
 )
 
 const (
@@ -68,6 +70,21 @@ type devices struct {
 	Scsi            map[string]scsi           `json:"Scsi,omitempty"`
 	NetworkAdapters map[string]networkAdapter `json:"NetworkAdapters,omitempty"`
 	HvSocket        *hvSocketDevice           `json:"HvSocket,omitempty"`
+	VirtualSmb      *virtualSmb               `json:"VirtualSmb,omitempty"`
+}
+
+type virtualSmb struct {
+	Shares []virtualSmbShare `json:"Shares,omitempty"`
+}
+
+type virtualSmbShare struct {
+	Name    string                  `json:"Name"`
+	Path    string                  `json:"Path"`
+	Options *virtualSmbShareOptions `json:"Options,omitempty"`
+}
+
+type virtualSmbShareOptions struct {
+	ReadOnly bool `json:"ReadOnly,omitempty"`
 }
 
 type networkAdapter struct {
@@ -111,6 +128,7 @@ type Options struct {
 	SecureBootTemplate string
 	EndpointID         string
 	MACAddress         string
+	Shares             []hypervisor.Share
 }
 
 func (o *Options) setDefaults() {
@@ -158,6 +176,23 @@ func (o Options) validate() error {
 	}
 	if (o.EndpointID == "") != (o.MACAddress == "") {
 		return fmt.Errorf("network adapter needs both EndpointID and MACAddress")
+	}
+	seen := map[string]bool{}
+	for _, share := range o.Shares {
+		if share.HostPath == "" {
+			return fmt.Errorf("virtual smb share path is empty")
+		}
+		if share.Tag == "" || share.Tag == "." || share.Tag == ".." {
+			return fmt.Errorf("virtual smb share name is empty or invalid")
+		}
+		if strings.ContainsAny(share.Tag, `\/:`+"\x00") {
+			return fmt.Errorf("virtual smb share name %q contains invalid characters", share.Tag)
+		}
+		lower := strings.ToLower(share.Tag)
+		if seen[lower] {
+			return fmt.Errorf("duplicate virtual smb share name %q", share.Tag)
+		}
+		seen[lower] = true
 	}
 	return nil
 }
@@ -215,6 +250,17 @@ func buildConfig(o Options) computeSystem {
 		cfg.VirtualMachine.Devices.NetworkAdapters = map[string]networkAdapter{
 			"Default": {EndpointID: o.EndpointID, MACAddress: o.MACAddress},
 		}
+	}
+	if len(o.Shares) > 0 {
+		smb := &virtualSmb{Shares: make([]virtualSmbShare, 0, len(o.Shares))}
+		for _, share := range o.Shares {
+			smb.Shares = append(smb.Shares, virtualSmbShare{
+				Name:    share.Tag,
+				Path:    share.HostPath,
+				Options: &virtualSmbShareOptions{ReadOnly: share.ReadOnly},
+			})
+		}
+		cfg.VirtualMachine.Devices.VirtualSmb = smb
 	}
 	return cfg
 }

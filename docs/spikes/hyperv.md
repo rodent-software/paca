@@ -301,10 +301,17 @@ The HCS/HvSocket spike has been replaced by the product path under
   configures the guest NIC through the agent, stores the address for
   `paca ip`, and cleans endpoints/network on stop/rm/gc. Internet HTTP/HTTPS,
   DNS and a firewall-allowed host service were verified from a guest.
+- `--share <host>[:<tag>][:<guest-path>][:ro]` on `paca run`/`paca create`
+  exports local host directories through HCS `Devices.VirtualSmb`; a helper
+  sent over HvSocket initializes the guest's VSMB redirector and maps each
+  share with Bindflt onto `C:\workspace` (first share) or an explicit drive
+  path. Read-only is enforced by VSMB, host edits are visible live, and guest
+  writes appear on the host. No host SMB share, firewall rule, or path exposure
+  is needed; shares are not pool-eligible and cleanup leaves no host state.
 - `paca create --pool`, `paca pool fill/status/drain` and `paca capabilities`
   implement a pre-booted warm pool; warmed claim to first output measured
   365–513 ms across three smoke samples on `rodent-2`.
-- Not implemented yet: host shares, snapshots, step-level caching, and vTPM
-  state-file preparation. `paca cp` uses the agent and the guest's built-in
-  `tar.exe`; it does not expose host paths to the guest. See
+- Not implemented yet: snapshots, step-level caching, and vTPM state-file
+  preparation. `paca cp` uses the agent and the guest's built-in `tar.exe`; it
+  does not expose host paths to the guest unless `--share` is given. See
   [../windows.md](../windows.md) for the base-image and builder runbook.

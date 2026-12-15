@@ -793,33 +793,134 @@ func vmhostCommand(args []string) error {
 }
 
 func parseShare(value string, index int) (run.Share, error) {
-	parts := strings.Split(value, ":")
+	if value == "" {
+		return run.Share{}, errors.New("share value is empty")
+	}
 	readOnly := false
-	if len(parts) > 1 && parts[len(parts)-1] == "ro" {
+	if strings.HasSuffix(strings.ToLower(value), ":ro") {
 		readOnly = true
-		parts = parts[:len(parts)-1]
+		value = value[:len(value)-3]
 	}
-	if len(parts) == 0 || !filepath.IsAbs(parts[0]) {
-		return run.Share{}, fmt.Errorf("share path must be absolute: %s", value)
+	if len(value) < 3 || !isWindowsDriveLetter(value[0]) || value[1] != ':' || (value[2] != '\\' && value[2] != '/') {
+		return run.Share{}, fmt.Errorf("share host path must be an absolute Windows path such as C:\\dir: %s", value)
 	}
-	host := parts[0]
+	host := value
+	rest := ""
+	if colon := strings.IndexByte(value[2:], ':'); colon >= 0 {
+		host = value[:2+colon]
+		rest = value[2+colon+1:]
+	}
+	host = filepath.Clean(host)
 	info, err := os.Stat(host)
 	if err != nil || !info.IsDir() {
 		return run.Share{}, fmt.Errorf("share path is not a directory: %s", host)
 	}
+	fields := make([]string, 0, 3)
+	for rest != "" {
+		colon := strings.IndexByte(rest, ':')
+		if colon < 0 {
+			fields = append(fields, rest)
+			break
+		}
+		field, remaining := rest[:colon], rest[colon+1:]
+		if len(field) == 1 && isWindowsDriveLetter(field[0]) && len(remaining) > 0 && (remaining[0] == '\\' || remaining[0] == '/') {
+			next := strings.IndexByte(remaining, ':')
+			if next < 0 {
+				fields = append(fields, field+":"+remaining)
+				rest = ""
+			} else {
+				fields = append(fields, field+":"+remaining[:next])
+				rest = remaining[next+1:]
+			}
+			continue
+		}
+		fields = append(fields, field)
+		rest = remaining
+	}
 	tag := ""
-	if len(parts) > 1 {
-		tag = parts[1]
+	guestPath := ""
+	for _, field := range fields {
+		if field == "" {
+			continue
+		}
+		if looksLikeWindowsAbsolute(field) {
+			if guestPath != "" {
+				return run.Share{}, fmt.Errorf("share has more than one guest path: %s", value)
+			}
+			guestPath = field
+			continue
+		}
+		if tag != "" {
+			return run.Share{}, fmt.Errorf("share has more than one tag: %s", value)
+		}
+		tag = field
 	}
 	if tag == "" {
-		tag = filepath.Base(host)
+		tag = defaultWindowsShareTag(filepath.Base(host))
 	}
-	mount := "/mnt/" + tag
-	if index == 0 {
-		mount = "/workspace"
+	if !validWindowsShareTag(tag) {
+		return run.Share{}, fmt.Errorf("share tag %q must contain only letters, digits, '.', '_' or '-'", tag)
 	}
-	if len(parts) > 2 && strings.HasPrefix(parts[2], "/") {
-		mount = parts[2]
+	if guestPath == "" {
+		if index == 0 {
+			guestPath = "C:\\workspace"
+		} else {
+			guestPath = "C:\\paca\\" + tag
+		}
+	}
+	mount, err := cleanWindowsGuestPath(guestPath)
+	if err != nil {
+		return run.Share{}, fmt.Errorf("share %s: %w", tag, err)
 	}
 	return run.Share{HostPath: host, Tag: tag, MountPoint: mount, ReadOnly: readOnly}, nil
+}
+
+func isWindowsDriveLetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func looksLikeWindowsAbsolute(value string) bool {
+	return len(value) >= 3 && isWindowsDriveLetter(value[0]) && value[1] == ':' && (value[2] == '\\' || value[2] == '/')
+}
+
+func defaultWindowsShareTag(value string) string {
+	var b strings.Builder
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-.")
+	if out == "" {
+		return "share"
+	}
+	return out
+}
+
+func validWindowsShareTag(value string) bool {
+	if value == "" || value == "." || value == ".." || len(value) > 64 {
+		return false
+	}
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func cleanWindowsGuestPath(value string) (string, error) {
+	if !looksLikeWindowsAbsolute(value) {
+		return "", fmt.Errorf("guest mount path must be an absolute drive path such as C:\\workspace: %s", value)
+	}
+	cleaned := filepath.Clean(value)
+	if len(cleaned) <= 3 {
+		return "", fmt.Errorf("guest mount path must not be a drive root: %s", value)
+	}
+	return strings.ToUpper(cleaned[:1]) + cleaned[1:], nil
 }

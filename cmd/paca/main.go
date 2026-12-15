@@ -124,6 +124,7 @@ Usage:
              [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--user <user>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]...
+             [--share <host>[:<tag>][:<guest-path>][:ro]]...
              [--boot-timeout <seconds>]
              [--timeout <seconds>] [--keep]
              [-- <command>]

@@ -4,6 +4,8 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +31,7 @@ func TestCreateRejectsUnsupportedFlagsBeforeBoot(t *testing.T) {
 	if _, err := Create(homeDir, "missing", CreateOptions{Network: "bridge"}); err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("Create network = %v", err)
 	}
-	if _, err := Create(homeDir, "missing", CreateOptions{Shares: []run.Share{{HostPath: `C:\tmp`, Tag: "x"}}}); err == nil || !strings.Contains(err.Error(), "shares") {
+	if _, err := Create(homeDir, "missing", CreateOptions{Shares: []run.Share{{HostPath: `C:\does-not-exist`, Tag: "x"}}}); err == nil || !strings.Contains(err.Error(), "share path") {
 		t.Fatalf("Create shares = %v", err)
 	}
 	if _, err := Create(homeDir, "missing", CreateOptions{Kernel: "/kernel"}); err == nil || !strings.Contains(err.Error(), "Linux VMM") {
@@ -112,12 +114,115 @@ func TestValidateWindowsNetwork(t *testing.T) {
 	}
 }
 
+func TestValidateWindowsShares(t *testing.T) {
+	host := t.TempDir()
+	second := filepath.Join(host, "second")
+	if err := os.Mkdir(second, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shares, err := validateWindowsShares([]run.Share{
+		{HostPath: host},
+		{HostPath: second, Tag: "second", MountPoint: `C:\paca\custom`, ReadOnly: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shares) != 2 {
+		t.Fatalf("shares = %+v", shares)
+	}
+	if shares[0].Tag != sanitizeWindowsShareTag(filepath.Base(host)) || shares[0].MountPoint != `C:\workspace` || shares[0].ReadOnly {
+		t.Fatalf("first share = %+v", shares[0])
+	}
+	if shares[1].Tag != "second" || shares[1].MountPoint != `C:\paca\custom` || !shares[1].ReadOnly {
+		t.Fatalf("second share = %+v", shares[1])
+	}
+	defaultSecond, err := validateWindowsShares([]run.Share{{HostPath: host}, {HostPath: second, Tag: "second"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultSecond[1].MountPoint != `C:\paca\second` {
+		t.Fatalf("second default mount = %q", defaultSecond[1].MountPoint)
+	}
+	for name, input := range map[string][]run.Share{
+		"relative host":       {{HostPath: `relative\dir`}},
+		"missing host":        {{HostPath: filepath.Join(host, "missing")}},
+		"root mount":          {{HostPath: host, MountPoint: `C:\`}},
+		"relative mount":      {{HostPath: host, MountPoint: `workspace`}},
+		"invalid tag":         {{HostPath: host, Tag: "bad/tag"}},
+		"duplicate host tags": {{HostPath: host}, {HostPath: second, Tag: sanitizeWindowsShareTag(filepath.Base(host))}},
+		"duplicate mounts":    {{HostPath: host, Tag: "one", MountPoint: `C:\same`}, {HostPath: second, Tag: "two", MountPoint: `C:\same`}},
+	} {
+		if _, err := validateWindowsShares(input); err == nil {
+			t.Fatalf("validateWindowsShares accepted %s: %+v", name, input)
+		}
+	}
+}
+
+func TestWindowsGuestSharesScriptHidesHostPaths(t *testing.T) {
+	script, err := windowsGuestSharesScript([]run.Share{{
+		HostPath: `C:\secret-host-path`, Tag: "work", MountPoint: `C:\workspace`, ReadOnly: true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(script, `C:\secret-host-path`) {
+		t.Fatalf("share script leaked host path")
+	}
+	for _, want := range []string{"PacaVsmb", "BfSetupFilter", "LanmanWorkstation", "must be empty"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("share script missing %q", want)
+		}
+	}
+	encoded, err := base64.StdEncoding.DecodeString(shareScriptBase64ForTest(script))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var specs []windowsGuestShareSpec
+	if err := json.Unmarshal(encoded, &specs); err != nil {
+		t.Fatal(err)
+	}
+	if len(specs) != 1 || specs[0].Tag != "work" || specs[0].MountPath != `C:\workspace` || !specs[0].ReadOnly {
+		t.Fatalf("share specs = %+v", specs)
+	}
+}
+
+func shareScriptBase64ForTest(script string) string {
+	const marker = "FromBase64String('"
+	start := strings.Index(script, marker)
+	if start < 0 {
+		return ""
+	}
+	start += len(marker)
+	end := strings.IndexByte(script[start:], '\'')
+	if end < 0 {
+		return ""
+	}
+	return script[start : start+end]
+}
+
+func TestPoolEligibleRejectsWindowsShares(t *testing.T) {
+	if poolEligible(CreateOptions{Network: "none", Shares: []run.Share{{HostPath: `C:\tmp`, Tag: "x"}}}) {
+		t.Fatal("shares must not be pool-eligible")
+	}
+}
+
 func TestWindowsGuestNetworkScript(t *testing.T) {
 	script := windowsGuestNetworkScript("192.168.42.2", "192.168.42.1", 24)
 	for _, want := range []string{"$ip = '192.168.42.2'", "$prefix = 24", "$gateway = '192.168.42.1'", "New-NetIPAddress"} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("script missing %q:\n%s", want, script)
 		}
+	}
+}
+
+func TestRunRejectsInvalidShareBeforeBoot(t *testing.T) {
+	homeDir := t.TempDir()
+	_, err := Run(context.Background(), homeDir, "missing", RunOptions{Shares: []run.Share{{HostPath: `C:\\does-not-exist`, Tag: "x"}}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "share path") {
+		t.Fatalf("Run share error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected share run created runs directory: %v", statErr)
 	}
 }
 
