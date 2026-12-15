@@ -5,6 +5,7 @@ go 1.26.0
 toolchain go1.27.5
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8
 	github.com/vishvananda/netlink v1.3.1
 	golang.org/x/sys v0.50.0
@@ -14,7 +15,6 @@ require (
 require github.com/vishvananda/netns v0.0.5 // indirect
 
 require (
-	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/apparentlymart/go-cidr v1.1.1 // indirect
 	github.com/containers/gvisor-tap-vsock v0.8.9
 	github.com/google/btree v1.1.2 // indirect

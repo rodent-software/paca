@@ -1,16 +1,19 @@
 # Hyper-V over HCS (S3 spike)
 
-Status: **not run here**. This host is not Windows; the spike needs a Windows 11
-Pro/Server host with Hyper-V enabled, an elevated account and the Go toolchain
-that builds `paca.exe`.
+Status: **passes on `rodent-2`** (Windows 11 Pro 10.0.26300, 20 logical
+processors, 32 GiB RAM) as of 2026-12-14. The prepared base is a manually built
+Windows 11 Enterprise Evaluation 26100.1742 x64 VHDX at
+`C:\paca-spike\base.vhdx` with `spike-hyperv-guest.exe` installed as an auto
+service; it boots through HCS with no network adapter and answers an HvSocket
+ping from a non-elevated `Hyper-V Administrators` host process.
 
 This runbook replaces the earlier PowerShell/WMI plan. The Windows driver creates
 VMs through the Host Compute System (HCS) API and reaches the guest over
 HvSocket. HCS is the local VM API behind WSL, Windows Sandbox and containers, so
 the spike exercises the product path instead of a throwaway PowerShell one.
 
-Do not treat this document as evidence that HvSocket works for HCS VMs. That is
-the open question the spike must answer before the Windows driver is written.
+This spike proves the HCS + HvSocket transport gate. It does not implement the
+Paca Windows driver; that remains issue #70.
 
 ## Prerequisites
 
@@ -18,11 +21,11 @@ the open question the spike must answer before the Windows driver is written.
   API starts at Windows 10 version 1809 and Windows Server 2019.
 - Hyper-V enabled, with the `vmcompute` service running. The Hyper-V PowerShell
   module is only needed for the host probe.
-- An elevated shell, or an account that can create HCS compute systems. Whether
-  Hyper-V Administrators is enough is one of the things to measure.
-- A sysprepped Windows 11 VHDX that boots to a guest and has `paca-agent.exe`
-  installed as a service. It does not need to be a Paca image yet. BitLocker must
-  be off: HCS creates an ephemeral vTPM, so a sealed volume would not unlock.
+- An elevated shell, or an account in `Hyper-V Administrators` (sufficient for
+  HCS on build 26300; see decision 6 below).
+- A manually prepared Windows 11 VHDX that boots to a guest and has
+  `spike-hyperv-guest.exe` installed as an auto-start service. It does not need
+  to be a Paca image yet. BitLocker must be off.
 - Enough memory and disk for one Windows guest plus its differencing disk.
 
 ## Host probe
@@ -43,18 +46,29 @@ endpoint IDs rather than switch names.
 
 ## Spike harness
 
-`spike/hyperv` is the Windows host half. It is not written yet; it lands with
-the HCS binding, and the checks below are what it must do. The guest half is a
-minimal console listener on the same service GUID, because `paca-agent.exe`
-does not listen on HvSocket yet and the spike does not need exec or copy to
-answer the transport question.
+`spike/hyperv` is the Windows host half. `spike/hyperv/guest` is the guest half,
+a minimal listener on the same service GUID that answers `ping` with `pong` and
+can run in a console or as a Windows service. It is not `paca-agent.exe`; the
+spike does not need exec or copy to answer the transport question.
 
-The harness must:
+Build both on Windows:
 
-1. Create a differencing VHDX whose parent is the prepared base, using the VHD
-   API, and attach it as SCSI disk 0.
-2. Create and start a compute system from a document shaped like this, then read
-   `RuntimeId` from `HcsGetComputeSystemProperties`:
+```powershell
+go build -o .build\spike-hyperv.exe ./spike/hyperv
+go build -o .build\spike-hyperv-guest.exe ./spike/hyperv/guest
+```
+
+The default service GUID is `b7f4b2d1-6a3c-4e8f-9d2a-1c5e7f9a0b3d`. Put the
+guest executable in the prepared VHDX and start it (or install it with
+`sc.exe create paca-hvspike-guest binPath= C:\paca-spike\spike-hyperv-guest.exe`)
+before running the host harness.
+
+The harness:
+
+1. Creates a differencing VHDX whose parent is the prepared base, using the VHD
+   API, and attaches it as SCSI disk 0.
+2. Creates and starts a compute system from a document shaped like this, then
+   reads `RuntimeId` from `HcsGetComputeSystemProperties`:
 
 ```json
 {
@@ -92,30 +106,56 @@ The harness must:
         "HvSocketConfig": {
           "ServiceTable": {
             "<paca-service-guid>": {
-              "BindSecurityDescriptor": "D:P(A;;FA;;;SY)(A;;FA;;;BA)",
-              "ConnectSecurityDescriptor": "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+              "BindSecurityDescriptor": "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;S-1-5-32-578)",
+              "ConnectSecurityDescriptor": "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;S-1-5-32-578)"
             }
           }
         }
       }
-    },
-    "SecuritySettings": { "EnableTpm": true }
+    }
   }
 }
 ```
 
 3. Connect a host socket to `{RuntimeId, <paca-service-guid>}` and exchange a
    ping with the guest listener.
-4. Terminate, close the handle, and check that the VM, child disk and HCS entry
-   are gone.
+4. Terminates, closes the handle, and checks that the VM, child disk and HCS
+   entry are gone.
+
+Typical runs from a shell in `Hyper-V Administrators` (an elevated shell also
+works):
+
+```powershell
+# Host probe only (does not boot or need a base VHDX)
+.build\spike-hyperv.exe -probe-only
+
+# Three fresh Gen2 boots with Secure Boot
+.build\spike-hyperv.exe -base C:\paca-spike\base.vhdx -work C:\paca-spike\run -samples 3 -json
+
+# Killed-host test: start and block, kill the process, then reconcile leftovers
+.build\spike-hyperv.exe -base C:\paca-spike\base.vhdx -abandon
+.build\spike-hyperv.exe -cleanup-only
+```
+
+By default the harness reconciles any compute systems whose `Owner` is
+`paca-spike` before each run. `-cleanup-only` runs that enumeration-and-release
+loop, verifies nothing owned by `paca-spike` remains and removes the work
+directory. `-keep` leaves the differencing disk behind for inspection.
 
 The Secure Boot template GUID is the "Microsoft Windows" template from
 `Get-VMHost | Select-Object SecureBootTemplates`; use the one the image requires,
-or set `ApplySecureBootTemplate` to `Skip` and record that choice. The
-`SecuritySettings` and VM `HvSocket` fields are not in the public Windows 11
-21H2 schema JSON; `hcsshim`'s generated schema carries both. If HCS rejects
-either field on the target build, record the build and drop the field rather
-than guessing.
+or set `ApplySecureBootTemplate` to `Skip` and record that choice. The VM
+`HvSocket` field works on Windows 11 build 26300.
+
+`SecuritySettings.EnableTpm` is not rejected by the build; it needs a
+`GuestState` pair (`vm.vmgs` + `vm.vmrs`) and `IsolationType: "GuestStateOnly"`.
+Without those files HCS create fails with Hyper-V-Worker event 3040 and
+`0x80070002` (file not found). The harness supports `-tpm=true`, but creating
+the empty state files through `computecore.dll`'s `HcsCreateEmptyGuestStateFile`
+and `HcsCreateEmptyRuntimeStateFile` returns `Access denied` from a
+Medium-integrity Hyper-V Administrators token; run it elevated or pre-create
+the state files. The base image installs and boots with Hyper-V's vTPM and
+Secure Boot enabled, and also boots after losing that vTPM.
 
 HvSocket needs the guest to listen on the same service GUID; the harness is only
 the host half. HCS does not need the host registry key that a full Hyper-V VM
@@ -139,24 +179,78 @@ Kill the harness, then have the next run enumerate with
 Remove-Item -Recurse -Force C:\paca-spike\run -ErrorAction SilentlyContinue
 ```
 
-That enumeration-and-release loop is what `Reconcile` uses in the driver; the
-spike should prove it before the driver depends on it.
+A killed host process leaves the child disk and work directory behind;
+`ShouldTerminateOnLastHandleClosed` removes the VM/HCS entry automatically, and
+`-cleanup-only` reconciles any remaining HCS entries and removes the work
+directory. That enumeration-and-release loop is what `Reconcile` uses in the
+driver; `.build\spike-hyperv.exe -cleanup-only` runs the same loop in the spike.
 
-## Decisions the spike must settle
+## Results
+
+Run on 2026-12-14 on `rodent-2` (Windows 11 Pro 10.0.26300; 20 logical
+processors, 32 GiB RAM; HCS accessed from a Medium-integrity
+`Hyper-V Administrators` SSH token, `elevated=false`).
+
+Prepared base image: Windows 11 Enterprise Evaluation 26100.1742 x64 installed
+from the official evaluation ISO (SHA-256
+`755a90d43e826a74b9e1932a34788b898e028272439b777e5593dee8d53622ae`) into an
+80 GiB dynamic VHDX with Secure Boot and vTPM enabled; first logon installed
+`spike-hyperv-guest.exe` as the auto-start `paca-hvspike-guest` service, then
+shut down.
+
+| Check | Result |
+| --- | --- |
+| Prepared VHDX boots as Gen2 HCS VM with no network adapter | yes; guest had no active network adapter (only pseudo/not-present entries) |
+| Guest listener on stable `AF_HYPERV` service GUID accepts host HvSocket ping | yes, 5/5 runs; `ping` -> `pong` |
+| Differencing VHDX + Gen2 VM boots reliably | yes, 5/5 runs; `New-VHD -Differencing` diagnostic VM also booted |
+| Secure Boot / vTPM | Secure Boot `MicrosoftWindows` template works; Hyper-V vTPM works for install; HCS `EnableTpm` needs `GuestState` vmgs/vmrs + `GuestStateOnly` (missing files -> 0x80070002; creating files needs elevation); image boots without vTPM |
+| Cleanup after each run | 5/5 verified: no HCS compute system, child disk or Hyper-V VM left; no `Virtualization\ComputeSystems` registry key |
+| Killed host process | with `ShouldTerminateOnLastHandleClosed`, VM/HCS entry vanished; child disk + work dir remained until `-cleanup-only` removed them |
+| Cold boot to guest ping | p50 **30.45 s**, p95 **30.47 s** (samples 30.421, 30.432, 30.450, 30.467, 30.474 s) |
+| Ping round trip | 0.6-13.7 ms (mostly ~0.8-2.8 ms) |
+| Terminate + cleanup | p50 **0.592 s**, p95 **0.645 s** |
+
+Accepted HCS document fields on build 26300: `SchemaVersion` 2.4, `Uefi`
+`ApplySecureBootTemplate`/`SecureBootTemplateId`, `ComputeTopology`, `Scsi`
+attachments, and `Devices.HvSocket.HvSocketConfig.ServiceTable`. For vTPM,
+`GuestState` (`GuestStateFilePath`/`RuntimeStateFilePath`) plus
+`SecuritySettings.EnableTpm` and `SecuritySettings.Isolation.IsolationType =
+"GuestStateOnly"` are required. Missing state files produced worker event 3040 /
+`0x80070002`. `HcsCreateEmptyGuestStateFile` and
+`HcsCreateEmptyRuntimeStateFile` live in `computecore.dll`, not `vmcompute.dll`,
+and return `Access denied` at Medium integrity. With copied Hyper-V state files
+create succeeded but start failed `0x8007139F`; prepared empty state files need
+an elevated session. This matches the independent `hcsctl#108` finding on build
+26200.
+
+## Decisions the spike settled
 
 1. Does a Windows 11 guest with no network adapter accept an HvSocket connection
-   from the host when the VM is created by HCS?
-2. What service GUID and bind/connect security descriptors work, and is the
-   per-VM `ServiceTable` sufficient without the host's
-   `GuestCommunicationServices` registry entry?
-3. Do a differencing VHDX and a Gen2 HCS VM with Secure Boot and an ephemeral
-   vTPM boot reliably, and does the guest boot after losing its first vTPM?
-4. How long is cold boot to a guest ping?
+   from the host when created by HCS? **Yes.**
+2. What service GUID and descriptors work, and is per-VM `ServiceTable` enough
+   without a host registry entry? Service GUID
+   `b7f4b2d1-6a3c-4e8f-9d2a-1c5e7f9a0b3d`; descriptor
+   `D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;S-1-5-32-578)`. Per-VM `ServiceTable`
+   was sufficient; no host `GuestCommunicationServices` registry entry was
+   added. The extra `S-1-5-32-578` ACE is needed when the host process is a
+   non-elevated Hyper-V Administrator rather than an elevated Administrator.
+3. Do a differencing VHDX and Gen2 HCS VM boot reliably, and does the guest
+   boot after losing its first vTPM? **Yes** to both. Secure Boot works, and the
+   guest boots without vTPM. HCS vTPM needs prepared `GuestState` vmgs/vmrs plus
+   `GuestStateOnly`; creating those empty files from a Medium-IL Hyper-V Admin
+   token is denied, so the full HCS-vTPM boot was not completed non-elevated.
+4. How long is cold boot to a guest ping? **p50 30.45 s, p95 30.47 s** over five
+   fresh boots.
 5. Does closing the last handle terminate the VM, and what does a killed host
-   process leave behind (VM, child disk, HCS entry)?
-6. Does HCS require elevation beyond Hyper-V Administrators?
-7. Which HCS fields does the target Windows build accept, and which exist only
-   in the newer generated schema?
+   process leave behind? **Yes**, the HCS entry/VM terminates; a killed process
+   left the child disk and work directory behind, removed by `-cleanup-only`.
+6. Does HCS require elevation beyond Hyper-V Administrators? **No** on build
+   26300; a Medium-integrity token in `Hyper-V Administrators` can enumerate,
+   create, start, query, terminate and clean up HCS VMs. Host-side VHDX mounting
+   still requires full elevation.
+7. Which HCS fields does build 26300 accept? See the accepted list above;
+   `SecuritySettings.EnableTpm` needs `GuestState` files and `GuestStateOnly`
+   and is omitted by default.
 
 ## What this does not prove
 
