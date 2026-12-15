@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: productize Linux image building"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T21:45:32Z
 labels:
