@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package runtime
 
 // This file is the Linux-guest path shared by the KVM and VZ backends. The
@@ -8,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,36 +26,6 @@ import (
 	"rodent.software/paca/internal/protocol"
 	"rodent.software/paca/internal/run"
 )
-
-// RunOptions are the flags accepted by `paca run` for a Linux guest.
-type RunOptions struct {
-	Name            string
-	Kernel          string
-	Initramfs       string
-	CloudHypervisor string
-	VirtioFSD       string
-	AgentPath       string
-	CPUCount        int
-	MemoryMiB       int
-	User            string
-	Cwd             string
-	Env             []string
-	Timeout         time.Duration
-	BootTimeout     time.Duration
-	Keep            bool
-	Timing          bool
-	RootfsMode      string // "memory" (tmpfs overlay), "disk" (ext4 upper) or "copy"
-	Network         string // "none" (default) or "nat"
-	Publish         []string
-	Stdout          io.Writer
-	Stderr          io.Writer
-	Log             func(string)
-}
-
-// ExitError reports a non-zero guest status without an infrastructure error.
-type ExitError struct{ Status int32 }
-
-func (e ExitError) Error() string { return fmt.Sprintf("command exited with status %d", e.Status) }
 
 // Run boots a Linux Paca image and runs one command. A non-zero guest status is
 // returned as ExitError; the caller decides whether to print it.

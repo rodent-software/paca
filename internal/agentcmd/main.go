@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 
@@ -15,28 +16,56 @@ import (
 )
 
 func Main() {
-	port := flag.Uint("port", protocol.DefaultPort, "vsock port to listen on")
+	port := flag.Uint("port", protocol.DefaultPort, "agent port (vsock port; ignored on Windows HvSocket)")
 	once := flag.Bool("once", false, "serve one connection and exit")
 	flag.Parse()
 
-	adapter := agent.NewAdapter()
-	listener, err := agent.Listen(uint32(*port))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "paca-agent:", err)
-		os.Exit(1)
+	if handled, err := maybeRunService(uint32(*port), *once); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "paca-agent service:", err)
+			os.Exit(1)
+		}
+		return
 	}
-	defer listener.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	logger := log.New(os.Stderr, "paca-agent: ", 0)
-	logger.Printf("listening on vsock port %d", *port)
-	server := &agent.Server{
-		Adapter: adapter,
-		Logger:  logger,
-	}
-	if err := server.ListenAndServe(ctx, listener, *once); err != nil && !errors.Is(err, context.Canceled) {
+	if err := serve(ctx, uint32(*port), *once, logger); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "paca-agent:", err)
 		os.Exit(1)
 	}
+}
+
+func listenForService(port uint32) (net.Listener, error) {
+	return agent.Listen(port)
+}
+
+func serve(ctx context.Context, port uint32, once bool, logger *log.Logger) error {
+	listener, err := agent.Listen(port)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	return serveListener(ctx, listener, once, logger)
+}
+
+func serveListener(ctx context.Context, listener net.Listener, once bool, logger *log.Logger) error {
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = listener.Close()
+		case <-done:
+		}
+	}()
+
+	logger.Printf("listening on %s", listener.Addr())
+	server := &agent.Server{
+		Adapter: agent.NewAdapter(),
+		Logger:  logger,
+	}
+	return server.ListenAndServe(ctx, listener, once)
 }

@@ -268,3 +268,24 @@ is a decision to take explicitly rather than silently.
 The earlier Hyper-V WMI/PowerShell lifecycle remains an option behind the same
 driver interface if HCS itself fails. It is not the first implementation because
 it puts command strings and `Get-VM` parsing on the runtime path.
+
+## Product runtime
+
+The HCS/HvSocket spike has been replaced by the product path under
+`internal/hypervisor/hcs` and `internal/hvsocket`:
+
+- `paca-agent.exe` listens on the stable HvSocket service GUID and runs as
+  Windows service `paca-agent`.
+- `paca run`, `create`, `exec`, `cp`, `stop`, `rm`, `ps` and `gc` work
+  for Windows VHDX images once the guest has `paca-agent.exe` installed as that
+  service and `agent.json` has been written with
+  `paca image prepare <image>`. The prepared base is imported with
+  `paca image import <name> --os windows --arch amd64 --disk base.vhdx`.
+- The runtime creates a per-run differencing VHDX, boots it as a Gen2 HCS VM
+  with Secure Boot and no network adapter, connects over HvSocket, and removes
+  the run directory on cleanup. Killing the VM host process terminates the HCS
+  compute system through `ShouldTerminateOnLastHandleClosed`; `paca gc` removes
+  the orphaned run directory.
+- Not implemented yet: networking/`--publish`, shares, snapshots/warm pool,
+  image commit, and the Windows Pacafile builder. `paca cp` uses the agent and
+  the guest's built-in `tar.exe`; it does not expose host paths to the guest.

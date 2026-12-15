@@ -1,0 +1,1215 @@
+//go:build windows
+
+// Package runtime implements Paca's Windows guest runtime on Hyper-V/HCS.
+package runtime
+
+import (
+	"archive/tar"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/Microsoft/go-winio/vhd"
+	"golang.org/x/sys/windows"
+
+	"rodent.software/paca/internal/control"
+	"rodent.software/paca/internal/guest"
+	"rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/hypervisor"
+	"rodent.software/paca/internal/hypervisor/hcs"
+	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/protocol"
+	"rodent.software/paca/internal/run"
+)
+
+const windowsDiskBlockMiB = 32
+
+// CreateOptions are the flags accepted by `paca create` on Windows.
+type CreateOptions struct {
+	Name            string
+	Network         string
+	BootTimeout     time.Duration
+	MemoryMiB       int
+	CPUCount        int
+	Shares          []run.Share
+	Publish         []string
+	Kernel          string
+	Initramfs       string
+	CloudHypervisor string
+	VirtioFSD       string
+	AgentPath       string
+	RootfsMode      string
+}
+
+// ExecOptions are the flags accepted by `paca exec` on Windows.
+type ExecOptions struct {
+	Command  []string
+	Cwd      string
+	User     string
+	Env      []string
+	Timeout  time.Duration
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	OnSignal func(func(int32) error)
+}
+
+func (o ExecOptions) Environment() map[string]string {
+	if len(o.Env) == 0 {
+		return nil
+	}
+	values := make(map[string]string, len(o.Env))
+	for _, entry := range o.Env {
+		if index := strings.IndexByte(entry, '='); index >= 0 {
+			values[entry[:index]] = entry[index+1:]
+		}
+	}
+	return values
+}
+
+// Run boots a Windows VHDX image on Hyper-V/HCS and runs one command through
+// the HvSocket agent. It is the one-shot `paca run` path.
+func Run(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
+	if options.Stdout == nil {
+		options.Stdout = os.Stdout
+	}
+	if options.Stderr == nil {
+		options.Stderr = os.Stderr
+	}
+	if options.Log == nil {
+		options.Log = func(string) {}
+	}
+	if options.RootfsMode != "" {
+		return 0, errors.New("--rootfs is only valid for Linux rootfs images")
+	}
+	if options.Kernel != "" || options.Initramfs != "" || options.CloudHypervisor != "" || options.VirtioFSD != "" {
+		return 0, errors.New("Linux VMM options are not valid for Windows guests")
+	}
+	if options.Network == "" {
+		options.Network = "none"
+	}
+	if options.Network != "none" {
+		return 0, fmt.Errorf("network %q is not supported for Windows guests yet; use none", options.Network)
+	}
+	if len(options.Publish) != 0 {
+		return 0, errors.New("--publish is not supported for Windows guests yet")
+	}
+	if options.User != "" {
+		return 0, errors.New("guest user selection is not implemented on Windows yet")
+	}
+	if options.BootTimeout <= 0 {
+		options.BootTimeout = 180 * time.Second
+	}
+	if options.Timeout <= 0 {
+		options.Timeout = 24 * time.Hour
+	}
+
+	if target == "" {
+		return 0, errors.New("image reference is required")
+	}
+	img, err := ensureWindowsImage(homeDir, target)
+	if err != nil {
+		return 0, err
+	}
+	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
+	name := options.Name
+	if name == "" {
+		name = "run-" + windowsRandomSuffix()
+	}
+	if !run.ValidName(name) {
+		return 0, fmt.Errorf("invalid run name %q", name)
+	}
+	runsDir := home.Runs(homeDir)
+	if err := os.MkdirAll(runsDir, 0o755); err != nil {
+		return 0, err
+	}
+	runDir := home.RunDir(homeDir, name)
+	if _, err := os.Stat(runDir); err == nil {
+		return 0, fmt.Errorf("run %q already exists", name)
+	}
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return 0, err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup && !options.Keep {
+			_ = os.RemoveAll(runDir)
+		}
+	}()
+
+	disk := filepath.Join(runDir, "disk.vhdx")
+	if err := vhd.CreateDiffVhd(disk, img.DiskPath(), windowsDiskBlockMiB); err != nil {
+		return 0, fmt.Errorf("create differencing VHDX: %w", err)
+	}
+	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
+		return 0, err
+	}
+	network := options.Network
+	state := run.NewState(name, target, img.Dir, runDir, img.Agent.Port)
+	state.PID = int32(os.Getpid())
+	state.Network = &network
+	state.CPUCount = &cpu
+	state.MemoryMiB = &memoryMiB
+	if err := state.Save(); err != nil {
+		return 0, err
+	}
+
+	machine, err := hcs.NewMachine(hypervisor.Spec{
+		Directory:   runDir,
+		DiskPath:    disk,
+		CPUCount:    cpu,
+		MemoryBytes: uint64(memoryMiB) << 20,
+		Network:     "none",
+	})
+	if err != nil {
+		return 0, err
+	}
+	defer machine.Close()
+	options.Log(fmt.Sprintf("booting %s on HCS", img.Name))
+	bootStart := time.Now()
+	if err := machine.Start(ctx); err != nil {
+		return 0, err
+	}
+	defer func() { _ = machine.Stop(context.Background()) }()
+
+	conn, err := machine.AgentConn(ctx, state.AgentPort, options.BootTimeout)
+	if err != nil {
+		return 0, fmt.Errorf("guest agent: %w", err)
+	}
+	client, err := guest.Connect(conn, 10*time.Second)
+	if err != nil {
+		return 0, fmt.Errorf("guest agent handshake: %w", err)
+	}
+	defer client.Close()
+	go func() {
+		<-ctx.Done()
+		client.Close()
+		_ = machine.Stop(context.Background())
+	}()
+	boot := time.Since(bootStart)
+
+	request := windowsExecRequest(img, options, command)
+	execStart := time.Now()
+	status, err := client.Exec(request, guest.ExecOptions{
+		Timeout:  options.Timeout,
+		OnStdout: func(data []byte) { _, _ = options.Stdout.Write(data) },
+		OnStderr: func(data []byte) { _, _ = options.Stderr.Write(data) },
+	})
+	if err != nil {
+		return 0, fmt.Errorf("exec: %w", err)
+	}
+	if options.Timing {
+		options.Log(fmt.Sprintf("boot %d ms, exec %d ms", boot.Milliseconds(), time.Since(execStart).Milliseconds()))
+	}
+	cleanup = !options.Keep
+	return status, nil
+}
+
+func ensureWindowsImage(homeDir, target string) (image.Image, error) {
+	img, err := image.Load(home.ImageDir(homeDir, target))
+	if err != nil {
+		return image.Image{}, fmt.Errorf("image %q is not local; import or build it first: %w", target, err)
+	}
+	if img.Config.OS != "windows" {
+		return image.Image{}, fmt.Errorf("image %s is %s/%s; this Windows host requires a windows/amd64 disk image",
+			img.Name, img.Config.OS, img.Config.Arch)
+	}
+	if img.Config.Arch == "" || img.Config.Arch != runtime.GOARCH {
+		return image.Image{}, fmt.Errorf("image %s is windows/%s; this host can run windows/%s",
+			img.Name, img.Config.Arch, runtime.GOARCH)
+	}
+	if img.Config.Boot != "" && img.Config.Boot != "disk" {
+		return image.Image{}, fmt.Errorf("image %s has boot %q; Windows guests require boot disk", img.Name, img.Config.Boot)
+	}
+	if img.Config.DiskFormat != "vhdx" && img.Config.DiskFormat != "" {
+		return image.Image{}, fmt.Errorf("image %s has disk format %q; Windows guests require vhdx", img.Name, img.Config.DiskFormat)
+	}
+	if _, err := os.Stat(img.DiskPath()); err != nil {
+		return image.Image{}, fmt.Errorf("image %s disk %s: %w", img.Name, img.DiskPath(), err)
+	}
+	if img.Agent == nil {
+		return image.Image{}, fmt.Errorf("image %s has no prepared agent marker; install paca-agent.exe as service paca-agent and mark the image", img.Name)
+	}
+	if img.Agent.GuestOS != "" && img.Agent.GuestOS != "windows" {
+		return image.Image{}, fmt.Errorf("image %s agent marker is for %s, not windows", img.Name, img.Agent.GuestOS)
+	}
+	return img, nil
+}
+
+func windowsResources(img image.Image, requestedCPU, requestedMemory int) (int, int) {
+	cpu := img.Config.CPUCount
+	if requestedCPU > 0 {
+		cpu = requestedCPU
+	}
+	if cpu <= 0 {
+		cpu = 2
+	}
+	memory := int(img.Config.MemorySize >> 20)
+	if requestedMemory > 0 {
+		memory = requestedMemory
+	}
+	if memory <= 0 {
+		memory = 4096
+	}
+	return cpu, memory
+}
+
+func copyWindowsImageMetadata(source, destination string) error {
+	for _, name := range []string{"config.json", "agent.json", "manifest.json", "source.json"} {
+		data, err := os.ReadFile(filepath.Join(source, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(destination, name), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func windowsExecRequest(img image.Image, options RunOptions, command []string) protocol.ExecRequest {
+	if len(command) == 0 && img.Config.Process != nil {
+		command = append(command, img.Config.Process.Entrypoint...)
+		command = append(command, img.Config.Process.Cmd...)
+	}
+	if len(command) == 0 {
+		command = []string{"cmd.exe", "/c", "ver"}
+	}
+	request := protocol.ExecRequest{Command: command, User: options.User, Cwd: options.Cwd}
+	if img.Config.Process != nil {
+		if request.Cwd == "" {
+			request.Cwd = img.Config.Process.WorkingDir
+		}
+		request.Environment = windowsParseEnv(img.Config.Process.Env)
+	}
+	if request.Environment == nil {
+		request.Environment = map[string]string{}
+	}
+	for key, value := range windowsParseEnv(options.Env) {
+		request.Environment[key] = value
+	}
+	return request
+}
+
+func windowsParseEnv(values []string) map[string]string {
+	if len(values) == 0 {
+		return nil
+	}
+	env := make(map[string]string, len(values))
+	for _, value := range values {
+		key, val, ok := strings.Cut(value, "=")
+		if ok && key != "" {
+			env[key] = val
+		}
+	}
+	return env
+}
+
+func windowsRandomSuffix() string {
+	return strconv.FormatInt(time.Now().UnixNano()&0xffffff, 16)
+}
+
+// Create clones a prepared image, starts its HCS VM host daemon and waits for
+// the guest agent.
+func Create(homeDir, imageName string, options CreateOptions) (run.State, error) {
+	if options.RootfsMode != "" {
+		return run.State{}, errors.New("--rootfs is only valid for Linux rootfs images")
+	}
+	if options.Kernel != "" || options.Initramfs != "" || options.CloudHypervisor != "" || options.VirtioFSD != "" {
+		return run.State{}, errors.New("Linux VMM options are not valid for Windows guests")
+	}
+	if options.Network == "" || options.Network == "none" {
+		// default
+	} else {
+		return run.State{}, fmt.Errorf("network %q is not supported for Windows guests yet; use none", options.Network)
+	}
+	if len(options.Shares) != 0 {
+		return run.State{}, errors.New("shares are not implemented on Windows yet; use `paca cp` instead")
+	}
+	if len(options.Publish) != 0 {
+		return run.State{}, errors.New("--publish is not supported for Windows guests yet")
+	}
+	if options.BootTimeout <= 0 {
+		options.BootTimeout = 180 * time.Second
+	}
+	img, err := ensureWindowsImage(homeDir, imageName)
+	if err != nil {
+		return run.State{}, err
+	}
+	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
+	name := options.Name
+	if name == "" {
+		name = imageName + "-" + windowsRandomSuffix()
+	}
+	if !run.ValidName(name) {
+		return run.State{}, fmt.Errorf("invalid run name %q", name)
+	}
+	runsDir := home.Runs(homeDir)
+	if err := os.MkdirAll(runsDir, 0o755); err != nil {
+		return run.State{}, err
+	}
+	runDir := home.RunDir(homeDir, name)
+	if _, err := os.Stat(runDir); err == nil {
+		return run.State{}, fmt.Errorf("run %q already exists (use `paca rm %s` first)", name, name)
+	}
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return run.State{}, err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(runDir)
+		}
+	}()
+	disk := filepath.Join(runDir, "disk.vhdx")
+	if err := vhd.CreateDiffVhd(disk, img.DiskPath(), windowsDiskBlockMiB); err != nil {
+		return run.State{}, fmt.Errorf("create differencing VHDX: %w", err)
+	}
+	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
+		return run.State{}, err
+	}
+	network := "none"
+	state := run.NewState(name, imageName, img.Dir, runDir, img.Agent.Port)
+	state.Network = &network
+	state.CPUCount = &cpu
+	state.MemoryMiB = &memoryMiB
+	if err := state.Save(); err != nil {
+		return run.State{}, err
+	}
+	pid, err := startWindowsDaemon(runDir, options.BootTimeout)
+	if err != nil {
+		return run.State{}, err
+	}
+	state.PID = pid
+	if err := state.Save(); err != nil {
+		_ = killWindowsDaemon(pid)
+		return run.State{}, err
+	}
+	if err := waitWindowsReady(runDir, options.BootTimeout); err != nil {
+		_ = killWindowsDaemon(pid)
+		return run.State{}, err
+	}
+	cleanup = false
+	if latest, err := run.Load(runDir); err == nil {
+		state = latest
+	}
+	return state, nil
+}
+
+func startWindowsDaemon(runDir string, bootTimeout time.Duration) (int32, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return 0, err
+	}
+	logFile, err := os.OpenFile(filepath.Join(runDir, "vmhost.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	defer logFile.Close()
+	cmd := exec.Command(executable, "__vmhost", "--run-dir", runDir,
+		"--boot-timeout", strconv.Itoa(int(bootTimeout.Seconds())))
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	cmd.Stdin = nil
+	cmd.Dir = runDir
+	cmd.Env = append(os.Environ(), "PACA_HOME="+filepath.Dir(filepath.Dir(runDir)))
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS}
+	if err := cmd.Start(); err != nil {
+		return 0, err
+	}
+	go func() { _ = cmd.Wait() }()
+	return int32(cmd.Process.Pid), nil
+}
+
+func waitWindowsReady(runDir string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	readyPath := filepath.Join(runDir, run.ReadyName)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(readyPath); err == nil {
+			return nil
+		}
+		state, err := run.Load(runDir)
+		if err == nil && !state.IsAlive() {
+			return fmt.Errorf("VM host exited during boot; log (%s): %s",
+				filepath.Join(runDir, "vmhost.log"), windowsLogTail(filepath.Join(runDir, "vmhost.log"), 4000))
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return fmt.Errorf("run did not become ready within %s; log: %s",
+		timeout, windowsLogTail(filepath.Join(runDir, "vmhost.log"), 4000))
+}
+
+func windowsLogTail(path string, maxBytes int) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	if len(data) > maxBytes {
+		data = data[len(data)-maxBytes:]
+	}
+	return string(data)
+}
+
+// Daemon is the long-lived process that owns one Windows HCS VM.
+func Daemon(runDir string, bootTimeout time.Duration) error {
+	state, err := run.Load(runDir)
+	if err != nil {
+		return err
+	}
+	img, err := image.Load(runDir)
+	if err != nil {
+		return err
+	}
+	if img.Config.OS != "windows" {
+		return fmt.Errorf("image %s is %s, not windows", img.Name, img.Config.OS)
+	}
+	if state.Network != nil && *state.Network != "" && *state.Network != "none" {
+		return fmt.Errorf("network %q is not supported for Windows guests yet", *state.Network)
+	}
+	cpu := img.Config.CPUCount
+	if state.CPUCount != nil && *state.CPUCount > 0 {
+		cpu = *state.CPUCount
+	}
+	if cpu <= 0 {
+		cpu = 2
+	}
+	memoryMiB := int(img.Config.MemorySize >> 20)
+	if state.MemoryMiB != nil && *state.MemoryMiB > 0 {
+		memoryMiB = *state.MemoryMiB
+	}
+	if memoryMiB <= 0 {
+		memoryMiB = 4096
+	}
+	if bootTimeout <= 0 {
+		bootTimeout = 180 * time.Second
+	}
+
+	machine, err := hcs.NewMachine(hypervisor.Spec{
+		Directory:   runDir,
+		DiskPath:    filepath.Join(runDir, "disk.vhdx"),
+		CPUCount:    cpu,
+		MemoryBytes: uint64(memoryMiB) << 20,
+		Network:     "none",
+	})
+	if err != nil {
+		return err
+	}
+	defer machine.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stopCh := make(chan struct{})
+	var stopOnce sync.Once
+	var listenerMu sync.Mutex
+	var listener net.Listener
+	shutdown := func() {
+		stopOnce.Do(func() {
+			listenerMu.Lock()
+			current := listener
+			listenerMu.Unlock()
+			if current != nil {
+				_ = current.Close()
+			}
+			cancel()
+			_ = machine.Stop(context.Background())
+			close(stopCh)
+		})
+	}
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case <-signals:
+			shutdown()
+		case <-stopCh:
+		}
+	}()
+	defer shutdown()
+
+	if err := machine.Start(ctx); err != nil {
+		return err
+	}
+	if err := waitWindowsAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(runDir, run.ReadyName), nil, 0o644); err != nil {
+		return err
+	}
+	controlListener, err := net.Listen("unix", filepath.Join(runDir, run.ControlName))
+	if err != nil {
+		_ = os.Remove(filepath.Join(runDir, run.ReadyName))
+		return err
+	}
+	listenerMu.Lock()
+	listener = controlListener
+	listenerMu.Unlock()
+	defer controlListener.Close()
+	defer os.Remove(filepath.Join(runDir, run.ReadyName))
+	defer os.Remove(filepath.Join(runDir, run.ControlName))
+
+	for {
+		conn, err := controlListener.Accept()
+		if err != nil {
+			break
+		}
+		go handleWindowsControl(conn, machine, runDir, ctx, shutdown)
+	}
+	return nil
+}
+
+func waitWindowsAgent(ctx context.Context, machine hypervisor.Machine, port uint32, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var last error
+	for time.Now().Before(deadline) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining > 5*time.Second {
+			remaining = 5 * time.Second
+		}
+		conn, err := machine.AgentConn(ctx, port, remaining)
+		if err != nil {
+			last = err
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+			}
+			continue
+		}
+		client, err := guest.Connect(conn, 5*time.Second)
+		if err != nil {
+			last = err
+			_ = conn.Close()
+			time.Sleep(250 * time.Millisecond)
+			continue
+		}
+		client.Close()
+		return nil
+	}
+	if last == nil {
+		last = errors.New("timed out")
+	}
+	return fmt.Errorf("guest agent did not answer within %s: %w", timeout, last)
+}
+
+func handleWindowsControl(conn net.Conn, machine hypervisor.Machine, runDir string, ctx context.Context, shutdown func()) {
+	defer conn.Close()
+	c := protocol.NewConn(conn)
+	frame, err := c.ReadFrame()
+	if err != nil {
+		return
+	}
+	switch frame.Type {
+	case protocol.FrameStatus:
+		state, _ := run.Load(runDir)
+		_ = c.WriteJSON(protocol.FrameStatus, protocol.StatusMessage{
+			Name: state.Name, Image: state.Image, PID: state.PID,
+			AgentPort: state.AgentPort, Running: machine.State() == "running",
+			Ready: true, GuestIP: state.GuestIP,
+		})
+	case protocol.FrameStop:
+		_ = c.WriteJSON(protocol.FrameExit, protocol.ExitMessage{Status: 0})
+		shutdown()
+	case protocol.FrameExec:
+		input := protocol.ExecRequest{}
+		if err := json.Unmarshal(frame.Payload, &input); err != nil {
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
+			return
+		}
+		state, _ := run.Load(runDir)
+		agentConn, err := machine.AgentConn(ctx, state.AgentPort, 60*time.Second)
+		if err != nil {
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
+			return
+		}
+		agent, err := guest.Connect(agentConn, 10*time.Second)
+		if err != nil {
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
+			return
+		}
+		defer agent.Close()
+		var once sync.Once
+		startReader := func() {
+			go func() {
+				for {
+					in, err := c.ReadFrame()
+					if err != nil {
+						agent.Close()
+						return
+					}
+					switch in.Type {
+					case protocol.FrameStdin:
+						_ = agent.SendStdin(in.Payload)
+					case protocol.FrameStdinEnd:
+						_ = agent.CloseStdin()
+					case protocol.FrameSignal:
+						var message protocol.SignalMessage
+						if json.Unmarshal(in.Payload, &message) == nil {
+							_ = agent.SendSignal(message.Signal)
+						}
+					}
+				}
+			}()
+		}
+		status, err := agent.Exec(input, guest.ExecOptions{
+			StdinOpen:  input.Stdin,
+			Timeout:    24 * time.Hour,
+			OnExecSent: func() { once.Do(startReader) },
+			OnStdout: func(data []byte) {
+				_ = c.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: data})
+			},
+			OnStderr: func(data []byte) {
+				_ = c.WriteFrame(protocol.Frame{Type: protocol.FrameStderr, Payload: data})
+			},
+		})
+		if err != nil {
+			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})
+			return
+		}
+		_ = c.WriteJSON(protocol.FrameExit, protocol.ExitMessage{Status: status})
+	}
+}
+
+// Find returns a run by name.
+func Find(homeDir, name string) (run.State, error) {
+	return run.Find(home.Runs(homeDir), name)
+}
+
+// Exec runs one command in an existing Windows run.
+func Exec(homeDir, name string, options ExecOptions) (int32, error) {
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return 0, err
+	}
+	if !state.IsAlive() {
+		return 0, fmt.Errorf("run %q is not running; `paca ps` or `paca gc`", name)
+	}
+	if !state.IsReady() {
+		return 0, fmt.Errorf("run %q is still booting", name)
+	}
+	client, err := control.Dial(state.ControlPath(), 10*time.Second)
+	if err != nil {
+		return 0, fmt.Errorf("connect to run %q: %w", name, err)
+	}
+	defer client.Close()
+	request := protocol.ExecRequest{
+		Command:     options.Command,
+		Cwd:         options.Cwd,
+		Environment: options.Environment(),
+		User:        options.User,
+	}
+	if options.Timeout <= 0 {
+		options.Timeout = 24 * time.Hour
+	}
+	if options.OnSignal != nil {
+		options.OnSignal(func(signal int32) error { return client.SendSignal(signal) })
+	}
+	return client.Exec(request, control.ExecOptions{
+		Stdin:   options.Stdin,
+		Timeout: options.Timeout,
+		OnStdout: func(data []byte) {
+			if options.Stdout != nil {
+				_, _ = options.Stdout.Write(data)
+			}
+		},
+		OnStderr: func(data []byte) {
+			if options.Stderr != nil {
+				_, _ = options.Stderr.Write(data)
+			}
+		},
+	})
+}
+
+// Stop asks the VM host to stop; force kills a wedged daemon.
+func Stop(homeDir, name string, force bool) error {
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return err
+	}
+	if state.IsAlive() {
+		stopped := false
+		if state.IsReady() {
+			client, dialErr := control.Dial(state.ControlPath(), 5*time.Second)
+			if dialErr == nil {
+				stopErr := client.Stop(90 * time.Second)
+				client.Close()
+				if stopErr == nil {
+					stopped = true
+				} else if !force {
+					return stopErr
+				}
+			} else if !force {
+				return dialErr
+			}
+		}
+		if !stopped {
+			if err := killWindowsDaemon(state.PID); err != nil && !force {
+				return err
+			}
+		}
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		latest, err := Find(homeDir, name)
+		if err != nil && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err == nil && !latest.IsAlive() {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if force {
+		return nil
+	}
+	return fmt.Errorf("run %q did not stop", name)
+}
+
+func killWindowsDaemon(pid int32) error {
+	if pid <= 0 {
+		return nil
+	}
+	proc, err := os.FindProcess(int(pid))
+	if err != nil {
+		return nil
+	}
+	if err := proc.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
+	return nil
+}
+
+// Remove stops and deletes a run.
+func Remove(homeDir, name string, force bool) error {
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return err
+	}
+	if err := Stop(homeDir, name, force); err != nil {
+		return err
+	}
+	return os.RemoveAll(state.RunDirectory)
+}
+
+// ListEntry is the JSON shape `paca ps --format json` exposes.
+type ListEntry struct {
+	ID      string  `json:"id"`
+	PID     int32   `json:"pid"`
+	Status  string  `json:"status"`
+	Bundle  *string `json:"bundle,omitempty"`
+	Created string  `json:"created"`
+}
+
+// List returns all runs.
+func List(homeDir string) ([]ListEntry, []run.State, error) {
+	states, err := run.List(home.Runs(homeDir))
+	if err != nil {
+		return nil, nil, err
+	}
+	entries := make([]ListEntry, 0, len(states))
+	for _, state := range states {
+		status := "stopped"
+		pid := int32(0)
+		if state.IsAlive() {
+			pid = state.PID
+			status = "running"
+			if !state.IsReady() {
+				status = "booting"
+			}
+		}
+		var bundle *string
+		if state.Bundle != "" {
+			value := state.Bundle
+			bundle = &value
+		}
+		entries = append(entries, ListEntry{ID: state.Name, PID: pid, Status: status, Bundle: bundle, Created: state.CreatedAt})
+	}
+	return entries, states, nil
+}
+
+// GC removes runs whose VM host is gone.
+func GC(homeDir string, dryRun bool) error {
+	states, err := run.List(home.Runs(homeDir))
+	if err != nil {
+		return err
+	}
+	for _, state := range states {
+		if state.IsAlive() {
+			continue
+		}
+		if dryRun {
+			fmt.Printf("would remove %s\n", state.Name)
+			continue
+		}
+		if err := os.RemoveAll(state.RunDirectory); err != nil {
+			return err
+		}
+		fmt.Printf("removed %s\n", state.Name)
+	}
+	return nil
+}
+
+// IP prints the configured guest address.
+func IP(homeDir, name string) (string, error) {
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return "", err
+	}
+	if state.GuestIP == nil || *state.GuestIP == "" {
+		return "", fmt.Errorf("run %q has no guest address; Windows networking is not implemented yet", name)
+	}
+	return *state.GuestIP, nil
+}
+
+// Copy copies a host path to a Windows guest path or the reverse through the
+// agent and the guest's built-in tar.exe.
+func Copy(homeDir, source, destination string, timeout time.Duration) error {
+	sourceRun, sourcePath, sourceGuest := windowsSplitRunPath(homeDir, source)
+	destRun, destPath, destGuest := windowsSplitRunPath(homeDir, destination)
+	if sourceGuest == destGuest {
+		return errors.New("copy needs one host path and one <run>:<guest-path>")
+	}
+	if timeout <= 0 {
+		timeout = time.Hour
+	}
+	if sourceGuest {
+		return windowsCopyOut(homeDir, sourceRun, sourcePath, destination, timeout)
+	}
+	return windowsCopyIn(homeDir, destRun, destPath, source, timeout)
+}
+
+func windowsSplitRunPath(homeDir, value string) (string, string, bool) {
+	index := strings.IndexByte(value, ':')
+	if index <= 0 {
+		return "", value, false
+	}
+	name, path := value[:index], value[index+1:]
+	if path == "" || !run.ValidName(name) {
+		return "", value, false
+	}
+	if _, err := run.Find(home.Runs(homeDir), name); err != nil {
+		return "", value, false
+	}
+	return name, path, true
+}
+
+func windowsControlExec(state run.State, request protocol.ExecRequest, options control.ExecOptions) (int32, error) {
+	client, err := control.Dial(state.ControlPath(), 10*time.Second)
+	if err != nil {
+		return 0, err
+	}
+	defer client.Close()
+	return client.Exec(request, options)
+}
+
+func windowsCopyIn(homeDir, name, guestPath, hostPath string, timeout time.Duration) error {
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return err
+	}
+	if !state.IsAlive() || !state.IsReady() {
+		return fmt.Errorf("run %q is not ready", name)
+	}
+	info, err := os.Stat(hostPath)
+	if err != nil {
+		return fmt.Errorf("no such file or directory: %s", hostPath)
+	}
+	guestPath = filepath.Clean(guestPath)
+	if info.IsDir() {
+		if err := windowsMkdirGuest(state, guestPath); err != nil {
+			return err
+		}
+	} else {
+		if err := windowsMkdirGuest(state, filepath.Dir(guestPath)); err != nil {
+			return err
+		}
+	}
+
+	pr, pw := io.Pipe()
+	tarErr := make(chan error, 1)
+	go func() {
+		tw := tar.NewWriter(pw)
+		writeErr := windowsWriteHostTar(tw, hostPath, guestPath, info)
+		closeErr := tw.Close()
+		if writeErr == nil {
+			writeErr = closeErr
+		}
+		if writeErr != nil {
+			_ = pw.CloseWithError(writeErr)
+		} else {
+			_ = pw.Close()
+		}
+		tarErr <- writeErr
+	}()
+
+	var stdout, stderr strings.Builder
+	status, execErr := windowsControlExec(state, protocol.ExecRequest{
+		Command: []string{"tar.exe", "-xf", "-", "-C", windowsTarExtractDir(guestPath, info.IsDir())},
+	}, control.ExecOptions{
+		Stdin: pr, Timeout: timeout,
+		OnStdout: func(data []byte) { stdout.Write(data) },
+		OnStderr: func(data []byte) { stderr.Write(data) },
+	})
+	_ = pr.Close()
+	writeErr := <-tarErr
+	if execErr != nil {
+		return fmt.Errorf("copy-in: %w", execErr)
+	}
+	if writeErr != nil {
+		return fmt.Errorf("copy-in tar: %w", writeErr)
+	}
+	if status != 0 {
+		return fmt.Errorf("copy-in failed with status %d: %s%s", status, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+func windowsTarExtractDir(guestPath string, isDir bool) string {
+	if isDir {
+		return guestPath
+	}
+	return filepath.Dir(guestPath)
+}
+
+func windowsMkdirGuest(state run.State, dir string) error {
+	if dir == "" || dir == "." {
+		return nil
+	}
+	script := "New-Item -ItemType Directory -Force -Path '" + windowsPSQuote(dir) + "' | Out-Null"
+	var stderr strings.Builder
+	status, err := windowsControlExec(state, protocol.ExecRequest{
+		Command: []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script},
+	}, control.ExecOptions{
+		Timeout:  60 * time.Second,
+		OnStderr: func(data []byte) { stderr.Write(data) },
+	})
+	if err != nil {
+		return fmt.Errorf("prepare guest directory %s: %w", dir, err)
+	}
+	if status != 0 {
+		return fmt.Errorf("prepare guest directory %s failed: %s", dir, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+func windowsPSQuote(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
+}
+
+func windowsWriteHostTar(tw *tar.Writer, hostPath, guestPath string, info os.FileInfo) error {
+	addFile := func(path, name string) error {
+		fileInfo, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if !fileInfo.Mode().IsRegular() {
+			return nil
+		}
+		header, err := tar.FileInfoHeader(fileInfo, "")
+		if err != nil {
+			return err
+		}
+		header.Name = name
+		header.ModTime = time.Unix(0, 0)
+		if err := tw.WriteHeader(header); err != nil {
+			return err
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		_, err = io.Copy(tw, file)
+		return err
+	}
+
+	if !info.IsDir() {
+		return addFile(hostPath, filepath.Base(guestPath))
+	}
+	return filepath.WalkDir(hostPath, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, err := filepath.Rel(hostPath, current)
+		if err != nil {
+			return err
+		}
+		if relative == "." {
+			return nil
+		}
+		name := filepath.ToSlash(relative)
+		if entry.IsDir() {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			header, err := tar.FileInfoHeader(info, "")
+			if err != nil {
+				return err
+			}
+			header.Name = name + "/"
+			header.ModTime = time.Unix(0, 0)
+			return tw.WriteHeader(header)
+		}
+		return addFile(current, name)
+	})
+}
+
+func windowsCopyOut(homeDir, name, guestPath, hostPath string, timeout time.Duration) error {
+	state, err := Find(homeDir, name)
+	if err != nil {
+		return err
+	}
+	if !state.IsAlive() || !state.IsReady() {
+		return fmt.Errorf("run %q is not ready", name)
+	}
+	guestPath = filepath.Clean(guestPath)
+
+	var kindOut strings.Builder
+	probe := "if (Test-Path -LiteralPath '" + windowsPSQuote(guestPath) + "' -PathType Container) { 'dir' } elseif (Test-Path -LiteralPath '" + windowsPSQuote(guestPath) + "') { 'file' } else { 'missing' }"
+	status, err := windowsControlExec(state, protocol.ExecRequest{
+		Command: []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe},
+	}, control.ExecOptions{Timeout: 60 * time.Second, OnStdout: func(data []byte) { kindOut.Write(data) }})
+	if err != nil {
+		return fmt.Errorf("inspect guest path: %w", err)
+	}
+	if status != 0 {
+		return fmt.Errorf("inspect guest path %s failed with status %d", guestPath, status)
+	}
+	kind := strings.TrimSpace(kindOut.String())
+	if kind == "missing" {
+		return fmt.Errorf("guest path does not exist: %s", guestPath)
+	}
+	isDir := kind == "dir"
+
+	parent := filepath.Dir(guestPath)
+	base := filepath.Base(guestPath)
+	command := []string{"tar.exe", "-cf", "-", "-C", guestPath, "."}
+	if !isDir {
+		command = []string{"tar.exe", "-cf", "-", "-C", parent, base}
+	}
+
+	existingIsDir := false
+	if info, err := os.Stat(hostPath); err == nil && info.IsDir() {
+		existingIsDir = true
+	}
+	if isDir {
+		if err := os.MkdirAll(hostPath, 0o755); err != nil {
+			return err
+		}
+	} else if !existingIsDir {
+		if err := os.MkdirAll(filepath.Dir(hostPath), 0o755); err != nil {
+			return err
+		}
+	}
+
+	pr, pw := io.Pipe()
+	extractErr := make(chan error, 1)
+	go func() {
+		err := windowsExtractGuestTar(pr, hostPath, isDir, existingIsDir)
+		if err != nil {
+			_ = pr.CloseWithError(err)
+		} else {
+			_ = pr.Close()
+		}
+		extractErr <- err
+	}()
+
+	var stderr strings.Builder
+	status, execErr := windowsControlExec(state, protocol.ExecRequest{Command: command}, control.ExecOptions{
+		Timeout: timeout,
+		OnStdout: func(data []byte) {
+			_, _ = pw.Write(data)
+		},
+		OnStderr: func(data []byte) { stderr.Write(data) },
+	})
+	_ = pw.Close()
+	wErr := <-extractErr
+	if execErr != nil {
+		_ = pr.Close()
+		return fmt.Errorf("copy-out: %w", execErr)
+	}
+	if status != 0 {
+		_ = pr.Close()
+		return fmt.Errorf("copy-out failed with status %d: %s", status, strings.TrimSpace(stderr.String()))
+	}
+	if wErr != nil {
+		return fmt.Errorf("copy-out extract: %w", wErr)
+	}
+	return nil
+}
+
+func windowsExtractGuestTar(reader io.Reader, hostPath string, isDir, existingIsDir bool) error {
+	tr := tar.NewReader(reader)
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		name := strings.TrimPrefix(filepath.ToSlash(header.Name), "./")
+		name = strings.TrimSuffix(name, "/")
+		if name == "" || name == "." {
+			continue
+		}
+		if strings.Contains(name, "..") || strings.HasPrefix(name, "/") {
+			return fmt.Errorf("unsafe archive path %q", header.Name)
+		}
+		var target string
+		if isDir {
+			target = filepath.Join(hostPath, filepath.FromSlash(name))
+		} else if existingIsDir {
+			target = filepath.Join(hostPath, filepath.Base(name))
+		} else {
+			target = hostPath
+		}
+		switch header.Typeflag {
+		case tar.TypeDir:
+			if isDir {
+				if err := os.MkdirAll(target, 0o755); err != nil {
+					return err
+				}
+			}
+		case tar.TypeReg, tar.TypeRegA:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(out, tr); err != nil {
+				out.Close()
+				return err
+			}
+			if err := out.Close(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// Commit copies a run's disk into a new local image.
+func Commit(homeDir, runName, imageName string, force bool) error {
+	return errors.New("paca image commit is not implemented on Windows yet")
+}
