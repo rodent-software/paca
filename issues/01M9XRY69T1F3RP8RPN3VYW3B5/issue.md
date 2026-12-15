@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: Linux guest support (S4)"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T21:15:05Z
 labels:
