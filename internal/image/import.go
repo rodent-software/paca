@@ -28,6 +28,7 @@ type ImportOptions struct {
 	ECID              string
 	HardwareModel     string
 	MachineIdentifier string
+	VTPM              bool
 	Force             bool
 }
 
@@ -54,6 +55,9 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 	}
 	if options.Boot == "rootfs" && options.OS != "linux" {
 		return Image{}, fmt.Errorf("rootfs import is only valid for Linux, got %s", options.OS)
+	}
+	if options.VTPM && options.OS != "windows" {
+		return Image{}, fmt.Errorf("--vtpm is only supported for Windows images, got %s", options.OS)
 	}
 	if options.Boot == "rootfs" && options.RootfsDir == "" && options.RootfsTar == "" {
 		return Image{}, errors.New("rootfs import needs --rootfs or --rootfs-tar")
@@ -109,6 +113,7 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 		MemorySize:        uint64(options.MemoryMiB) << 20,
 		MACAddress:        "02:00:00:00:00:01",
 		DiskFormat:        options.DiskFormat,
+		VTPM:              options.VTPM,
 		ECID:              options.ECID,
 		HardwareModel:     options.HardwareModel,
 		MachineIdentifier: options.MachineIdentifier,

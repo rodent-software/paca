@@ -147,15 +147,20 @@ The Secure Boot template GUID is the "Microsoft Windows" template from
 or set `ApplySecureBootTemplate` to `Skip` and record that choice. The VM
 `HvSocket` field works on Windows 11 build 26300.
 
-`SecuritySettings.EnableTpm` is not rejected by the build; it needs a
-`GuestState` pair (`vm.vmgs` + `vm.vmrs`) and `IsolationType: "GuestStateOnly"`.
-Without those files HCS create fails with Hyper-V-Worker event 3040 and
-`0x80070002` (file not found). The harness supports `-tpm=true`, but creating
-the empty state files through `computecore.dll`'s `HcsCreateEmptyGuestStateFile`
-and `HcsCreateEmptyRuntimeStateFile` returns `Access denied` from a
-Medium-integrity Hyper-V Administrators token; run it elevated or pre-create
-the state files. The base image installs and boots with Hyper-V's vTPM and
-Secure Boot enabled, and also boots after losing that vTPM.
+`SecuritySettings.EnableTpm` needs a `GuestState` pair (`vm.vmgs` + `vm.vmrs`) and
+`IsolationType: "GuestStateOnly"`. Without those files HCS create fails with
+Hyper-V-Worker event 3040 and `0x80070002` (file not found). On the tested build,
+`computecore.dll`'s `HcsCreateEmptyRuntimeStateFile` works from a Medium-IL
+Hyper-V Administrators token, but `HcsCreateEmptyGuestStateFile` returns
+`Access denied`. An empty VMGS file created by `HcsCreateEmptyGuestStateFile`
+in a guest is portable to the host (HCS initializes its vTPM state when the VM
+starts), so the product now ships an embedded empty VMGS fixture and creates the
+runtime state per run; no elevated setup is required. On build 26300 a vTPM HCS
+guest also requires omitting UEFI `BootThis` and `Memory.Backing`; both present
+caused start failure `0x8007139F`. With those omitted, a Windows 11 guest booted
+with Secure Boot, reported TPM 2.0 `TpmPresent/TpmReady/TpmEnabled` true and
+`Confirm-SecureBootUEFI` true in #115. The base image installs and boots with
+Hyper-V's vTPM and Secure Boot enabled, and also boots after losing that vTPM.
 
 HvSocket needs the guest to listen on the same service GUID; the harness is only
 the host half. HCS does not need the host registry key that a full Hyper-V VM
@@ -203,7 +208,7 @@ shut down.
 | Prepared VHDX boots as Gen2 HCS VM with no network adapter | yes; guest had no active network adapter (only pseudo/not-present entries) |
 | Guest listener on stable `AF_HYPERV` service GUID accepts host HvSocket ping | yes, 5/5 runs; `ping` -> `pong` |
 | Differencing VHDX + Gen2 VM boots reliably | yes, 5/5 runs; `New-VHD -Differencing` diagnostic VM also booted |
-| Secure Boot / vTPM | Secure Boot `MicrosoftWindows` template works; Hyper-V vTPM works for install; HCS `EnableTpm` needs `GuestState` vmgs/vmrs + `GuestStateOnly` (missing files -> 0x80070002; creating files needs elevation); image boots without vTPM |
+| Secure Boot / vTPM | Secure Boot `MicrosoftWindows` template works; Hyper-V vTPM works for install; HCS `EnableTpm` needs `GuestState` vmgs/vmrs + `GuestStateOnly` (missing files -> 0x80070002; HcsCreateEmptyGuestStateFile needs elevation, runtime state API does not; portable empty VMGS fixture works; omit UEFI BootThis and Memory.Backing on build 26300); image boots without vTPM |
 | Cleanup after each run | 5/5 verified: no HCS compute system, child disk or Hyper-V VM left; no `Virtualization\ComputeSystems` registry key |
 | Killed host process | with `ShouldTerminateOnLastHandleClosed`, VM/HCS entry vanished; child disk + work dir remained until `-cleanup-only` removed them |
 | Cold boot to guest ping | p50 **30.45 s**, p95 **30.47 s** (samples 30.421, 30.432, 30.450, 30.467, 30.474 s) |
@@ -217,11 +222,14 @@ attachments, and `Devices.HvSocket.HvSocketConfig.ServiceTable`. For vTPM,
 `SecuritySettings.EnableTpm` and `SecuritySettings.Isolation.IsolationType =
 "GuestStateOnly"` are required. Missing state files produced worker event 3040 /
 `0x80070002`. `HcsCreateEmptyGuestStateFile` and
-`HcsCreateEmptyRuntimeStateFile` live in `computecore.dll`, not `vmcompute.dll`,
-and return `Access denied` at Medium integrity. With copied Hyper-V state files
-create succeeded but start failed `0x8007139F`; prepared empty state files need
-an elevated session. This matches the independent `hcsctl#108` finding on build
-26200.
+`HcsCreateEmptyRuntimeStateFile` live in `computecore.dll`, not `vmcompute.dll`.
+On build 26300 `HcsCreateEmptyGuestStateFile` returns `Access denied` at Medium
+integrity (matching `hcsctl#108` on build 26200), while
+`HcsCreateEmptyRuntimeStateFile` succeeds. An empty VMGS fixture produced by
+`HcsCreateEmptyGuestStateFile` in a Windows guest was accepted by host HCS and
+initialized when the VM started. With Hyper-V state files or any vTPM config
+including both UEFI `BootThis` and `Memory.Backing`, start failed
+`0x8007139F`; omitting those two fields allowed boot and guest TPM reporting.
 
 ## Decisions the spike settled
 
@@ -237,8 +245,10 @@ an elevated session. This matches the independent `hcsctl#108` finding on build
 3. Do a differencing VHDX and Gen2 HCS VM boot reliably, and does the guest
    boot after losing its first vTPM? **Yes** to both. Secure Boot works, and the
    guest boots without vTPM. HCS vTPM needs prepared `GuestState` vmgs/vmrs plus
-   `GuestStateOnly`; creating those empty files from a Medium-IL Hyper-V Admin
-   token is denied, so the full HCS-vTPM boot was not completed non-elevated.
+   `GuestStateOnly`; the empty VMGS fixture plus non-elevated
+   `HcsCreateEmptyRuntimeStateFile` now works without elevation, and #115
+   verified Secure Boot + TPM 2.0 from the guest (also omitting UEFI `BootThis`
+   and `Memory.Backing` on build 26300).
 4. How long is cold boot to a guest ping? **p50 30.45 s, p95 30.47 s** over five
    fresh boots.
 5. Does closing the last handle terminate the VM, and what does a killed host
@@ -250,7 +260,8 @@ an elevated session. This matches the independent `hcsctl#108` finding on build
    still requires full elevation.
 7. Which HCS fields does build 26300 accept? See the accepted list above;
    `SecuritySettings.EnableTpm` needs `GuestState` files and `GuestStateOnly`
-   and is omitted by default.
+   (and, with vTPM, UEFI `BootThis`/`Memory.Backing` must be omitted) and is
+   opt-in only.
 
 ## What this does not prove
 
@@ -323,7 +334,11 @@ The HCS/HvSocket spike has been replaced by the product path under
   `<home>/cache/build/snapshots`; a two-step cached build skipped both steps and
   the boot on an unchanged second run (111 s vs 172 s first run, dominated by
   commit flatten/save). See [../windows.md](../windows.md).
-- Not implemented yet: vTPM state-file preparation. `paca cp` uses the agent
-  and the guest's built-in `tar.exe`; it does not expose host paths to the
+- vTPM is opt-in through `--vtpm`, `paca image import/prepare --vtpm`, and
+  Pacafile `build.vtpm: true`; each run creates its own empty VMGS fixture copy
+  and runtime state file under the run directory, boots with Secure Boot and
+  `GuestStateOnly`, and deletes both with the run. Snapshot/pool/build-cache
+  profiles do not include vTPM and reject it before boot. `paca cp` uses the
+  agent and the guest's built-in `tar.exe`; it does not expose host paths to the
   guest unless `--share` is given. See [../windows.md](../windows.md) for the
-  base-image, snapshot and builder runbook.
+  base-image, vTPM, snapshot and builder runbook.

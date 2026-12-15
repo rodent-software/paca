@@ -106,6 +106,7 @@ type Build struct {
 	User    string            `yaml:"user,omitempty"`
 	Shell   string            `yaml:"shell,omitempty"`
 	Network string            `yaml:"network,omitempty"`
+	VTPM    bool              `yaml:"vtpm,omitempty"`
 	Timeout string            `yaml:"timeout,omitempty"`
 	Env     map[string]string `yaml:"env,omitempty"`
 	Secrets Secrets           `yaml:"secrets,omitempty"`
@@ -649,6 +650,9 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 		if hostArch != platform.Arch {
 			return Plan{}, fmt.Errorf("windows guest is %s, host is %s", platform.Arch, hostArch)
 		}
+	}
+	if file.Build.VTPM && platform.OS != "windows" {
+		return Plan{}, fmt.Errorf("build.vtpm is only supported for Windows guests, got %s", platform.OS)
 	}
 	return plan, nil
 }

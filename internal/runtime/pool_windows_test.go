@@ -159,6 +159,33 @@ func writeBootedWindowsSlot(t *testing.T, slotDir, slot, imageDir string) {
 	}
 }
 
+func TestPoolRejectsVTPMImageBeforeBoot(t *testing.T) {
+	homeDir := t.TempDir()
+	imageName := "win-vtpm-pool"
+	writePoolWindowsImage(t, homeDir, imageName)
+	configPath := filepath.Join(home.ImageDir(homeDir, imageName), "config.json")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(strings.Replace(string(data), `"diskFormat":"vhdx"`, `"diskFormat":"vhdx","vtpm":true`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := PoolFill(homeDir, imageName, CreateOptions{}, 1); err == nil || !strings.Contains(err.Error(), "--vtpm") {
+		t.Fatalf("PoolFill vTPM image = %v", err)
+	}
+	if _, err := os.Stat(poolRoot(homeDir)); !os.IsNotExist(err) {
+		t.Fatalf("rejected pool fill created pool root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(err) {
+		t.Fatalf("rejected pool fill created runs directory: %v", err)
+	}
+	writePoolWindowsImage(t, homeDir, "win-normal")
+	if err := PoolFill(homeDir, "win-normal", CreateOptions{VTPM: true}, 1); err == nil || !strings.Contains(err.Error(), "--vtpm") {
+		t.Fatalf("PoolFill VTPM option = %v", err)
+	}
+}
+
 func TestPoolDrainMarkerBlocksFill(t *testing.T) {
 	homeDir := t.TempDir()
 	writePoolWindowsImage(t, homeDir, "win-base")

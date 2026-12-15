@@ -3,6 +3,7 @@ package image
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -30,6 +31,40 @@ func TestImportRootfs(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(img.RootfsPath(), "etc", "os-release"))
 	if err != nil || string(data) != "Paca" {
 		t.Fatalf("rootfs = %q, %v", data, err)
+	}
+}
+
+func TestImportDiskVTPM(t *testing.T) {
+	home := t.TempDir()
+	disk := filepath.Join(t.TempDir(), "disk.vhdx")
+	if err := os.WriteFile(disk, []byte("vhdx"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	img, err := Import(home, ImportOptions{
+		Name: "win",
+		OS:   "windows",
+		Arch: "amd64",
+		Disk: disk,
+		VTPM: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !img.Config.VTPM || !img.Summary().VTPM {
+		t.Fatalf("vtpm not recorded: config=%+v summary=%+v", img.Config, img.Summary())
+	}
+	if _, err := Import(t.TempDir(), ImportOptions{
+		Name: "linux", OS: "linux", Arch: "amd64",
+		RootfsDir: func() string {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}(),
+		VTPM: true,
+	}); err == nil || !strings.Contains(err.Error(), "Windows") {
+		t.Fatalf("linux vTPM import error = %v", err)
 	}
 }
 

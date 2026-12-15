@@ -162,6 +162,7 @@ type Config struct {
 	MACAddress        string   `json:"macAddress"`
 	Display           *Display `json:"display,omitempty"`
 	DiskFormat        string   `json:"diskFormat,omitempty"`
+	VTPM              bool     `json:"vtpm,omitempty"`
 	ECID              string   `json:"ecid,omitempty"`
 	HardwareModel     string   `json:"hardwareModel,omitempty"`
 	MachineIdentifier string   `json:"machineIdentifier,omitempty"`

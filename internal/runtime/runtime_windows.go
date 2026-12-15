@@ -47,6 +47,8 @@ type CreateOptions struct {
 	CPUCount    int
 	Shares      []run.Share
 	Publish     []string
+	// VTPM enables the HCS vTPM with per-run guest/runtime state files.
+	VTPM bool
 	// Snapshot restores a saved Windows HCS snapshot by name instead of cold booting.
 	Snapshot string
 	// SnapshotDiskPath, SnapshotStatePath and SnapshotDisks restore a host-local
@@ -139,6 +141,9 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 			return 0, errors.New("--snapshot cannot be combined with --share")
 		}
 	}
+	if err := validateWindowsVTPMOptions(options.VTPM, options.Snapshot, "", false); err != nil {
+		return 0, err
+	}
 	if options.User != "" {
 		return 0, errors.New("guest user selection is not implemented on Windows yet")
 	}
@@ -154,6 +159,10 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	}
 	img, err := ensureWindowsImage(homeDir, target)
 	if err != nil {
+		return 0, err
+	}
+	vtpm := effectiveWindowsVTPM(options.VTPM, img.Config.VTPM)
+	if err := validateWindowsVTPMOptions(vtpm, options.Snapshot, "", false); err != nil {
 		return 0, err
 	}
 	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
@@ -201,6 +210,13 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
 		return 0, err
 	}
+	guestStatePath, runtimeStatePath := "", ""
+	if vtpm {
+		guestStatePath, runtimeStatePath, err = prepareWindowsVTPM(runDir)
+		if err != nil {
+			return 0, err
+		}
+	}
 	var endpoint *hcn.EndpointInfo
 	if network == "nat" {
 		mac, err := newWindowsMACAddress()
@@ -221,6 +237,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
+	state.VTPM = vtpm
 	if snapshotRecord != nil {
 		state.Snapshot = options.Snapshot
 		state.SnapshotStatePath = windowsSnapshotStatePath(homeDir, options.Snapshot)
@@ -249,6 +266,9 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		Network:          network,
 		Shares:           windowsHypervisorShares(shares),
 		RestoreStatePath: restoreStatePath,
+		EnableTPM:        vtpm,
+		GuestStatePath:   guestStatePath,
+		RuntimeStatePath: runtimeStatePath,
 	}
 	if endpoint != nil {
 		spec.EndpointID = endpoint.ID
@@ -455,6 +475,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return run.State{}, err
 	}
 	options.Shares = shares
+	if err := validateWindowsVTPMOptions(options.VTPM, options.Snapshot, options.SnapshotDiskPath, options.Pool); err != nil {
+		return run.State{}, err
+	}
 	if options.Snapshot != "" {
 		if options.SnapshotDiskPath != "" || options.SnapshotStatePath != "" || len(options.SnapshotDisks) > 0 {
 			return run.State{}, errors.New("named snapshot and cache snapshot restore cannot be combined")
@@ -494,6 +517,10 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	img, err := ensureWindowsImage(homeDir, imageName)
 	if err != nil {
+		return run.State{}, err
+	}
+	vtpm := effectiveWindowsVTPM(options.VTPM, img.Config.VTPM)
+	if err := validateWindowsVTPMOptions(vtpm, options.Snapshot, options.SnapshotDiskPath, options.Pool); err != nil {
 		return run.State{}, err
 	}
 	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
@@ -550,6 +577,11 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
 		return run.State{}, err
 	}
+	if vtpm {
+		if _, _, err := prepareWindowsVTPM(runDir); err != nil {
+			return run.State{}, err
+		}
+	}
 	var endpoint *hcn.EndpointInfo
 	endpointOwned := false
 	if network == "nat" {
@@ -575,6 +607,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
+	state.VTPM = vtpm
 	if snapshotRecord != nil {
 		state.Snapshot = options.Snapshot
 		state.SnapshotStatePath = windowsSnapshotStatePath(homeDir, options.Snapshot)
@@ -756,6 +789,16 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 			return fmt.Errorf("snapshot state: %w", err)
 		}
 	}
+	guestStatePath, runtimeStatePath := "", ""
+	if state.VTPM {
+		if restoreStatePath != "" {
+			return errors.New("vTPM runs cannot restore a saved snapshot state")
+		}
+		guestStatePath, runtimeStatePath, err = validateWindowsVTPMState(runDir)
+		if err != nil {
+			return err
+		}
+	}
 	spec := hypervisor.Spec{
 		Directory:        runDir,
 		DiskPath:         filepath.Join(runDir, "disk.vhdx"),
@@ -764,6 +807,9 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 		Network:          network,
 		Shares:           windowsHypervisorShares(shares),
 		RestoreStatePath: restoreStatePath,
+		EnableTPM:        state.VTPM,
+		GuestStatePath:   guestStatePath,
+		RuntimeStatePath: runtimeStatePath,
 	}
 	if network == "nat" {
 		spec.EndpointID = state.EndpointID

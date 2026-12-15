@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/run"
 )
@@ -223,6 +224,91 @@ func TestRunRejectsInvalidShareBeforeBoot(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(statErr) {
 		t.Fatalf("rejected share run created runs directory: %v", statErr)
+	}
+}
+
+func TestVTPMFlagsRejectedBeforeBoot(t *testing.T) {
+	homeDir := t.TempDir()
+	for name, check := range map[string]func() error{
+		"run snapshot": func() error {
+			_, err := Run(context.Background(), homeDir, "missing", RunOptions{VTPM: true, Snapshot: "snap"}, nil)
+			return err
+		},
+		"create snapshot": func() error {
+			_, err := Create(homeDir, "missing", CreateOptions{VTPM: true, Snapshot: "snap"})
+			return err
+		},
+		"create pool": func() error {
+			_, err := Create(homeDir, "missing", CreateOptions{VTPM: true, Pool: true})
+			return err
+		},
+		"create cache snapshot": func() error {
+			_, err := Create(homeDir, "missing", CreateOptions{VTPM: true, SnapshotDiskPath: `C:\\missing.vhdx`})
+			return err
+		},
+	} {
+		if err := check(); err == nil || !strings.Contains(err.Error(), "--vtpm") {
+			t.Fatalf("%s error = %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(err) {
+		t.Fatalf("rejected vTPM options created runs directory: %v", err)
+	}
+}
+
+func TestImageVTPMConfigRejectsSnapshotAndPoolBeforeBoot(t *testing.T) {
+	homeDir := t.TempDir()
+	imageName := "win-vtpm"
+	writePoolWindowsImage(t, homeDir, imageName)
+	configPath := filepath.Join(home.ImageDir(homeDir, imageName), "config.json")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), `"diskFormat":"vhdx"`, `"diskFormat":"vhdx","vtpm":true`, 1))
+	if err := os.WriteFile(configPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(homeDir, imageName, CreateOptions{Snapshot: "snap"}); err == nil || !strings.Contains(err.Error(), "--vtpm") {
+		t.Fatalf("snapshot error = %v", err)
+	}
+	if _, err := Create(homeDir, imageName, CreateOptions{Pool: true}); err == nil || !strings.Contains(err.Error(), "--vtpm") {
+		t.Fatalf("pool error = %v", err)
+	}
+	if _, err := WindowsSnapshotCreate(context.Background(), homeDir, imageName, SnapshotCreateOptions{Name: "snap"}); err == nil || !strings.Contains(err.Error(), "vTPM") {
+		t.Fatalf("snapshot create error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(err) {
+		t.Fatalf("rejected vTPM image options created runs directory: %v", err)
+	}
+	if _, err := os.Stat(windowsSnapshotRoot(homeDir)); !os.IsNotExist(err) {
+		t.Fatalf("rejected vTPM snapshot created snapshot root: %v", err)
+	}
+}
+
+func TestPrepareWindowsVTPMStateFiles(t *testing.T) {
+	runDir := t.TempDir()
+	guest, runtimePath, err := prepareWindowsVTPM(runDir)
+	if err != nil {
+		t.Skipf("HCS runtime state API unavailable on this host: %v", err)
+	}
+	if filepath.Base(guest) != windowsVTPMGuestStateName || filepath.Base(runtimePath) != windowsVTPMRuntimeStateName {
+		t.Fatalf("state paths = %q, %q", guest, runtimePath)
+	}
+	for _, path := range []string{guest, runtimePath} {
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() || info.Size() == 0 {
+			t.Fatalf("state file %s: %+v, %v", path, info, err)
+		}
+	}
+	if _, _, err := validateWindowsVTPMState(runDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(runtimePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := validateWindowsVTPMState(runDir); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("missing state error = %v", err)
 	}
 }
 

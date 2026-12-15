@@ -52,6 +52,7 @@ build:
   user: admin
   shell: /bin/sh -ec
   network: nat           # none | nat
+  vtpm: true             # windows only; boot the builder with a vTPM
   timeout: 10m
   env:
     KEY: value
@@ -106,6 +107,9 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
   NVRAM; Windows stores host-local paused HCS saved state plus a differencing
   VHDX chain. Steps with secrets or cache mounts are not cached. It is not
   valid on `reboot`.
+- `build.vtpm: true` is Windows-only. It boots the Windows builder guest with
+  an ephemeral HCS vTPM and Secure Boot and records `"vtpm": true` in the
+  output image config. Step caching is disabled and logged for vTPM builds.
 - Secrets are declared under `build.secrets` and referenced by step ID. They
   are mounted only for that step.
 - Caches are declared under `build.caches` and referenced by step ID.
@@ -153,9 +157,10 @@ shows the host backend, base, steps, target and the effective `shell`, `network`
 executes the steps through the agent, and saves the result as a Paca artifact.
 A macOS build boots a clone of the prepared base, provisions it, commits the
 disk/NVRAM, and saves the result. A Windows build boots a differencing clone of
-the prepared VHDX base, runs the steps through the HvSocket agent, flattens the
-committed disk, and saves the Paca VHDX artifact; see [windows.md](windows.md)
-for base-image preparation, supported step semantics and current limits.
+the prepared VHDX base (with a vTPM and Secure Boot when `build.vtpm: true`),
+runs the steps through the HvSocket agent, flattens the committed disk, and
+saves the Paca VHDX artifact; see [windows.md](windows.md) for base-image
+preparation, supported step semantics and current limits.
 
 Build secrets use `--secret id=env:VAR` or `--secret id=file:/path`. They are
 copied to the step target and removed before the next step. Declared caches are
@@ -221,11 +226,12 @@ VHDX at save time) and `build-snapshot.json`. Snapshot IDs are synthetic local
 IDs; the record also stores the parent key, base digest, host/image
 fingerprint, CPU/memory profile and the ordered VHDX chain. A restore creates a
 fresh child VHDX parented to the saved snapshot disk and starts HCS with
-`RestoreState.SaveStateFilePath`. Windows cache snapshots currently require
-`build.network: none` and have no network adapters, shares or vTPM. Corrupt,
-missing or mismatched snapshot records/files/ancestors are treated as cache
-misses; `paca gc` cleans dead staging, stale index entries and unreferenced
-snapshots.
+`RestoreState.SaveStateFilePath`. Windows cache snapshots require
+`build.network: none` and have no network adapters, shares or vTPM; vTPM builds
+(`build.vtpm: true` or a vTPM-default base image) disable step caching and log
+`paca: step caching is disabled for vTPM builds`. Corrupt, missing or
+mismatched snapshot records/files/ancestors are treated as cache misses;
+`paca gc` cleans dead staging, stale index entries and unreferenced snapshots.
 
 The key covers:
 

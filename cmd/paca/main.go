@@ -111,13 +111,13 @@ Usage:
   paca image list [--home <path>]
   paca image inspect <image> [--json] [--home <path>]
   paca image commit <run> <image> [--force] [--home <path>]
-  paca image prepare <image> [--agent <path>] [--password <password>] [--force]
+  paca image prepare <image> [--agent <path>] [--password <password>] [--force] [--vtpm]
   paca image store [--home <path>]
   paca image save <image> [--to <reference>] [--home <path>]
   paca image push <image> [--to <reference>] [--remote <url>] [--prefix <prefix>] [--home <path>]
   paca image pull <reference> [--name <name>] [--force] [--remote <url>] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
-  paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>]
+  paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>] [--vtpm]
   paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]
   paca build --schema
   paca build -f Pacafile --pin [--home <path>]
@@ -127,13 +127,13 @@ Usage:
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--user <user>] [--snapshot <name>]
-             [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]...
+             [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]... [--vtpm]
              [--share <host>[:<tag>][:<guest-path>][:ro]]...
              [--boot-timeout <seconds>]
              [--timeout <seconds>] [--keep]
              [-- <command>]
   paca create <image> [--name <name>] [--network none|nat|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
-              [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]... [--snapshot <name>]
+              [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]... [--snapshot <name>] [--vtpm]
               [--share <host>[:<tag>][:<guest-path>][:ro]]...
               [--kernel <path>] [--initramfs <path>] [--agent <path>]
               [--pool] [--pool-target <n>]
@@ -596,6 +596,9 @@ func imageInspect(args []string) {
 	if summary.NVRAMBytes > 0 {
 		fmt.Printf("nvram      %s\n", humanBytes(summary.NVRAMBytes))
 	}
+	if summary.VTPM {
+		fmt.Println("vtpm       default enabled")
+	}
 	if summary.Prepared {
 		fmt.Printf("agent      prepared, protocol %d, port %d\n", summary.AgentProtocol, summary.AgentPort)
 		if summary.InstalledAt != "" {
@@ -706,6 +709,8 @@ func imageImport(args []string) {
 			options.NVRAM = value
 		case strings.HasPrefix(args[i], "--nvram="):
 			options.NVRAM = strings.TrimPrefix(args[i], "--nvram=")
+		case args[i] == "--vtpm":
+			options.VTPM = true
 		case args[i] == "--cpu":
 			value, err := take()
 			if err != nil {

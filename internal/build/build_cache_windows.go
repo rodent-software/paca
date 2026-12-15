@@ -583,6 +583,7 @@ func (b *windowsBuild) ensureWindowsRun(ctx context.Context) error {
 		Network:     b.network,
 		CPUCount:    b.cpu,
 		MemoryMiB:   b.memoryMiB,
+		VTPM:        b.vtpm,
 		WatchParent: true,
 	}
 	if b.parentSnapshot != nil {

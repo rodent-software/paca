@@ -55,6 +55,7 @@ const pacafileSchema = `{
         "user": {"type": "string"},
         "shell": {"type": "string"},
         "network": {"type": "string", "enum": ["none", "nat"]},
+        "vtpm": {"type": "boolean", "description": "Windows guests only: boot with an HCS vTPM and Secure Boot (cache: true steps are disabled)."},
         "timeout": {"type": "string", "description": "For example 10m or 1h30m."},
         "env": {"type": "object", "additionalProperties": {"type": "string"}},
         "secrets": {"$ref": "#/$defs/mounts"},

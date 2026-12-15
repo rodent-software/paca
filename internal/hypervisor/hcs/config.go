@@ -31,10 +31,26 @@ type computeSystem struct {
 }
 
 type virtualMachine struct {
-	Chipset         *chipset         `json:"Chipset,omitempty"`
-	ComputeTopology *computeTopology `json:"ComputeTopology,omitempty"`
-	Devices         *devices         `json:"Devices,omitempty"`
-	RestoreState    *restoreState    `json:"RestoreState,omitempty"`
+	Chipset          *chipset          `json:"Chipset,omitempty"`
+	ComputeTopology  *computeTopology  `json:"ComputeTopology,omitempty"`
+	Devices          *devices          `json:"Devices,omitempty"`
+	GuestState       *guestState       `json:"GuestState,omitempty"`
+	SecuritySettings *securitySettings `json:"SecuritySettings,omitempty"`
+	RestoreState     *restoreState     `json:"RestoreState,omitempty"`
+}
+
+type guestState struct {
+	GuestStateFilePath   string `json:"GuestStateFilePath,omitempty"`
+	RuntimeStateFilePath string `json:"RuntimeStateFilePath,omitempty"`
+}
+
+type securitySettings struct {
+	EnableTpm bool               `json:"EnableTpm,omitempty"`
+	Isolation *isolationSettings `json:"Isolation,omitempty"`
+}
+
+type isolationSettings struct {
+	IsolationType string `json:"IsolationType,omitempty"`
 }
 
 type restoreState struct {
@@ -64,7 +80,7 @@ type computeTopology struct {
 }
 
 type memory struct {
-	Backing  string `json:"Backing"`
+	Backing  string `json:"Backing,omitempty"`
 	SizeInMB uint64 `json:"SizeInMB"`
 }
 
@@ -136,6 +152,9 @@ type Options struct {
 	MACAddress         string
 	Shares             []hypervisor.Share
 	RestoreStatePath   string
+	EnableTPM          bool
+	GuestStatePath     string
+	RuntimeStatePath   string
 }
 
 func (o *Options) setDefaults() {
@@ -184,6 +203,13 @@ func (o Options) validate() error {
 	if (o.EndpointID == "") != (o.MACAddress == "") {
 		return fmt.Errorf("network adapter needs both EndpointID and MACAddress")
 	}
+	if o.EnableTPM {
+		if o.GuestStatePath == "" || o.RuntimeStatePath == "" {
+			return fmt.Errorf("vTPM requires both guest state and runtime state files")
+		}
+	} else if o.GuestStatePath != "" || o.RuntimeStatePath != "" {
+		return fmt.Errorf("guest state files require EnableTPM")
+	}
 	seen := map[string]bool{}
 	for _, share := range o.Shares {
 		if share.HostPath == "" {
@@ -213,18 +239,12 @@ func buildConfig(o Options) computeSystem {
 		VirtualMachine: &virtualMachine{
 			Chipset: &chipset{
 				Uefi: &uefi{
-					BootThis: &uefiBootEntry{
-						DevicePath: "Primary disk",
-						DiskNumber: 0,
-						DeviceType: "ScsiDrive",
-					},
 					ApplySecureBootTemplate: o.SecureBoot,
 					SecureBootTemplateID:    o.SecureBootTemplate,
 				},
 			},
 			ComputeTopology: &computeTopology{
 				Memory: &memory{
-					Backing:  "Virtual",
 					SizeInMB: o.MemoryMiB,
 				},
 				Processor: &processor{Count: o.CPUs},
@@ -249,6 +269,26 @@ func buildConfig(o Options) computeSystem {
 				},
 			},
 		},
+	}
+	if !o.EnableTPM {
+		cfg.VirtualMachine.Chipset.Uefi.BootThis = &uefiBootEntry{
+			DevicePath: "Primary disk",
+			DiskNumber: 0,
+			DeviceType: "ScsiDrive",
+		}
+		cfg.VirtualMachine.ComputeTopology.Memory.Backing = "Virtual"
+	} else {
+		// On Windows 11 build 26300 an HCS vTPM guest fails to start with
+		// 0x8007139F when UEFI BootThis and Memory.Backing are both present.
+		// Omit both for the vTPM profile; UEFI auto-discovers the disk.
+		cfg.VirtualMachine.GuestState = &guestState{
+			GuestStateFilePath:   o.GuestStatePath,
+			RuntimeStateFilePath: o.RuntimeStatePath,
+		}
+		cfg.VirtualMachine.SecuritySettings = &securitySettings{
+			EnableTpm: true,
+			Isolation: &isolationSettings{IsolationType: "GuestStateOnly"},
+		}
 	}
 	if o.SecureBoot == "Skip" {
 		cfg.VirtualMachine.Chipset.Uefi.SecureBootTemplateID = ""

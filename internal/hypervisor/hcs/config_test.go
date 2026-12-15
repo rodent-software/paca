@@ -4,6 +4,8 @@ package hcs
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -147,6 +149,90 @@ func TestBuildConfigWithRestoreState(t *testing.T) {
 	doc := string(data)
 	if !strings.Contains(doc, `"RestoreState":{"SaveStateFilePath":"C:\\paca-test\\state.vmrs"}`) {
 		t.Fatalf("document missing restore state:\n%s", doc)
+	}
+}
+
+func TestBuildConfigWithVTPM(t *testing.T) {
+	cfg := buildConfig(Options{
+		ID:               "paca-test",
+		DiskPath:         `C:\paca-test\disk.vhdx`,
+		MemoryMiB:        2048,
+		CPUs:             2,
+		EnableTPM:        true,
+		GuestStatePath:   `C:\paca-test\vm.vmgs`,
+		RuntimeStatePath: `C:\paca-test\vm.vmrs`,
+	})
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	for _, want := range []string{
+		`"GuestState":{"GuestStateFilePath":"C:\\paca-test\\vm.vmgs","RuntimeStateFilePath":"C:\\paca-test\\vm.vmrs"}`,
+		`"SecuritySettings":{"EnableTpm":true,"Isolation":{"IsolationType":"GuestStateOnly"}}`,
+		`"ApplySecureBootTemplate":"Apply"`,
+		`"SecureBootTemplateId":"` + defaultSecureBootTemplate + `"`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Fatalf("document missing %s:\n%s", want, doc)
+		}
+	}
+	for _, unwanted := range []string{`"BootThis"`, `"Backing"`, `"DeviceType":"ScsiDrive"`} {
+		if strings.Contains(doc, unwanted) {
+			t.Fatalf("vTPM document must omit %s:\n%s", unwanted, doc)
+		}
+	}
+}
+
+func TestOptionsValidateVTPM(t *testing.T) {
+	base := Options{
+		ID:               "id",
+		DiskPath:         `C:\disk.vhdx`,
+		MemoryMiB:        512,
+		CPUs:             1,
+		EnableTPM:        true,
+		GuestStatePath:   `C:\vm.vmgs`,
+		RuntimeStatePath: `C:\vm.vmrs`,
+	}
+	base.setDefaults()
+	if err := base.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*Options){
+		"missing guest state":   func(o *Options) { o.GuestStatePath = "" },
+		"missing runtime state": func(o *Options) { o.RuntimeStatePath = "" },
+		"paths without TPM":     func(o *Options) { o.EnableTPM = false },
+	} {
+		options := base
+		mutate(&options)
+		if err := options.validate(); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+	}
+}
+
+func TestCreateEmptyGuestStateFileFixture(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vm.vmgs")
+	if err := CreateEmptyGuestStateFile(path); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != emptyGuestStateSize {
+		t.Fatalf("guest state size = %d, want %d", info.Size(), emptyGuestStateSize)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data[:1024]), "EFI PART") {
+		t.Fatal("guest state fixture is missing its GPT header")
+	}
+	if err := CreateEmptyGuestStateFile(filepath.Join(dir, "missing", "vm.vmgs")); err == nil {
+		t.Fatal("guest state creation in a missing directory was accepted")
 	}
 }
 

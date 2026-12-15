@@ -117,10 +117,27 @@ func (m *machine) Start(ctx context.Context) error {
 		MACAddress:       m.spec.MACAddress,
 		Shares:           m.spec.Shares,
 		RestoreStatePath: m.spec.RestoreStatePath,
+		EnableTPM:        m.spec.EnableTPM,
+		GuestStatePath:   m.spec.GuestStatePath,
+		RuntimeStatePath: m.spec.RuntimeStatePath,
 	}
 	opts.setDefaults()
 	if err := opts.validate(); err != nil {
 		return fmt.Errorf("hcs: %w", err)
+	}
+	if opts.EnableTPM {
+		for _, path := range []string{opts.GuestStatePath, opts.RuntimeStatePath} {
+			info, err := os.Stat(path)
+			if err != nil {
+				return fmt.Errorf("hcs: vTPM state file %s: %w", path, err)
+			}
+			if info.IsDir() {
+				return fmt.Errorf("hcs: vTPM state file %s is a directory", path)
+			}
+			if err := hcsGrantVmAccess(m.id, path); err != nil {
+				return fmt.Errorf("hcs: grant vTPM state access %s: %w", path, err)
+			}
+		}
 	}
 	cfgJSON, err := json.Marshal(buildConfig(opts))
 	if err != nil {

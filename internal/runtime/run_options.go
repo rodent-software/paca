@@ -30,6 +30,7 @@ type RunOptions struct {
 	Network         string // "none" (default) or "nat"
 	Shares          []run.Share
 	Publish         []string
+	VTPM            bool   // Windows: boot HCS with a vTPM and Secure Boot
 	Snapshot        string // Windows: restore a saved HCS snapshot by name
 	Stdout          io.Writer
 	Stderr          io.Writer

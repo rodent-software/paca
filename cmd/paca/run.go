@@ -155,6 +155,14 @@ func runCommand(args []string) error {
 			options.Publish = append(options.Publish, args[i])
 		case strings.HasPrefix(args[i], "--publish="):
 			options.Publish = append(options.Publish, strings.TrimPrefix(args[i], "--publish="))
+		case args[i] == "--vtpm":
+			options.VTPM = true
+		case strings.HasPrefix(args[i], "--vtpm="):
+			value, err := strconv.ParseBool(strings.TrimPrefix(args[i], "--vtpm="))
+			if err != nil {
+				return fmt.Errorf("--vtpm needs a boolean: %w", err)
+			}
+			options.VTPM = value
 		case args[i] == "--snapshot":
 			if err := runNextValue(args, &i, "--snapshot"); err != nil {
 				return err

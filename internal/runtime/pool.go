@@ -166,6 +166,9 @@ func poolProfileFor(homeDir, imageName string, options CreateOptions) (poolProfi
 	if err != nil {
 		return poolProfile{}, fmt.Errorf("%s is not an image: %w", imageName, err)
 	}
+	if options.VTPM || img.Config.VTPM {
+		return poolProfile{}, errors.New("--vtpm cannot be combined with --pool")
+	}
 	fingerprint, err := PoolFingerprint(imageDir)
 	if err != nil {
 		return poolProfile{}, err

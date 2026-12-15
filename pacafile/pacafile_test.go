@@ -467,6 +467,36 @@ func TestImageDefaults(t *testing.T) {
 	}
 }
 
+func TestWindowsVTPMResolve(t *testing.T) {
+	text := beforeBuild(validLinux, "platform:\n  os: windows\n  arch: amd64\n")
+	text = strings.Replace(text, "build:\n", "build:\n  vtpm: true\n", 1)
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !file.Build.VTPM {
+		t.Fatal("build.vtpm was not parsed")
+	}
+	plan, err := Resolve(file, "windows", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.File.Build.VTPM {
+		t.Fatal("plan lost build.vtpm")
+	}
+	linuxFile, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	linuxFile.Platform = nil
+	if _, err := Resolve(linuxFile, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "build.vtpm") {
+		t.Fatalf("linux vTPM error = %v", err)
+	}
+	if !strings.Contains(Schema(), `"vtpm"`) {
+		t.Fatal("schema is missing build.vtpm")
+	}
+}
+
 func TestWindowsResolveRequiresMatchingHost(t *testing.T) {
 	text := beforeBuild(validLinux, "platform:\n  os: windows\n  arch: amd64\n")
 	file, err := Parse([]byte(text))

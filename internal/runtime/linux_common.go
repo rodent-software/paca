@@ -33,6 +33,9 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if options.Snapshot != "" {
 		return 0, errors.New("--snapshot requires a Windows host with Hyper-V")
 	}
+	if options.VTPM {
+		return 0, errors.New("--vtpm is only supported for Windows HCS guests")
+	}
 	if len(options.Shares) > 0 {
 		return 0, errors.New("--share is not supported for one-shot Linux runs; use paca create --share instead")
 	}

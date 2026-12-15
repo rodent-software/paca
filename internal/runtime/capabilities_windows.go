@@ -23,6 +23,7 @@ type Capabilities struct {
 	Root        bool     `json:"root"`
 	Pool        bool     `json:"pool"`
 	Snapshot    bool     `json:"snapshot"`
+	VTPM        bool     `json:"vtpm"`
 }
 
 var procGetPhysicallyInstalledSystemMemory = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetPhysicallyInstalledSystemMemory")
@@ -53,5 +54,6 @@ func HostCapabilities() Capabilities {
 		Root:        false,
 		Pool:        true,
 		Snapshot:    true,
+		VTPM:        true,
 	}
 }

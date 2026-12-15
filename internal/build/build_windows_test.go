@@ -31,6 +31,11 @@ func TestValidateWindowsBuildRejectsUnsupportedBeforeBoot(t *testing.T) {
 	if err := validateWindowsBuild(plan, nil); err != nil {
 		t.Fatalf("valid plan rejected: %v", err)
 	}
+	vtpmPlan := plan
+	vtpmPlan.File.Build.VTPM = true
+	if err := validateWindowsBuild(vtpmPlan, nil); err != nil {
+		t.Fatalf("vtpm plan rejected: %v", err)
+	}
 
 	plan.File.Build.Network = "nat"
 	if err := validateWindowsBuild(plan, nil); err != nil {

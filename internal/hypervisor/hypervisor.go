@@ -32,6 +32,10 @@ type Spec struct {
 	Shares           []Share
 	SerialLog        string
 	RestoreStatePath string
+	// EnableTPM enables the HCS vTPM with prepared guest/runtime state files.
+	EnableTPM        bool
+	GuestStatePath   string
+	RuntimeStatePath string
 
 	// KVM/Cloud Hypervisor fields. VZ ignores them.
 	KernelPath      string

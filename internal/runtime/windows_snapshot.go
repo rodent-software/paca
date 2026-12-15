@@ -384,6 +384,9 @@ func WindowsSnapshotCreate(ctx context.Context, homeDir, imageName string, optio
 	if err != nil {
 		return WindowsSnapshotRecord{}, err
 	}
+	if img.Config.VTPM {
+		return WindowsSnapshotRecord{}, errors.New("snapshot create does not support vTPM images yet")
+	}
 	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
 	fingerprint, err := PoolFingerprint(img.Dir)
 	if err != nil {

@@ -74,6 +74,9 @@ type State struct {
 	Snapshot          string   `json:"snapshot,omitempty"`
 	SnapshotStatePath string   `json:"snapshotStatePath,omitempty"`
 	SnapshotDisks     []string `json:"snapshotDisks,omitempty"`
+	// VTPM marks a Windows HCS run booted with an ephemeral vTPM and the
+	// per-run guest/runtime state files in the run directory.
+	VTPM bool `json:"vtpm,omitempty"`
 }
 
 func (s State) Dir() string { return s.RunDirectory }

@@ -32,9 +32,20 @@ the stable HvSocket service GUID documented in
   with `SaveType: ToFile`; it was validated on host build 26300 with the
   prepared Windows 11 image. Saved state is tied to the host build and image
   fingerprint, and is rejected after an upgrade or image change.
-- vTPM is not required for the prepared Windows 11 image used by this path.
-  HCS vTPM needs prepared `GuestState` files created from an elevated session;
-  that remains a follow-up.
+- vTPM is opt-in (`--vtpm`, or `paca image import --vtpm` / `paca image
+  prepare --vtpm`). No elevated host setup is required: Paca writes a fresh
+  per-run empty HCS guest state file (`vm.vmgs`) from a packaged 4 MiB empty
+  VMGS fixture and creates the empty runtime state file (`vm.vmrs`) through
+  `computecore.dll`'s `HcsCreateEmptyRuntimeStateFile`, which works from a
+  Medium-IL `Hyper-V Administrators` token. `HcsCreateEmptyGuestStateFile`
+  itself returns `Access denied` from that token, which is why the portable
+  empty VMGS fixture is embedded. Both files live in the run directory and are
+  deleted with the run; no host-global state files or registry entries are
+  created.
+- On the tested Windows 11 build 26300, an HCS vTPM guest fails to start with
+  `The group or resource is not in the correct state` (`0x8007139F`) when both
+  UEFI `BootThis` and `Memory.Backing` are present. The vTPM profile omits both
+  and UEFI discovers the SCSI disk; non-vTPM guests keep the previous document.
 
 ## Base image path
 
@@ -82,9 +93,11 @@ With a prepared image in the local store or `<home>/vms`:
 ```sh
 paca capabilities
 paca run win-base -- cmd.exe /c echo hello
+paca run win-base --vtpm -- powershell.exe -NoProfile -Command Get-Tpm
 paca run win-base --share 'C:\work' -- cmd.exe /c dir C:\workspace
 paca create win-base --name win --publish 8080:80
 paca create win-base --name nat --network nat
+paca create win-base --name tpm --vtpm
 paca ip nat
 paca create win-base --name shared --share 'C:\work:work:C:\workspace:ro'
 paca create win-base --name warm --pool --pool-target 1
@@ -119,6 +132,47 @@ forwards accepted connections through a fresh HvSocket agent connection to
 the guest service on `127.0.0.1:<guest-port>`. It works with the guest's
 loopback interface, does not require a guest network adapter, and works with
 or without `--network nat`, for both `run` and `create`.
+
+## vTPM
+
+`--vtpm` on `paca run` and `paca create` boots the Windows guest with an HCS
+vTPM and Secure Boot (`SecuritySettings.EnableTpm: true`,
+`Isolation.IsolationType: GuestStateOnly`). It is opt-in and ephemeral: each
+run gets a fresh vTPM and per-run `vm.vmgs` / `vm.vmrs` files in the run
+directory, and `rm` or `gc` removes the run directory and both state files.
+
+```sh
+paca run win-base --vtpm -- powershell.exe -NoProfile -Command "Get-Tpm | Format-List; Confirm-SecureBootUEFI"
+paca create win-base --name tpm --vtpm
+paca exec tpm -- cmd.exe /c "powershell.exe -NoProfile -Command Get-Tpm"
+paca rm tpm
+```
+
+Validate the vTPM from the guest with `Get-Tpm` (`TpmPresent`, `TpmReady` and
+`TpmEnabled` should be true, `ManufacturerIdTxt` is `MSFT`, and `Win32_Tpm`
+`SpecVersion` is `2.0`) and `Confirm-SecureBootUEFI` (true). The guest sees a
+TPM 2.0 device with Secure Boot enforced; on `rodent-2` a vTPM one-shot run
+booted and answered in 31.2 s, the same as a non-vTPM cold boot.
+
+- `--vtpm` cannot be combined with `--snapshot`, `--pool`, or a build-cache
+  snapshot; those combinations are rejected before a run directory or HCS
+  system is created. Snapshot descriptors do not include vTPM state yet, so
+  `paca snapshot create` also rejects images marked for vTPM.
+- Mark an image to default to vTPM with `paca image import <name> --os windows
+  --arch amd64 --disk <file> --vtpm` or `paca image prepare <name> --vtpm`. The
+  image `config.json` records `"vtpm": true`; explicit `--vtpm` on
+  `run`/`create` is equivalent for one run. Existing images default to false,
+  so the non-vTPM path is unchanged.
+- `paca capabilities` reports `vtpm true`. State-file errors are explicit: a
+  missing run state file, a missing vTPM state path, or an invalid HCS vTPM
+  start fails before or during boot rather than silently dropping to a
+  non-vTPM guest. Error signatures: missing vTPM state files fail HCS create
+  with `The system cannot find the file specified` (worker event 3040,
+  `0x80070002`); calling `HcsCreateEmptyGuestStateFile` from a Medium-IL
+  Hyper-V Administrators token returns `Access denied` (`0x80070005`), while
+  `HcsCreateEmptyRuntimeStateFile` succeeds; including both UEFI `BootThis` and
+  `Memory.Backing` with `EnableTpm` on build 26300 fails start with
+  `0x8007139F`.
 
 ## NAT networking
 
@@ -221,9 +275,11 @@ a mismatched image cold-boots instead of claiming. Pool slots are eligible for
 the `none` network only and are not used when `--publish` or `--share` is
 requested, because those attach to a specific run; `--pool` with `--share`
 cold-boots without claiming. `--pool` with `--network nat` and
-`paca pool fill --network nat` are rejected before boot.
+`paca pool fill --network nat` are rejected before boot. vTPM images and
+`--vtpm` are not pool-eligible; `create --pool`/`pool fill` reject them before
+creating a pool record or run directory.
 
-`paca capabilities` reports `warm pool true`, `snapshots true` and a
+`paca capabilities` reports `warm pool true`, `snapshots true`, `vtpm true` and a
 conservative `maxGuests` of 2. Without `--pool-target`, the pool targets up to 2 idle
 slots (and never exceeds the guest cap); pass `--pool-target 1` on a host
 where only one warm guest fits comfortably. Set `PACA_POOL=1` to default
@@ -305,7 +361,9 @@ Limitations and fallback:
   Windows 11 guest. Saved state is not guaranteed to survive Windows host build
   changes (the fingerprint invalidates it) and has not been validated on other
   host builds or Windows Server.
-- The snapshot profile does not include network adapters, VSMB shares, or vTPM.
+- The snapshot profile does not include network adapters, VSMB shares, or vTPM;
+  `--vtpm` with `--snapshot` and `paca snapshot create` on a vTPM-default image
+  are rejected before boot.
 - Restore is slower than the 2 s scope target and much slower than the warm
   pool, so `--snapshot` stays explicit and the warm pool remains the default.
   An explicit snapshot failure is reported; there is no silent cold-boot or
@@ -330,6 +388,8 @@ Measured on `rodent-2` (Windows 11 build 26300, prepared Windows 11 26100 image,
 | Restore first exec (n=5) | 22–25 ms |
 | Restore wall time (n=5) | 3.11–3.23 s |
 | Scope target p95 ≤ 2 s | not met by snapshot restore; warm pool remains the fast path |
+| vTPM guest (`paca run --vtpm`) boot + TPM command | 31.2 s boot; `Get-Tpm` and Secure Boot checks passed (TPM 2.0, MSFT) |
+| vTPM Pacafile build (`build.vtpm: true`) | step saw `TpmPresent/Ready=True`, `Confirm-SecureBootUEFI=True`; `step caching is disabled for vTPM builds` logged; output config `vtpm=true` |
 | Two-step cached Windows build, first run (172 s wall) | both steps cached; snapshot disks 4.8 GiB + 1.1 GiB, state ~562–563 MiB each |
 | Same two-step build, unchanged second run (111 s wall) | both steps skipped as cache hits; no Windows boot, restore-only then flatten/save |
 | Cache hit after non-cacheable copy step (138 s vs 160 s first run) | copy step runs, cached step skipped; boot still paid for the uncached step |
@@ -407,6 +467,11 @@ Windows builder semantics:
   `<home>/cache/build/<id>`. The builder does not use host shares; it copies
   the cache directory into the guest before a step that references it and
   copies it back after the step succeeds.
+- `build.vtpm: true` boots the build guest with a vTPM and Secure Boot, so
+  build steps can use a TPM-aware command. The output artifact's image config
+  records `"vtpm": true`. Step caching is disabled for vTPM builds (the
+  builder logs `paca: step caching is disabled for vTPM builds`); an unchanged
+  vTPM build reruns its steps rather than restoring a non-vTPM cache snapshot.
 - Step-level `cache: true` uses the local cache at `<home>/cache/build/index`
   and `<home>/cache/build/snapshots`. A cacheable step's key covers the base
   image digest, the prior state/snapshot ID, the normalized step, platform,
@@ -484,3 +549,16 @@ read-only `C:\ro`) showed host edits live in the guest, wrote guest changes
 through to the host, and denied guest writes to the read-only share. Removing
 the run left zero HCS compute systems and no run directory; killing the VM host
 followed by `paca gc` did the same.
+
+vTPM verification on the prepared Windows 11 guest: `paca run --vtpm`,
+`paca create --vtpm`, a vTPM-default image marked with `paca image prepare
+--vtpm`, an image imported with `paca image import --vtpm`, and a Pacafile with
+`build.vtpm: true` all booted with Secure Boot and reported `TpmPresent`,
+`TpmReady` and `TpmEnabled` true via `Get-Tpm` (TPM 2.0, `MSFT`), with
+`Confirm-SecureBootUEFI` true. A non-vTPM run kept the previous config and
+created no `vm.vmgs`/`vm.vmrs` files. `--vtpm` with `--snapshot`, `--pool`, or a
+cache snapshot and `paca snapshot create` on a vTPM-default image were rejected
+before boot. After `rm`/`gc`, zero HCS compute systems remained and no run
+directories or `vm.vmgs`/`vm.vmrs` files were left under the home directory or
+outside image stores. The builder's vTPM run also left zero HCS systems and no
+build run/cache directories.

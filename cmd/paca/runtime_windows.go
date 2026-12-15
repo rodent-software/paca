@@ -88,6 +88,7 @@ func capabilitiesCommand(args []string) error {
 	fmt.Printf("root       %v\n", caps.Root)
 	fmt.Printf("warm pool  %v\n", caps.Pool)
 	fmt.Printf("snapshots  %v\n", caps.Snapshot)
+	fmt.Printf("vtpm       %v\n", caps.VTPM)
 	return nil
 }
 
@@ -104,6 +105,7 @@ func imagePrepareCommand(args []string) {
 		name, flagHome string
 		guestAgent     = `C:\paca-spike\paca-agent.exe`
 		force          bool
+		vtpm           bool
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -125,17 +127,19 @@ func imagePrepareCommand(args []string) {
 			flagHome = strings.TrimPrefix(args[i], "--home=")
 		case args[i] == "--force":
 			force = true
+		case args[i] == "--vtpm":
+			vtpm = true
 		case strings.HasPrefix(args[i], "-"):
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
 			if name != "" {
-				fail(errors.New("usage: paca image prepare <image> [--agent <guest-path>] [--force]"))
+				fail(errors.New("usage: paca image prepare <image> [--agent <guest-path>] [--force] [--vtpm]"))
 			}
 			name = args[i]
 		}
 	}
 	if name == "" {
-		fail(errors.New("usage: paca image prepare <image> [--agent <guest-path>] [--force]"))
+		fail(errors.New("usage: paca image prepare <image> [--agent <guest-path>] [--force] [--vtpm]"))
 	}
 	dir, err := homeDir(flagHome)
 	if err != nil {
@@ -151,8 +155,24 @@ func imagePrepareCommand(args []string) {
 	if _, err := os.Stat(img.DiskPath()); err != nil {
 		fail(fmt.Errorf("%s has no VHDX disk: %w", name, err))
 	}
+	vtpmChanged := false
+	if vtpm && !img.Config.VTPM {
+		img.Config.VTPM = true
+		configData, err := json.MarshalIndent(img.Config, "", "  ")
+		if err != nil {
+			fail(err)
+		}
+		if err := os.WriteFile(filepath.Join(img.Dir, "config.json"), configData, 0o644); err != nil {
+			fail(err)
+		}
+		vtpmChanged = true
+	}
 	if img.Agent != nil && !force {
-		fmt.Printf("%s is already prepared; use --force\n", name)
+		if vtpmChanged {
+			fmt.Printf("%s is marked for vTPM and already prepared\n", name)
+		} else {
+			fmt.Printf("%s is already prepared; use --force\n", name)
+		}
 		return
 	}
 	marker := image.AgentMarker{
@@ -219,6 +239,7 @@ func createCommand(args []string) error {
 		shares                         []run.Share
 		publish                        []string
 		snapshot                       string
+		vtpm                           bool
 		options                        runtime.CreateOptions
 	)
 	pool = os.Getenv("PACA_POOL") != "" && os.Getenv("PACA_POOL") != "0"
@@ -283,6 +304,14 @@ func createCommand(args []string) error {
 				return err
 			}
 			cpu = value
+		case args[i] == "--vtpm":
+			vtpm = true
+		case strings.HasPrefix(args[i], "--vtpm="):
+			value, err := strconv.ParseBool(strings.TrimPrefix(args[i], "--vtpm="))
+			if err != nil {
+				return fmt.Errorf("--vtpm needs a boolean: %w", err)
+			}
+			vtpm = value
 		case args[i] == "--pool":
 			pool = true
 			poolExplicit = true
@@ -403,6 +432,7 @@ func createCommand(args []string) error {
 	options.Shares = shares
 	options.Publish = publish
 	options.Snapshot = snapshot
+	options.VTPM = vtpm
 	if snapshot != "" && !poolExplicit {
 		pool = false
 	}

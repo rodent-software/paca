@@ -41,6 +41,8 @@ type CreateOptions struct {
 	CPUCount    int
 	Shares      []run.Share
 	Publish     []string
+	// VTPM is only accepted by the Windows HCS runtime.
+	VTPM bool
 	// Linux guest overrides. Empty values use installed assets.
 	Kernel     string
 	Initramfs  string
@@ -92,6 +94,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	if img.Config.Arch != "arm64" {
 		return run.State{}, fmt.Errorf("image is darwin/%s; this host runs darwin/arm64 disk images", img.Config.Arch)
+	}
+	if options.VTPM {
+		return run.State{}, errors.New("--vtpm is only supported for Windows HCS guests")
 	}
 	if options.Network == "bridge" {
 		// Keep the historical bridge alias for macOS disk images. Linux

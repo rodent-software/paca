@@ -4,6 +4,7 @@ package build
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -111,8 +112,12 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if network == "" {
 		network = "none"
 	}
+	vtpm := plan.File.Build.VTPM || base.Config.VTPM
+	if vtpm && cacheEnabled {
+		fmt.Fprintln(log, "paca: step caching is disabled for vTPM builds")
+	}
 	var buildCache *windowsBuildCache
-	if cacheEnabled {
+	if cacheEnabled && !vtpm {
 		fingerprint, err := pacaRuntime.PoolFingerprint(base.Dir)
 		if err != nil {
 			return err
@@ -154,6 +159,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		cpu:           cpu,
 		memoryMiB:     memory,
 		network:       network,
+		vtpm:          vtpm,
 		cache:         buildCache,
 		parent:        manifest.Digest,
 	}
@@ -176,6 +182,16 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	built, err := image.Load(home.ImageDir(homeDir, committedName))
 	if err != nil {
 		return fmt.Errorf("load committed image: %w", err)
+	}
+	if vtpm && !built.Config.VTPM {
+		built.Config.VTPM = true
+		configData, err := json.MarshalIndent(built.Config, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(built.Dir, "config.json"), configData, 0o644); err != nil {
+			return err
+		}
 	}
 	out, err := artifact.ParseReference(plan.Target)
 	if err != nil {
@@ -336,6 +352,7 @@ type windowsBuild struct {
 	cpu            int
 	memoryMiB      int
 	network        string
+	vtpm           bool
 	cache          *windowsBuildCache
 	parent         artifact.Digest
 	parentSnapshot *windowsCacheSnapshotRecord

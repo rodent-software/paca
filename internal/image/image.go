@@ -177,6 +177,7 @@ type Summary struct {
 	Arch           string             `json:"arch"`
 	Driver         string             `json:"driver"`
 	DiskFormat     string             `json:"diskFormat"`
+	VTPM           bool               `json:"vtpm,omitempty"`
 	DiskBytes      int64              `json:"diskBytes"`
 	NVRAMBytes     int64              `json:"nvramBytes,omitempty"`
 	Prepared       bool               `json:"prepared"`
@@ -215,6 +216,7 @@ func (i Image) Summary() Summary {
 		Arch:           i.Config.Arch,
 		Driver:         Driver(i.Config.OS),
 		DiskFormat:     i.Config.DiskFormat,
+		VTPM:           i.Config.VTPM,
 		Prepared:       i.Prepared(),
 		Manifest:       i.Manifest,
 		LegacyManifest: i.LegacyManifest,
