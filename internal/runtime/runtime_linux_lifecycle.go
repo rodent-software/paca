@@ -363,7 +363,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		return err
 	}
 
-	forwarders, err := startLinuxForwards(ctx, machine, state.AgentPort, state.Publish, nil)
+	forwarders, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, nil)
 	if err != nil {
 		_ = machine.Stop(ctx)
 		return err

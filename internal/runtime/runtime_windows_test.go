@@ -84,3 +84,18 @@ func TestWindowsProcessAlive(t *testing.T) {
 		t.Fatal("pid 0 reported alive")
 	}
 }
+
+func TestWindowsPublishValidationBeforeBoot(t *testing.T) {
+	homeDir := t.TempDir()
+	_, err := Run(context.Background(), homeDir, "missing", RunOptions{Publish: []string{"not-a-mapping"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "invalid publish") {
+		t.Fatalf("Run publish error = %v", err)
+	}
+	_, err = Create(homeDir, "missing", CreateOptions{Publish: []string{"8080:99999"}})
+	if err == nil || !strings.Contains(err.Error(), "invalid publish") {
+		t.Fatalf("Create publish error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected publish created runs directory: %v", statErr)
+	}
+}

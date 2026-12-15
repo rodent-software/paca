@@ -14,10 +14,12 @@ import (
 	"rodent.software/paca/internal/proxy"
 )
 
-// linuxForwards owns host loopback listeners that tunnel to guest loopback
-// TCP ports through the agent. It is used by both `paca run` and the run
-// daemon, so every accepted host connection gets its own agent connection.
-type linuxForwards struct {
+// agentForwards owns host loopback listeners that tunnel to guest loopback
+// TCP ports through the agent. Linux/VZ and Windows use it for `paca run` and
+// the run daemon, so every accepted host connection gets its own agent
+// connection. On Windows this publishes services without a guest network
+// adapter.
+type agentForwards struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	machine hypervisor.Machine
@@ -56,9 +58,9 @@ func validatePublish(mappings []string) error {
 	return nil
 }
 
-func startLinuxForwards(ctx context.Context, machine hypervisor.Machine, agentPort uint32, mappings []string, logf func(string)) (*linuxForwards, error) {
+func startAgentForwards(ctx context.Context, machine hypervisor.Machine, agentPort uint32, mappings []string, logf func(string)) (*agentForwards, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	f := &linuxForwards{
+	f := &agentForwards{
 		ctx:     ctx,
 		cancel:  cancel,
 		machine: machine,
@@ -93,7 +95,7 @@ func startLinuxForwards(ctx context.Context, machine hypervisor.Machine, agentPo
 	return f, nil
 }
 
-func (f *linuxForwards) accept(listener net.Listener, guestPort uint16) {
+func (f *agentForwards) accept(listener net.Listener, guestPort uint16) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -107,7 +109,7 @@ func (f *linuxForwards) accept(listener net.Listener, guestPort uint16) {
 	}
 }
 
-func (f *linuxForwards) handle(conn net.Conn, guestPort uint16) {
+func (f *agentForwards) handle(conn net.Conn, guestPort uint16) {
 	defer conn.Close()
 	agentConn, err := f.machine.AgentConn(f.ctx, f.port, 30*time.Second)
 	if err != nil {
@@ -129,7 +131,7 @@ func (f *linuxForwards) handle(conn net.Conn, guestPort uint16) {
 	proxy.Splice(conn, remote)
 }
 
-func (f *linuxForwards) track(conns ...net.Conn) bool {
+func (f *agentForwards) track(conns ...net.Conn) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
@@ -141,7 +143,7 @@ func (f *linuxForwards) track(conns ...net.Conn) bool {
 	return true
 }
 
-func (f *linuxForwards) untrack(conns ...net.Conn) {
+func (f *agentForwards) untrack(conns ...net.Conn) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, conn := range conns {
@@ -151,7 +153,7 @@ func (f *linuxForwards) untrack(conns ...net.Conn) {
 
 // Close stops listeners and active forwarded connections and waits for the
 // handlers to return.
-func (f *linuxForwards) Close() error {
+func (f *agentForwards) Close() error {
 	if f == nil {
 		return nil
 	}

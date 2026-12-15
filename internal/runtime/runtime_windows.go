@@ -107,8 +107,8 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if options.Network != "none" {
 		return 0, fmt.Errorf("network %q is not supported for Windows guests yet; use none", options.Network)
 	}
-	if len(options.Publish) != 0 {
-		return 0, errors.New("--publish is not supported for Windows guests yet")
+	if err := validatePublish(options.Publish); err != nil {
+		return 0, err
 	}
 	if options.User != "" {
 		return 0, errors.New("guest user selection is not implemented on Windows yet")
@@ -197,6 +197,11 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, fmt.Errorf("guest agent handshake: %w", err)
 	}
 	defer client.Close()
+	forwards, err := startAgentForwards(ctx, machine, state.AgentPort, options.Publish, options.Log)
+	if err != nil {
+		return 0, err
+	}
+	defer forwards.Close()
 	go func() {
 		<-ctx.Done()
 		client.Close()
@@ -345,8 +350,8 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if len(options.Shares) != 0 {
 		return run.State{}, errors.New("shares are not implemented on Windows yet; use `paca cp` instead")
 	}
-	if len(options.Publish) != 0 {
-		return run.State{}, errors.New("--publish is not supported for Windows guests yet")
+	if err := validatePublish(options.Publish); err != nil {
+		return run.State{}, err
 	}
 	if options.BootTimeout <= 0 {
 		options.BootTimeout = 180 * time.Second
@@ -390,6 +395,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	network := "none"
 	state := run.NewState(name, imageName, img.Dir, runDir, img.Agent.Port)
 	state.Network = &network
+	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
 	if err := state.Save(); err != nil {
@@ -572,6 +578,13 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	if err := waitWindowsAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 		return err
 	}
+	forwards, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, func(message string) {
+		fmt.Fprintln(os.Stderr, message)
+	})
+	if err != nil {
+		return err
+	}
+	defer forwards.Close()
 	if err := os.WriteFile(filepath.Join(runDir, run.ReadyName), nil, 0o644); err != nil {
 		return err
 	}

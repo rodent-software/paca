@@ -184,7 +184,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, withSerial(err, runDir)
 	}
 	defer client.Close()
-	forwarders, err := startLinuxForwards(ctx, machine, image.LinuxAgentPort, options.Publish, options.Log)
+	forwarders, err := startAgentForwards(ctx, machine, image.LinuxAgentPort, options.Publish, options.Log)
 	if err != nil {
 		return 0, err
 	}

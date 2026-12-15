@@ -52,11 +52,11 @@ The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 |---|---|---|
 | macOS on Apple silicon | macOS, `linux/arm64` rootfs | `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish) |
 | Linux with KVM | Linux rootfs | `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push |
-| Windows with Hyper-V | Windows | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc` and Pacafile builds through HCS and HvSocket; prepared VHDX import only; no networking, snapshot, or warm pool yet |
+| Windows with Hyper-V | Windows | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc` and Pacafile builds through HCS and HvSocket; prepared VHDX import only; agent-tunnelled `--publish`; no NAT networking, snapshot, or warm pool yet |
 
 macOS guests run only on Apple hardware. `paca run` works for `linux/arm64`
 rootfs images on macOS; macOS disk images use `paca create` and `paca exec`.
-Windows support runs from source on Windows 11 with Hyper-V; networking, snapshots, a warm pool and packaged Windows installers are follow-ups.
+Windows support runs from source on Windows 11 with Hyper-V; NAT networking, snapshots, a warm pool and packaged Windows installers are follow-ups.
 
 Linux is the speed proof. On the pinned development host, cold boot to the first
 command measured p50 395 ms and p95 409 ms, with eight VMs in the density smoke.

@@ -64,7 +64,7 @@ With a prepared image in the local store or `<home>/vms`:
 
 ```sh
 paca run win-base -- cmd.exe /c echo hello
-paca create win-base --name win
+paca create win-base --name win --publish 8080:80
 paca exec win -- cmd.exe /c ver
 paca cp ./payload.txt win:C:\Windows\Temp\payload.txt
 paca cp win:C:\Windows\Temp\payload.txt ./payload.txt
@@ -82,8 +82,14 @@ guest. Killing the VM host process terminates the HCS system through
 `ShouldTerminateOnLastHandleClosed`; `paca gc` removes the orphaned run
 directory.
 
-Not implemented yet: guest networking (`--network nat`, `ip`, `--publish`),
-host directory shares (`--share`), snapshots, and a warm pool. Those options
+`--publish <host-port>:<guest-port>` listens on `127.0.0.1` on the host and
+forwards accepted connections through a fresh HvSocket agent connection to
+the guest service on `127.0.0.1:<guest-port>`. It works with the guest's
+loopback interface and does not require a guest network adapter, for both
+`run` and `create`.
+
+Not implemented yet: guest networking (`--network nat` and `ip`), host
+directory shares (`--share`), snapshots, and a warm pool. Those options
 fail before boot with a clear error.
 
 ## Pacafile builds
@@ -139,7 +145,7 @@ Windows builder semantics:
 - Step-level `cache: true` is not implemented for Windows yet; the step runs and
   the builder logs that caching is unavailable. `--no-cache` is accepted.
 - Unsupported steps fail before boot: guest `user` selection, `copy.mode`,
-  `copy.owner`, `reboot`, `build.network: nat`, `--share` and `--publish`.
+  `copy.owner`, `reboot`, `build.network: nat` and `--share`.
 - `from` follows the same digest pinning and `--require-pinned` policy as the
   Linux and macOS builders. Tagged bases resolve and write the digest to the
   lockfile; release builds can require a pinned base.

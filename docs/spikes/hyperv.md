@@ -293,7 +293,9 @@ The HCS/HvSocket spike has been replaced by the product path under
   saves a bootable Paca VHDX artifact with `Pacafile.lock` provenance. Secrets
   are copied in for one step and removed; declared caches are copied in/out of
   the guest around steps. Unsupported features fail before boot.
-- Not implemented yet: networking/`--publish`, shares, snapshots/warm pool,
+- `--publish <host>:<guest>` forwards host loopback connections through the
+  agent to guest loopback, with no guest network adapter.
+- Not implemented yet: `--network nat`/guest `ip`, shares, snapshots/warm pool,
   step-level caching, and vTPM state-file preparation. `paca cp` uses the agent
   and the guest's built-in `tar.exe`; it does not expose host paths to the
   guest. See [../windows.md](../windows.md) for the base-image and builder

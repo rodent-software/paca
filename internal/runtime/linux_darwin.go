@@ -261,7 +261,7 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 	if err != nil {
 		return err
 	}
-	forwarders, err := startLinuxForwards(ctx, machine, state.AgentPort, state.Publish, nil)
+	forwarders, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, nil)
 	if err != nil {
 		return err
 	}
