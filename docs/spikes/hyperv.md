@@ -387,6 +387,92 @@ Limits and productization work (all tracked in #124):
 - Snapshot, warm pool, vTPM and builder integration were not tested for Linux
   guests.
 
+## Linux image building (S4 spike, #126)
+
+Status: **passes on `rodent-2`** (Windows 11 Pro 10.0.26300, non-elevated
+`Hyper-V Administrators` token) as of 2026-12-15. This proves Linux rootfs
+image building on Windows can be done with an HCS Linux builder guest; the
+productized builder is tracked in #127 (and the guest runtime in #124).
+
+Why guest-side: on Windows without symlink privilege or Developer Mode,
+`paca image import --os linux --rootfs-tar alpine-minirootfs.tar.gz` fails with
+`symlinkat libz.so.1.3.2 usr/lib/libz.so.1: A required privilege is not held by
+the client.` An NTFS directory cannot faithfully hold a Linux rootfs, and HCS
+Plan9 `LinuxMetadata` does not recreate host symlinks. Inside a Linux guest,
+tmpfs and 9p have real symlinks, modes and ownership.
+
+The spike used three HCS Linux boots (kernel direct boot as in #123, product
+`paca-init`/`paca-agent`, Plan9 builder rootfs with copied busybox applets and
+the real agent) and a fourth boot of the built rootfs:
+
+1. **Prepare a base artifact.** The builder guest extracted Alpine minirootfs
+   3.22 from `/inputs/alpine-minirootfs.tar.gz` (a host file, never extracted on
+   Windows), installed the product `paca-agent` at `/usr/local/bin/paca-agent`,
+   wrote `/etc/paca-base`, and created a gzip rootfs layer tar. The host
+   streamed the layer out over an agent `Exec` stdout connection and stored it
+   as a Paca artifact (`paca://local/spike-base:latest`, layer
+   `sha256:2088225a...a91`, 6,848,615 bytes; config + agent marker + cloud
+   annotations). Phase wall 1.78 s (prepare 600 ms, stream 36 ms), zero HCS
+   systems left.
+2. **Build from the store artifact.** The host resolved the base manifest from
+   the local artifact store and extracted its rootfs layer blob to a Plan9
+   input directory. A fresh builder guest extracted the base layer
+   (352 ms), received a context tar (`context.txt` = `context-v1`) over agent
+   stdin (`tar -xf -`, 5.7 ms), ran a chroot step (marker, symlink, executable
+   script, context copy; 5.8 ms), and committed a gzip rootfs tar (541 ms). The
+   host streamed the 8.2 MiB layer out (31.5 ms) and stored
+   `paca://local/spike-built:latest` (layer `sha256:e292dc44...1c`). Phase wall
+   2.07 s, zero HCS systems left. The step created `/etc/paca-built`, symlink
+   `/etc/paca-link -> /etc/paca-built`, `/etc/context-copy`, and executable
+   `/usr/local/bin/paca-tool` (0755); `/init` and `vsock.ko`/`hv_sock.ko` were
+   copied into the rootfs for the boot verification.
+3. **Re-resolve and prepare boot.** The host resolved the built manifest from
+   the store, extracted its rootfs layer blob, and a third guest turned that
+   rootfs into a gzip newc cpio initramfs (8.1 MiB) streamed back to the host
+   (phase wall 3.04 s; 1.87 s extract+cpio), zero HCS systems left.
+4. **Boot the built rootfs.** HCS booted the Alpine kernel with that initramfs
+   (no Plan9 rootfs); the rootfs `/init` loaded vsock/hv_sock and exec'd the
+   built rootfs's product `paca-agent`. The host connected over AF_VSOCK and ran
+   `/bin/sh -c ...` through the agent, getting exit 0 and:
+
+   ```
+   base-ready
+   step-ok
+   /etc/paca-built
+   step-ok
+   context-v1
+   -rwxr-xr-x    1 root     root            23 ... /usr/local/bin/paca-tool
+   tool-ok
+   SYMLINK_OK
+   EXEC_OK
+   MODE_OK
+   Linux
+   ```
+
+   Boot + exec wall 1.12 s; cleanup left zero HCS systems.
+
+What this proves and what productization still needs (#127):
+
+- **Possible:** rootfs layers can flow host→guest and guest→host as gzip tar
+  streams over the existing agent protocol and HCS Plan9 shares; Paca artifacts
+  can be written/resolved on Windows without extracting symlinks; build steps
+  (`copy` via agent stdin, `run` via chroot) preserve symlinks, modes and
+  ownership inside the guest; steps run in ~6 ms and commit tar takes ~0.5 s
+  for a 6.6 MiB Alpine rootfs.
+- **Not yet in product:** `image.Save` walks a host rootfs directory and
+  `image.Materialize`/`image.Import` extract with symlinks; `runtime.Commit`
+  imports via extraction; the Linux step cache's `IncrementalRootfsSnapshotter`
+  uses host GNU tar `--incremental`. Windows needs streaming/guest-side rootfs
+  APIs, a stable builder toolroot/initramfs and asset acquisition path, HCS
+  Linux builder wiring in `internal/build` and image storage/lifecycle that does
+  not rely on an extracted NTFS rootfs (see #124 and #127).
+- Boot verification used a spike-only `/init` in the built rootfs (since it was
+  booted as an initramfs); the product path should boot the normal Paca
+  initramfs plus a rootfs transport or a writable guest filesystem (e.g. an
+  ext4 scratch VHDX) for long-lived builds and commits.
+- The spike also confirmed the #123 timing behavior: wait ~1 s after HCS start
+  before the first AF_VSOCK dial to the Linux guest.
+
 ## Product runtime
 
 The HCS/HvSocket spike has been replaced by the product path under
