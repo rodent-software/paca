@@ -80,7 +80,7 @@ Guest support, and the order it is being built:
 |---|---|---|---|
 | Linux (KVM) | **next** — the speed proof | later: KVM with UEFI and vTPM | not supported |
 | macOS (VZ) | **implemented** (linux/arm64 rootfs; VZLinuxBootLoader, virtio-fs, vsock NAT) | later (Windows 11 arm64) | **implemented** (Go/VZ; disk/NVRAM restore and pre-booted warm pool) |
-| Windows (HCS) | later (Linux VM) | **implemented** (HCS lifecycle, HvSocket agent, VHDX builder with step cache, agent-tunnelled publish, HCN NAT networking, VSMB host shares, warm pool, snapshot restore, opt-in vTPM) | not supported |
+| Windows (HCS) | spike passed (#123); product runtime #124 | **implemented** (HCS lifecycle, HvSocket agent, VHDX builder with step cache, agent-tunnelled publish, HCN NAT networking, VSMB host shares, warm pool, snapshot restore, opt-in vTPM) | not supported |
 
 macOS guests run only on Apple hardware. That is both a licence term and a
 Virtualization.framework requirement, so no Linux or Windows host can offer
@@ -231,7 +231,7 @@ microVM track is additive.
 | S1 | Linux host, Linux guest, rootfs microVM | A Paca rootfs image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core, measured before the Paca-artifact migration): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
 | S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | met for the runtime and pool: one-job warm claim+first exec p95 273 ms, two concurrent 185 ms; real signing remains #74 |
 | S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | Windows HCS runtime, agent-tunnelled `--publish`, HCN NAT networking/`ip`, VSMB host directory shares, Pacafile builder with step cache, warm pool, snapshot restore and opt-in vTPM (`--vtpm`/`build.vtpm`, secure boot + TPM 2.0 verified) met (see [windows.md](windows.md)); warmed claim-to-first-output measured 365–513 ms over 3 smoke samples on `rodent-2`; explicit snapshot restore boot measured p50 2.61 s over 5 samples, slower than the 2 s target on its own while the warm pool remains the fast path; Windows guests on KVM/VZ remain |
-| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | Linux on macOS met: `linux/arm64` rootfs runs through `paca run` and create/exec/cp with NAT and publish (`scripts/macos-linux-proof.sh`); Windows cells planned |
+| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | Linux on macOS met: `linux/arm64` rootfs runs through `paca run` and create/exec/cp with NAT and publish (`scripts/macos-linux-proof.sh`); Linux on Windows/HCS spike passed (kernel direct boot + Plan9 rootfs + real agent exec in 1.12 s, zero HCS systems left; see [spikes/hyperv.md](spikes/hyperv.md)); product runtime tracked in #124 |
 | S5 | Vole integration and cutover | One runtime per host, Vole points at it with no feature flag | planned |
 
 S0 decided the VMM and validated the budget before the portable core hardens

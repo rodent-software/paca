@@ -280,6 +280,113 @@ The earlier Hyper-V WMI/PowerShell lifecycle remains an option behind the same
 driver interface if HCS itself fails. It is not the first implementation because
 it puts command strings and `Get-VM` parsing on the runtime path.
 
+## Linux guests (S4 spike, #123)
+
+Status: **passes on `rodent-2`** (Windows 11 Pro 10.0.26300, non-elevated
+`Hyper-V Administrators` token) as of 2026-12-15. This proves the HCS Linux
+guest transport and rootfs path; the product runtime wiring is tracked in
+#124.
+
+The Linux guest booted a stock Alpine `linux-virt` 6.12.122 x86_64 kernel and
+a product-built initramfs (`paca-init` + hv_sock/9p/overlay modules) with
+kernel direct boot:
+
+```json
+{
+  "SchemaVersion": { "Major": 2, "Minor": 5 },
+  "Owner": "paca-spike",
+  "ShouldTerminateOnLastHandleClosed": true,
+  "VirtualMachine": {
+    "Chipset": {
+      "LinuxKernelDirect": {
+        "KernelFilePath": "C:\\paca-linux-spike\\pkg\\boot\\vmlinuz-virt",
+        "InitRdPath": "C:\\paca-linux-spike\\initramfs-product.cpio.gz",
+        "KernelCmdLine": "console=ttyS0,115200 paca.agent=1 paca.share_tag=paca-root paca.share_port=50001 paca.overlay=1"
+      }
+    },
+    "ComputeTopology": {
+      "Memory": { "Backing": "Virtual", "SizeInMB": 512 },
+      "Processor": { "Count": 2 }
+    },
+    "Devices": {
+      "ComPorts": { "0": { "NamedPipe": "\\\\.\\pipe\\<guid>" } },
+      "HvSocket": {
+        "HvSocketConfig": {
+          "DefaultBindSecurityDescriptor": "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;S-1-5-32-578)",
+          "DefaultConnectSecurityDescriptor": "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;S-1-5-32-578)",
+          "ServiceTable": {}
+        }
+      },
+      "Plan9": {
+        "Shares": [{
+          "Name": "paca-root",
+          "AccessName": "paca-root",
+          "Path": "C:\\paca-linux-spike\\rootfs-spike",
+          "Port": 50001,
+          "Flags": 12
+        }]
+      }
+    },
+    "Services": { "Shutdown": {} }
+  }
+}
+```
+
+Findings and measurements:
+
+- **Direct kernel boot works**: no UEFI, SCSI disk or VHDX is needed. HCS
+  `start` completed in ~66 ms; the kernel reached `/init` and mounted proc/sys/
+  dev and Plan9 rootfs in ~0.4 s, and the product `paca-init` executed the
+  chrooted `/usr/local/bin/paca-agent` (the same linux/amd64 binary built from
+  this repo) which listened on `AF_VSOCK` port 1024.
+- **Rootfs over Plan9**: `Devices.Plan9.Shares` with `Flags: 12`
+  (`LinuxMetadata | CaseSensitive` = 0x4|0x8) exports a host directory; the
+  guest connects `AF_VSOCK` CID 2 on the share's `Port` and mounts 9p with
+  `trans=fd,rfdno=<fd>,wfdno=<fd>,msize=65536,aname=<AccessName>`. Mounting
+  read-only under overlayfs, bind pseudo-filesystems, chroot and rootfs marker
+  reads all worked. `internal/guestinit` now supports this path when
+  `paca.share_port` is set; KVM/VZ keep virtiofs.
+- **Agent transport**: the guest's `AF_VSOCK` listener is reached from the host
+  with `winio.VsockServiceID(1024)` (template GUID
+  `00000400-facb-11e6-bd58-64006a7986d3`) against the HCS VM GUID; the HCS
+  compute-system ID must be a GUID and `RuntimeId` matches it. A dial issued
+  immediately at HCS start, before the Linux `hv_sock` endpoint is ready,
+  stalls/fails and short retries did not recover; waiting ~1 s after start
+  before the first dial succeeded. Retry policy needs to account for this in
+  the product runtime.
+- **Real agent command end to end**: the host read the Paca `FrameHello`
+  (`Service: paca-agent`, UID 0, PID 1) and sent `Exec` for
+  `/bin/sh -c "echo PACA_HCS_LINUX_OK; uname -s; pwd; cat /etc/agent-marker"`.
+  The guest returned exit status 0, stdout
+  `PACA_HCS_LINUX_OK\nLinux\n/\nmarker-ok\n`, at wall **1.12 s** including the
+  1 s dial settle; the first `hello` was at 1.09 s. Cleanup left **zero HCS
+  compute systems**.
+- **Serial diagnostics**: a `Devices.ComPorts` named pipe (`"0"`) captured the
+  full Linux kernel console and `paca-init`/`paca-agent` output; this was
+  essential for debugging initramfs and socket timing.
+- **Cleanup**: HCS terminate removed the compute system; no disk was created on
+  the host, only the read-only rootfs directory and kernel/initramfs files are
+  read. `paca gc` did not need a new resource type for the spike.
+
+Limits and productization work (all tracked in #124):
+
+- The runtime (`paca run`/`create` on Windows) does not yet route Linux rootfs
+  images to HCS; `internal/runtime/linux_common.go` is built only for
+  `linux || darwin`, and the HCS backend currently builds a Windows disk
+  document.
+- Real Linux rootfs images contain symlinks and POSIX modes; extracting them
+  on NTFS without symlink privilege/Developer Mode is expected to fail, and
+  Plan9 metadata does not recreate host symlinks. A Windows materialization
+  strategy is required before real images can be claimed.
+- Kernel/modules/initramfs assets were assembled for this spike from Alpine
+  `linux-virt` 6.12.122; there is no Windows asset acquisition/build path yet.
+- Networking was not tested on this Linux guest. `--publish` should work via
+  the agent loopback forwarder once loopback is configured; NAT would need
+  `hv_netvsc` + guest static networking instead of the KVM TAP path. HCS
+  `--share` would need a Linux mount path (Plan9/9p or SMB) rather than VSMB.
+- Snapshot, warm pool, vTPM and builder integration were not tested for Linux
+  guests.
+
 ## Product runtime
 
 The HCS/HvSocket spike has been replaced by the product path under

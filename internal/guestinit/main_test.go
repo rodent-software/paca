@@ -62,3 +62,11 @@ func mustSymlink(t *testing.T, target, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestPlan9MountOptions(t *testing.T) {
+	got := plan9MountOptions(7, "paca-root")
+	want := "trans=fd,rfdno=7,wfdno=7,msize=65536,aname=paca-root"
+	if got != want {
+		t.Fatalf("plan9MountOptions = %q, want %q", got, want)
+	}
+}

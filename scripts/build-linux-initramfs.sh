@@ -36,6 +36,11 @@ CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
 	-o "$out/paca-net" "$root/cmd/paca-net"
 
 base_modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 crc32c_generic libcrc32c mbcache jbd2 ext4 virtio_blk virtio_mmio"
+# Linux guests on Windows hypervisors boot through HCS and mount the rootfs
+# from a Plan9 share over AF_VSOCK; KVM and VZ keep the virtio transports.
+if [ "$arch" = amd64 ]; then
+	base_modules="$base_modules hv_sock netfs 9pnet 9pnet_fd 9p"
+fi
 
 add_modules() {
 	dir=$1

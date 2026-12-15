@@ -25,6 +25,10 @@ const (
 	shareMount  = "/mnt"
 )
 
+// plan9ShareSocket keeps the Plan9 share connection alive for the lifetime of
+// the guest; the mounted 9p transport refers to this file descriptor.
+var plan9ShareSocket *os.File
+
 func Main() {
 	log.SetFlags(0)
 	log.SetPrefix("paca-init: ")
@@ -176,6 +180,9 @@ func mountShare(tag string, readOnly bool) (string, error) {
 	if err := os.MkdirAll(shareMount, 0o755); err != nil {
 		return "", err
 	}
+	if port := cmdlineInt("paca.share_port", 0); port > 0 {
+		return mountPlan9Share(tag, port, readOnly)
+	}
 	flags := uintptr(0)
 	if readOnly {
 		flags = unix.MS_RDONLY
@@ -195,6 +202,77 @@ func mountShare(tag string, readOnly bool) (string, error) {
 		return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, err)
 	}
 	return shareMount, nil
+}
+
+// mountPlan9Share mounts a host directory exported by HCS Plan9 over an
+// AF_VSOCK connection to the Hyper-V host (CID 2). HCS exposes each Plan9
+// share on its own vsock port; the guest connects and hands the socket to the
+// kernel's 9p fd transport.
+func mountPlan9Share(aname string, port int, readOnly bool) (string, error) {
+	flags := uintptr(0)
+	if readOnly {
+		flags = unix.MS_RDONLY
+	}
+	var last error
+	for i := 0; i < 50; i++ {
+		socket, err := dialPlan9Share(uint32(port))
+		if err == nil {
+			err = unix.Mount(aname, shareMount, "9p", flags, plan9MountOptions(int(socket.Fd()), aname))
+			if err == nil {
+				plan9ShareSocket = socket
+				if checkErr := requireFileInRoot(shareMount, "usr/bin/env"); checkErr != nil {
+					_ = unix.Unmount(shareMount, 0)
+					plan9ShareSocket = nil
+					_ = socket.Close()
+					return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, checkErr)
+				}
+				return shareMount, nil
+			}
+			_ = socket.Close()
+		}
+		last = err
+		time.Sleep(100 * time.Millisecond)
+	}
+	return "", fmt.Errorf("mount plan9 share %q on port %d: %w", aname, port, last)
+}
+
+func plan9MountOptions(fd int, aname string) string {
+	return fmt.Sprintf("trans=fd,rfdno=%d,wfdno=%d,msize=65536,aname=%s", fd, fd, aname)
+}
+
+func dialPlan9Share(port uint32) (*os.File, error) {
+	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(e error) (*os.File, error) {
+		_ = unix.Close(fd)
+		return nil, e
+	}
+	err = unix.Connect(fd, &unix.SockaddrVM{CID: 2, Port: port})
+	if err == unix.EINPROGRESS {
+		poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
+		n, pollErr := unix.Poll(poll, 3000)
+		if pollErr != nil {
+			return fail(pollErr)
+		}
+		if n == 0 {
+			return fail(errors.New("plan9 vsock dial timed out"))
+		}
+		code, sockErr := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ERROR)
+		if sockErr != nil {
+			return fail(sockErr)
+		}
+		if code != 0 {
+			return fail(unix.Errno(code))
+		}
+	} else if err != nil {
+		return fail(err)
+	}
+	if err := unix.SetNonblock(fd, false); err != nil {
+		return fail(err)
+	}
+	return os.NewFile(uintptr(fd), "plan9-share"), nil
 }
 
 // requireFileInRoot checks that name resolves to an executable regular file
