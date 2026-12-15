@@ -1,6 +1,6 @@
 ---
 title: "M0-B: run the Hyper-V HvSocket spike on Windows 11"
-state: open
+state: closed
 author: keenan
 created: 2026-12-05T19:34:12Z
 labels:

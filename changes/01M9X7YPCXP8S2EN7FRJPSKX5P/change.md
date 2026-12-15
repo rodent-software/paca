@@ -1,6 +1,6 @@
 ---
 title: "M0-B: run the Hyper-V HvSocket spike on Windows 11"
-state: open
+state: merged
 author: keenan
 base: main
 head: e8103381456bf40c579f498d05762c23c1ddd5df
@@ -8,6 +8,10 @@ head_ref: hyperv-spike
 closes:
   - 01M93V68TDE8PDCENTV0Q4Q78N
 created: 2026-12-15T16:18:16Z
+merged_base: 9fdd4e00910484922df15aa74804efd7b60512db
+merged_head: e8103381456bf40c579f498d05762c23c1ddd5df
+merged_by: keenan
+merged_at: 2026-12-15T16:18:37Z
 ---
 Completes the M0-B Hyper-V/HvSocket spike on Windows 11 (rodent-2, build 26300).
 
