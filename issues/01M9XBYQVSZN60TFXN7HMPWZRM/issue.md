@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: host directory shares (--share)"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T17:28:11Z
 labels:
