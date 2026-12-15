@@ -28,6 +28,10 @@ the stable HvSocket service GUID documented in
   No host SMB share, firewall rule, or elevation is required. The guest needs
   the built-in `LanmanWorkstation` service, `vmsmb`, and `bindfltapi.dll`
   (present on the tested Windows 11 image).
+- Snapshot restore uses HCS `HcsPauseComputeSystem` and `HcsSaveComputeSystem`
+  with `SaveType: ToFile`; it was validated on host build 26300 with the
+  prepared Windows 11 image. Saved state is tied to the host build and image
+  fingerprint, and is rejected after an upgrade or image change.
 - vTPM is not required for the prepared Windows 11 image used by this path.
   HCS vTPM needs prepared `GuestState` files created from an elevated session;
   that remains a follow-up.
@@ -87,6 +91,11 @@ paca create win-base --name warm --pool --pool-target 1
 paca pool status
 paca pool fill --image win-base --slots 1
 paca pool drain
+paca snapshot create win-base --name warm-base -- cmd.exe /c 'echo prepared > C:\prepared.txt'
+paca snapshot list
+paca run win-base --snapshot warm-base --timing -- cmd.exe /c type C:\prepared.txt
+paca create win-base --name restored --snapshot warm-base
+paca snapshot rm warm-base
 paca exec win -- cmd.exe /c ver
 paca cp ./payload.txt win:C:\Windows\Temp\payload.txt
 paca cp win:C:\Windows\Temp\payload.txt ./payload.txt
@@ -214,17 +223,123 @@ requested, because those attach to a specific run; `--pool` with `--share`
 cold-boots without claiming. `--pool` with `--network nat` and
 `paca pool fill --network nat` are rejected before boot.
 
-`paca capabilities` reports `warm pool true` and a conservative
-`maxGuests` of 2. Without `--pool-target`, the pool targets up to 2 idle
+`paca capabilities` reports `warm pool true`, `snapshots true` and a
+conservative `maxGuests` of 2. Without `--pool-target`, the pool targets up to 2 idle
 slots (and never exceeds the guest cap); pass `--pool-target 1` on a host
 where only one warm guest fits comfortably. Set `PACA_POOL=1` to default
 `create` to the warm pool. `paca pool drain` marks the pool as draining,
 waits for in-flight starts, stops idle slots, leaves leased jobs alone, and
 removes the marker; a fill refused while draining can be retried afterwards.
 
-Not implemented yet: snapshot restore. Snapshot options fail before boot with
-a clear error. The warm pool is the current fast path for the Windows p95
-budget.
+The warm pool remains the default fast path for the Windows p95 budget. An
+explicit snapshot restore is described next and is not used automatically.
+
+## Snapshot restore
+
+`paca snapshot` saves a paused HCS guest state and restores that state on
+request. It is deliberately separate from the warm pool: snapshot restore is
+opt-in (`--snapshot <name>`), while the warm pool stays the default fast path.
+
+```sh
+paca snapshot create win-base --name warm-base -- cmd.exe /c 'echo prepared > C:\prepared.txt'
+paca snapshot list
+paca snapshot inspect warm-base --json
+paca run win-base --snapshot warm-base --timing -- cmd.exe /c type C:\prepared.txt
+paca create win-base --name job --snapshot warm-base --publish 8080:80
+paca snapshot rm warm-base
+```
+
+What `paca snapshot create <image> --name <name> [-- <command>]` does:
+
+- Boots the image in HCS with `--network none`, waits for the HvSocket agent,
+  and runs the optional setup command through the agent.
+- Flushes the guest filesystem (`fsutil.exe volume flush C:`), pauses the HCS
+  guest (`HcsPauseComputeSystem`), saves memory and device state with
+  `HcsSaveComputeSystem` (`SaveType: ToFile`), then stops the compute system.
+  On the tested host HCS refused to save a running guest with
+  `The requested virtual machine or container operation is not valid in the
+  current state`; pausing first is required.
+- Stores the result atomically under `<home>/snapshots/<name>/`:
+
+  ```
+  <home>/snapshots/<name>/
+    snapshot.json    record: version, name, image, fingerprint, host,
+                     network, cpu, memoryMiB, createdAt, stateBytes, diskBytes
+    state.vmrs       paused HCS saved state (memory and devices)
+    disk.vhdx        child VHDX at the pause point
+  ```
+
+  Creation runs in a hidden `<home>/snapshots/.tmp-*` staging directory with an
+  owner PID file and renames it into place only after stop and cleanup, so a
+  failed or killed creation never appears in `snapshot list`.
+
+What `paca run/create <image> --snapshot <name>` does:
+
+- Validates `snapshot.json` and the current image/host profile before creating
+  a run directory or HCS system. The snapshot must have been created from the
+  same image name and CPU/memory topology; a changed image disk, image metadata,
+  or Windows host build fails with `snapshot ... does not match the current
+  image or host; recreate the snapshot`.
+- Snapshots are saved with network `none` and no shares. `--snapshot` with
+  `--network nat`, `--share`, or `--pool` is rejected before boot; `--publish`
+  uses the same agent forwarder as a normal run and still works.
+- Creates a fresh differencing VHDX in the run directory whose parent is the
+  snapshot's `disk.vhdx`, and passes `VirtualMachine.RestoreState.SaveStateFilePath`
+  to HCS. `HcsStartComputeSystem` restores the paused guest state, so the
+  agent answers without booting Windows again. The snapshot disk is immutable;
+  each restore (including concurrent restores) writes to its own child disk.
+- `run.json` records `snapshot` and `snapshotStatePath`; `paca create` prints
+  `snapshot <name>`. `paca stop` stops the daemon/guest, `paca rm` (and `paca gc`
+  for a dead daemon) removes the run directory and its child disk.
+- `paca snapshot rm <name>` refuses while any run state (alive, stopped, or
+  waiting for `gc`) still references the snapshot. `paca gc` removes dead runs
+  and orphaned `.tmp-*` snapshot staging directories whose owner process is
+  gone, but never removes finished snapshots. Snapshot restores do not create
+  pool leases; a restored run is an ordinary live run for pool guest-cap
+  accounting and `--pool` remains mutually exclusive with `--snapshot`.
+- `paca capabilities` reports `snapshots true`.
+
+Limitations and fallback:
+
+- Snapshot restore was validated only on host build 26300 with the prepared
+  Windows 11 guest. Saved state is not guaranteed to survive Windows host build
+  changes (the fingerprint invalidates it) and has not been validated on other
+  host builds or Windows Server.
+- The snapshot profile does not include network adapters, VSMB shares, or vTPM.
+- Restore is slower than the 2 s scope target and much slower than the warm
+  pool, so `--snapshot` stays explicit and the warm pool remains the default.
+  An explicit snapshot failure is reported; there is no silent cold-boot or
+  warm-pool fallback for a named snapshot.
+- A saved snapshot is roughly the size of the guest's dirty VHDX plus memory
+  state. For the tested 2 CPU / 2048 MiB prepared image it used about 535 MiB
+  `state.vmrs` and 4.5 GiB `disk.vhdx`.
+- Step-level Windows build caching remains separate (#114); the snapshot store,
+  fingerprint validation, cleanup and VHDX chain handling can be reused there,
+  but the builder does not use paused snapshots yet.
+
+Measured on `rodent-2` (Windows 11 build 26300, prepared Windows 11 26100 image,
+2 CPUs, 2048 MiB, base `C:\paca-spike\base.vhdx`):
+
+| Check | Result |
+| --- | --- |
+| Cold boot to first command | about 30.6–31.3 s |
+| Warm pool claim + first exec (3 smoke samples) | 365–513 ms |
+| `paca snapshot create` wall time | 34.3–36.2 s (agent ready 30.6 s, save state 2.83–2.87 s) |
+| Snapshot artifact size | state 534.5–535.5 MiB, disk 4585–4617 MiB |
+| `paca run --snapshot` restore boot (n=5) | 2582, 2590, 2614, 2618, 2704 ms (p50 2614 ms) |
+| Restore first exec (n=5) | 22–25 ms |
+| Restore wall time (n=5) | 3.11–3.23 s |
+| Scope target p95 ≤ 2 s | not met by snapshot restore; warm pool remains the fast path |
+
+Verification on the prepared Windows 11 guest: a marker written by the
+snapshot setup command was read back by all restores and by a cold boot of the
+snapshot disk alone (proving the pre-save flush persisted the disk state); two
+concurrent restored runs both read the marker; a
+non-matching image/CPU/memory snapshot, `--snapshot` with `--network nat`,
+`--share`, or `--pool`, and an in-use `snapshot rm` were rejected before boot;
+removing a restored run, killing its daemon then running `paca gc`, and killing
+`snapshot create` mid-boot then running `paca gc` left zero HCS compute systems,
+no orphan staging directory, and no child disk.
 
 ## Pacafile builds
 

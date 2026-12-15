@@ -14,10 +14,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Minimal Host Compute System bindings used by the Windows runtime.
-// API. The spike is throwaway, so it carries only the calls needed to create,
-// start, inspect, terminate and enumerate compute systems. The product driver
-// will use the HCS binding in internal/hypervisor/hcs instead.
+// Minimal Host Compute System bindings used by the Windows runtime: create,
+// start, inspect, pause, save, terminate and enumerate compute systems.
 
 type hcsSystem syscall.Handle
 type hcsCallback syscall.Handle
@@ -26,6 +24,9 @@ const (
 	hcsNotificationSystemExited          uint32 = 0x00000001
 	hcsNotificationSystemCreateCompleted uint32 = 0x00000002
 	hcsNotificationSystemStartCompleted  uint32 = 0x00000003
+	hcsNotificationSystemPauseCompleted  uint32 = 0x00000004
+	hcsNotificationSystemResumeCompleted uint32 = 0x00000005
+	hcsNotificationSystemSaveCompleted   uint32 = 0x00000008
 	hcsNotificationServiceDisconnect     uint32 = 0x01000000
 
 	hcsErrOperationPending = syscall.Errno(0xC0370103)
@@ -43,6 +44,9 @@ var (
 	procHcsOpen       = modVMCompute.NewProc("HcsOpenComputeSystem")
 	procHcsClose      = modVMCompute.NewProc("HcsCloseComputeSystem")
 	procHcsStart      = modVMCompute.NewProc("HcsStartComputeSystem")
+	procHcsPause      = modVMCompute.NewProc("HcsPauseComputeSystem")
+	procHcsResume     = modVMCompute.NewProc("HcsResumeComputeSystem")
+	procHcsSave       = modVMCompute.NewProc("HcsSaveComputeSystem")
 	procHcsTerminate  = modVMCompute.NewProc("HcsTerminateComputeSystem")
 	procHcsProperties = modVMCompute.NewProc("HcsGetComputeSystemProperties")
 	procHcsRegisterCB = modVMCompute.NewProc("HcsRegisterComputeSystemCallback")
@@ -205,6 +209,9 @@ func newWatchers() *hcsWatchers {
 		hcsNotificationSystemExited,
 		hcsNotificationSystemCreateCompleted,
 		hcsNotificationSystemStartCompleted,
+		hcsNotificationSystemPauseCompleted,
+		hcsNotificationSystemResumeCompleted,
+		hcsNotificationSystemSaveCompleted,
 		hcsNotificationServiceDisconnect,
 	} {
 		channels[n] = make(chan error, 1)
@@ -406,6 +413,49 @@ func (s *hcsSystemHandle) start(timeout time.Duration) error {
 		}
 	}
 	return nil
+}
+
+func (s *hcsSystemHandle) operationCall(proc *windows.LazyProc, name, options string, expected uint32, timeout time.Duration) error {
+	opt, err := withUTF16(options)
+	if err != nil {
+		return err
+	}
+	var result *uint16
+	r0, _, _ := proc.Call(
+		uintptr(s.handle),
+		uintptr(unsafe.Pointer(opt)),
+		uintptr(unsafe.Pointer(&result)),
+	)
+	resultJSON := takeCoTaskString(result)
+	hr := hresult(r0)
+	if hr != nil && !errors.Is(hr, hcsErrOperationPending) {
+		return hcsCallError(name, hr, resultJSON)
+	}
+	if errors.Is(hr, hcsErrOperationPending) {
+		if err := s.waitNotification(expected, timeout); err != nil {
+			return fmt.Errorf("wait for %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (s *hcsSystemHandle) pause(timeout time.Duration) error {
+	return s.operationCall(procHcsPause, "HcsPauseComputeSystem", "", hcsNotificationSystemPauseCompleted, timeout)
+}
+
+func (s *hcsSystemHandle) resume(timeout time.Duration) error {
+	return s.operationCall(procHcsResume, "HcsResumeComputeSystem", "", hcsNotificationSystemResumeCompleted, timeout)
+}
+
+func (s *hcsSystemHandle) save(statePath string, timeout time.Duration) error {
+	options, err := json.Marshal(struct {
+		SaveType          string `json:"SaveType"`
+		SaveStateFilePath string `json:"SaveStateFilePath"`
+	}{SaveType: "ToFile", SaveStateFilePath: statePath})
+	if err != nil {
+		return err
+	}
+	return s.operationCall(procHcsSave, "HcsSaveComputeSystem", string(options), hcsNotificationSystemSaveCompleted, timeout)
 }
 
 func (s *hcsSystemHandle) properties() (*hcsSystemProperties, error) {

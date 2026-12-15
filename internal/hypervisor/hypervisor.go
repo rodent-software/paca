@@ -19,18 +19,19 @@ type Share struct {
 
 // Spec describes one machine to boot.
 type Spec struct {
-	Directory     string
-	DiskPath      string
-	NVRAMPath     string
-	HardwareModel string
-	ECID          string
-	MACAddress    string
-	EndpointID    string
-	CPUCount      int
-	MemoryBytes   uint64
-	Network       string // "none" or "nat"
-	Shares        []Share
-	SerialLog     string
+	Directory        string
+	DiskPath         string
+	NVRAMPath        string
+	HardwareModel    string
+	ECID             string
+	MACAddress       string
+	EndpointID       string
+	CPUCount         int
+	MemoryBytes      uint64
+	Network          string // "none" or "nat"
+	Shares           []Share
+	SerialLog        string
+	RestoreStatePath string
 
 	// KVM/Cloud Hypervisor fields. VZ ignores them.
 	KernelPath      string

@@ -108,14 +108,15 @@ func (m *machine) Start(ctx context.Context) error {
 		return err
 	}
 	opts := Options{
-		ID:         m.id,
-		Owner:      m.owner,
-		DiskPath:   m.spec.DiskPath,
-		MemoryMiB:  m.spec.MemoryBytes >> 20,
-		CPUs:       uint32(m.spec.CPUCount),
-		EndpointID: m.spec.EndpointID,
-		MACAddress: m.spec.MACAddress,
-		Shares:     m.spec.Shares,
+		ID:               m.id,
+		Owner:            m.owner,
+		DiskPath:         m.spec.DiskPath,
+		MemoryMiB:        m.spec.MemoryBytes >> 20,
+		CPUs:             uint32(m.spec.CPUCount),
+		EndpointID:       m.spec.EndpointID,
+		MACAddress:       m.spec.MACAddress,
+		Shares:           m.spec.Shares,
+		RestoreStatePath: m.spec.RestoreStatePath,
 	}
 	opts.setDefaults()
 	if err := opts.validate(); err != nil {
@@ -221,6 +222,58 @@ func (m *machine) State() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state
+}
+
+// Pause pauses the running HCS compute system. HCS requires a paused guest
+// before HcsSaveComputeSystem can save it.
+func (m *machine) Pause(ctx context.Context, timeout time.Duration) error {
+	m.mu.Lock()
+	system := m.system
+	m.mu.Unlock()
+	if system == nil || m.stopped {
+		return errors.New("hcs: machine is not running")
+	}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return system.pause(timeout)
+}
+
+// Resume resumes a paused HCS compute system.
+func (m *machine) Resume(ctx context.Context, timeout time.Duration) error {
+	m.mu.Lock()
+	system := m.system
+	m.mu.Unlock()
+	if system == nil || m.stopped {
+		return errors.New("hcs: machine is not running")
+	}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return system.resume(timeout)
+}
+
+// SaveState saves memory and device state to statePath using HCS ToFile
+// save semantics. The machine must be paused first.
+func (m *machine) SaveState(ctx context.Context, statePath string, timeout time.Duration) error {
+	m.mu.Lock()
+	system := m.system
+	m.mu.Unlock()
+	if system == nil || m.stopped {
+		return errors.New("hcs: machine is not running")
+	}
+	if statePath == "" {
+		return errors.New("hcs: save state path is empty")
+	}
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 && remaining < timeout {
+			timeout = remaining
+		}
+	}
+	return system.save(statePath, timeout)
 }
 
 func (m *machine) Stop(ctx context.Context) error {

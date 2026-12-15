@@ -90,6 +90,10 @@ func main() {
 		agentCommand(os.Args[2:])
 	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "capabilities", "pool", "__vmhost", "__poolfill":
 		sessionCommand(os.Args[1], os.Args[2:])
+	case "snapshot":
+		if err := snapshotCommand(os.Args[2:]); err != nil {
+			fail(err)
+		}
 	case "help", "--help", "-h":
 		usage()
 	default:
@@ -122,18 +126,20 @@ Usage:
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
-             [--memory <MiB>] [--network none|nat] [--user <user>]
+             [--memory <MiB>] [--network none|nat] [--user <user>] [--snapshot <name>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]...
              [--share <host>[:<tag>][:<guest-path>][:ro]]...
              [--boot-timeout <seconds>]
              [--timeout <seconds>] [--keep]
              [-- <command>]
   paca create <image> [--name <name>] [--network none|nat|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
-              [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]...
+              [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]... [--snapshot <name>]
               [--share <host>[:<tag>][:<guest-path>][:ro]]...
               [--kernel <path>] [--initramfs <path>] [--agent <path>]
               [--pool] [--pool-target <n>]
   paca pool status [--json] | paca pool drain | paca pool fill --image <image> [--slots <n>]
+  paca snapshot create <image> --name <name> [--cpu <n>] [--memory <MiB>] [-- <command>]
+  paca snapshot list [--json] | paca snapshot inspect <name> [--json] | paca snapshot rm <name>
   paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... [--stdin] -- <command>
   paca cp <host-path> <run>:<guest-path>   (or the reverse)
   paca stop <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc

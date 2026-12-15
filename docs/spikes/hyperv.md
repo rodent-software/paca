@@ -311,7 +311,15 @@ The HCS/HvSocket spike has been replaced by the product path under
 - `paca create --pool`, `paca pool fill/status/drain` and `paca capabilities`
   implement a pre-booted warm pool; warmed claim to first output measured
   365–513 ms across three smoke samples on `rodent-2`.
-- Not implemented yet: snapshots, step-level caching, and vTPM state-file
-  preparation. `paca cp` uses the agent and the guest's built-in `tar.exe`; it
-  does not expose host paths to the guest unless `--share` is given. See
-  [../windows.md](../windows.md) for the base-image and builder runbook.
+- `paca snapshot create` pauses a Gen2 guest, saves HCS `SaveType: ToFile` state
+  plus the child VHDX under `<home>/snapshots/<name>/`, and `paca run/create
+  --snapshot <name>` restores it with `RestoreState.SaveStateFilePath` on a new
+  differencing disk. Restore boot measured p50 2.61 s over 5 samples and first
+  exec 22–25 ms; the warm pool remains faster and is still the default. Tested
+  on host build 26300 only; snapshot profiles are network `none`, no shares and
+  no vTPM, and image/host fingerprint mismatch is rejected.
+- Not implemented yet: step-level caching and vTPM state-file preparation.
+  `paca cp` uses the agent and the guest's built-in `tar.exe`; it does not
+  expose host paths to the guest unless `--share` is given. See
+  [../windows.md](../windows.md) for the base-image, snapshot and builder
+  runbook.

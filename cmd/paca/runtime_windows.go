@@ -86,6 +86,7 @@ func capabilitiesCommand(args []string) error {
 	fmt.Printf("services   %v\n", caps.Services)
 	fmt.Printf("root       %v\n", caps.Root)
 	fmt.Printf("warm pool  %v\n", caps.Pool)
+	fmt.Printf("snapshots  %v\n", caps.Snapshot)
 	return nil
 }
 
@@ -213,8 +214,10 @@ func createCommand(args []string) error {
 		memory, cpu                    int
 		poolTarget                     int
 		pool                           bool
+		poolExplicit                   bool
 		shares                         []run.Share
 		publish                        []string
+		snapshot                       string
 		options                        runtime.CreateOptions
 	)
 	pool = os.Getenv("PACA_POOL") != "" && os.Getenv("PACA_POOL") != "0"
@@ -281,6 +284,7 @@ func createCommand(args []string) error {
 			cpu = value
 		case args[i] == "--pool":
 			pool = true
+			poolExplicit = true
 		case args[i] == "--pool-target":
 			if err := nextValue(args, &i, "--pool-target"); err != nil {
 				return err
@@ -318,6 +322,13 @@ func createCommand(args []string) error {
 			publish = append(publish, args[i])
 		case strings.HasPrefix(args[i], "--publish="):
 			publish = append(publish, strings.TrimPrefix(args[i], "--publish="))
+		case args[i] == "--snapshot":
+			if err := nextValue(args, &i, "--snapshot"); err != nil {
+				return err
+			}
+			snapshot = args[i]
+		case strings.HasPrefix(args[i], "--snapshot="):
+			snapshot = strings.TrimPrefix(args[i], "--snapshot=")
 		case args[i] == "--kernel":
 			if err := nextValue(args, &i, "--kernel"); err != nil {
 				return err
@@ -390,6 +401,10 @@ func createCommand(args []string) error {
 	options.CPUCount = cpu
 	options.Shares = shares
 	options.Publish = publish
+	options.Snapshot = snapshot
+	if snapshot != "" && !poolExplicit {
+		pool = false
+	}
 	options.Pool = pool
 	options.PoolTarget = poolTarget
 	state, err := runtime.Create(dir, image, options)
@@ -398,6 +413,8 @@ func createCommand(args []string) error {
 	}
 	if state.PoolSlot != "" {
 		fmt.Printf("created %s (pid %d, image %s, warm pool %s)\n", state.Name, state.PID, state.Image, state.PoolSlot)
+	} else if state.Snapshot != "" {
+		fmt.Printf("created %s (pid %d, image %s, snapshot %s)\n", state.Name, state.PID, state.Image, state.Snapshot)
 	} else {
 		fmt.Printf("created %s (pid %d, image %s)\n", state.Name, state.PID, state.Image)
 	}

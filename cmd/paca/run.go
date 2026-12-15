@@ -155,6 +155,13 @@ func runCommand(args []string) error {
 			options.Publish = append(options.Publish, args[i])
 		case strings.HasPrefix(args[i], "--publish="):
 			options.Publish = append(options.Publish, strings.TrimPrefix(args[i], "--publish="))
+		case args[i] == "--snapshot":
+			if err := runNextValue(args, &i, "--snapshot"); err != nil {
+				return err
+			}
+			options.Snapshot = args[i]
+		case strings.HasPrefix(args[i], "--snapshot="):
+			options.Snapshot = strings.TrimPrefix(args[i], "--snapshot=")
 		case args[i] == "--timeout":
 			if err := runNextValue(args, &i, "--timeout"); err != nil {
 				return err

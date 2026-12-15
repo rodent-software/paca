@@ -34,6 +34,12 @@ type virtualMachine struct {
 	Chipset         *chipset         `json:"Chipset,omitempty"`
 	ComputeTopology *computeTopology `json:"ComputeTopology,omitempty"`
 	Devices         *devices         `json:"Devices,omitempty"`
+	RestoreState    *restoreState    `json:"RestoreState,omitempty"`
+}
+
+type restoreState struct {
+	SaveStateFilePath string `json:"SaveStateFilePath,omitempty"`
+	TemplateSystemID  string `json:"TemplateSystemId,omitempty"`
 }
 
 type chipset struct {
@@ -129,6 +135,7 @@ type Options struct {
 	EndpointID         string
 	MACAddress         string
 	Shares             []hypervisor.Share
+	RestoreStatePath   string
 }
 
 func (o *Options) setDefaults() {
@@ -245,6 +252,9 @@ func buildConfig(o Options) computeSystem {
 	}
 	if o.SecureBoot == "Skip" {
 		cfg.VirtualMachine.Chipset.Uefi.SecureBootTemplateID = ""
+	}
+	if o.RestoreStatePath != "" {
+		cfg.VirtualMachine.RestoreState = &restoreState{SaveStateFilePath: o.RestoreStatePath}
 	}
 	if o.EndpointID != "" {
 		cfg.VirtualMachine.Devices.NetworkAdapters = map[string]networkAdapter{

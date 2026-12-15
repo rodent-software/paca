@@ -30,6 +30,9 @@ import (
 // Run boots a Linux Paca image and runs one command. A non-zero guest status is
 // returned as ExitError; the caller decides whether to print it.
 func Run(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
+	if options.Snapshot != "" {
+		return 0, errors.New("--snapshot requires a Windows host with Hyper-V")
+	}
 	if len(options.Shares) > 0 {
 		return 0, errors.New("--share is not supported for one-shot Linux runs; use paca create --share instead")
 	}

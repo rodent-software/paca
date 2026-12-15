@@ -40,13 +40,15 @@ const windowsDiskBlockMiB = 32
 
 // CreateOptions are the flags accepted by `paca create` on Windows.
 type CreateOptions struct {
-	Name            string
-	Network         string
-	BootTimeout     time.Duration
-	MemoryMiB       int
-	CPUCount        int
-	Shares          []run.Share
-	Publish         []string
+	Name        string
+	Network     string
+	BootTimeout time.Duration
+	MemoryMiB   int
+	CPUCount    int
+	Shares      []run.Share
+	Publish     []string
+	// Snapshot restores a saved Windows HCS snapshot by name instead of cold booting.
+	Snapshot        string
 	Kernel          string
 	Initramfs       string
 	CloudHypervisor string
@@ -122,6 +124,14 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, err
 	}
 	options.Shares = shares
+	if options.Snapshot != "" {
+		if network != "none" {
+			return 0, errors.New("--snapshot is only supported with --network none on Windows guests")
+		}
+		if len(shares) > 0 {
+			return 0, errors.New("--snapshot cannot be combined with --share")
+		}
+	}
 	if options.User != "" {
 		return 0, errors.New("guest user selection is not implemented on Windows yet")
 	}
@@ -140,6 +150,14 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, err
 	}
 	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
+	var snapshotRecord *WindowsSnapshotRecord
+	if options.Snapshot != "" {
+		record, err := loadWindowsSnapshotForRestore(homeDir, options.Snapshot, target, cpu, memoryMiB)
+		if err != nil {
+			return 0, err
+		}
+		snapshotRecord = &record
+	}
 	name := options.Name
 	if name == "" {
 		name = "run-" + windowsRandomSuffix()
@@ -166,7 +184,11 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	}()
 
 	disk := filepath.Join(runDir, "disk.vhdx")
-	if err := vhd.CreateDiffVhd(disk, img.DiskPath(), windowsDiskBlockMiB); err != nil {
+	diskParent := img.DiskPath()
+	if snapshotRecord != nil {
+		diskParent = windowsSnapshotDiskPath(homeDir, options.Snapshot)
+	}
+	if err := vhd.CreateDiffVhd(disk, diskParent, windowsDiskBlockMiB); err != nil {
 		return 0, fmt.Errorf("create differencing VHDX: %w", err)
 	}
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
@@ -192,6 +214,10 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
+	if snapshotRecord != nil {
+		state.Snapshot = options.Snapshot
+		state.SnapshotStatePath = windowsSnapshotStatePath(homeDir, options.Snapshot)
+	}
 	if endpoint != nil {
 		state.MACAddress = endpoint.MACAddress
 		state.EndpointID = endpoint.ID
@@ -204,13 +230,18 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, err
 	}
 
+	restoreStatePath := ""
+	if snapshotRecord != nil {
+		restoreStatePath = state.SnapshotStatePath
+	}
 	spec := hypervisor.Spec{
-		Directory:   runDir,
-		DiskPath:    disk,
-		CPUCount:    cpu,
-		MemoryBytes: uint64(memoryMiB) << 20,
-		Network:     network,
-		Shares:      windowsHypervisorShares(shares),
+		Directory:        runDir,
+		DiskPath:         disk,
+		CPUCount:         cpu,
+		MemoryBytes:      uint64(memoryMiB) << 20,
+		Network:          network,
+		Shares:           windowsHypervisorShares(shares),
+		RestoreStatePath: restoreStatePath,
 	}
 	if endpoint != nil {
 		spec.EndpointID = endpoint.ID
@@ -222,7 +253,11 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, err
 	}
 	defer machine.Close()
-	options.Log(fmt.Sprintf("booting %s on HCS", img.Name))
+	if snapshotRecord != nil {
+		options.Log(fmt.Sprintf("restoring snapshot %s", options.Snapshot))
+	} else {
+		options.Log(fmt.Sprintf("booting %s on HCS", img.Name))
+	}
 	bootStart := time.Now()
 	if err := machine.Start(ctx); err != nil {
 		return 0, err
@@ -413,6 +448,17 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return run.State{}, err
 	}
 	options.Shares = shares
+	if options.Snapshot != "" {
+		if options.Pool {
+			return run.State{}, errors.New("--snapshot cannot be combined with --pool")
+		}
+		if network != "none" {
+			return run.State{}, errors.New("--snapshot is only supported with --network none on Windows guests")
+		}
+		if len(shares) > 0 {
+			return run.State{}, errors.New("--snapshot cannot be combined with --share")
+		}
+	}
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err
 	}
@@ -424,6 +470,14 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return run.State{}, err
 	}
 	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
+	var snapshotRecord *WindowsSnapshotRecord
+	if options.Snapshot != "" {
+		record, err := loadWindowsSnapshotForRestore(homeDir, options.Snapshot, imageName, cpu, memoryMiB)
+		if err != nil {
+			return run.State{}, err
+		}
+		snapshotRecord = &record
+	}
 	name := options.Name
 	if name == "" {
 		name = imageName + "-" + windowsRandomSuffix()
@@ -457,7 +511,11 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		}
 	}()
 	disk := filepath.Join(runDir, "disk.vhdx")
-	if err := vhd.CreateDiffVhd(disk, img.DiskPath(), windowsDiskBlockMiB); err != nil {
+	diskParent := img.DiskPath()
+	if snapshotRecord != nil {
+		diskParent = windowsSnapshotDiskPath(homeDir, options.Snapshot)
+	}
+	if err := vhd.CreateDiffVhd(disk, diskParent, windowsDiskBlockMiB); err != nil {
 		return run.State{}, fmt.Errorf("create differencing VHDX: %w", err)
 	}
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
@@ -488,6 +546,10 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
+	if snapshotRecord != nil {
+		state.Snapshot = options.Snapshot
+		state.SnapshotStatePath = windowsSnapshotStatePath(homeDir, options.Snapshot)
+	}
 	if endpoint != nil {
 		state.MACAddress = endpoint.MACAddress
 		state.EndpointID = endpoint.ID
@@ -642,13 +704,31 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 		return err
 	}
 
+	restoreStatePath := ""
+	if state.Snapshot != "" {
+		if network != "none" {
+			return errors.New("snapshot runs require --network none")
+		}
+		if len(shares) > 0 {
+			return errors.New("snapshot runs cannot have shares")
+		}
+		restoreStatePath = state.SnapshotStatePath
+		if restoreStatePath == "" {
+			homeDir := filepath.Dir(filepath.Dir(runDir))
+			restoreStatePath = windowsSnapshotStatePath(homeDir, state.Snapshot)
+		}
+		if _, err := os.Stat(restoreStatePath); err != nil {
+			return fmt.Errorf("snapshot %q state: %w", state.Snapshot, err)
+		}
+	}
 	spec := hypervisor.Spec{
-		Directory:   runDir,
-		DiskPath:    filepath.Join(runDir, "disk.vhdx"),
-		CPUCount:    cpu,
-		MemoryBytes: uint64(memoryMiB) << 20,
-		Network:     network,
-		Shares:      windowsHypervisorShares(shares),
+		Directory:        runDir,
+		DiskPath:         filepath.Join(runDir, "disk.vhdx"),
+		CPUCount:         cpu,
+		MemoryBytes:      uint64(memoryMiB) << 20,
+		Network:          network,
+		Shares:           windowsHypervisorShares(shares),
+		RestoreStatePath: restoreStatePath,
 	}
 	if network == "nat" {
 		spec.EndpointID = state.EndpointID
@@ -1107,6 +1187,9 @@ func GC(homeDir string, dryRun bool) error {
 		if err := hcn.CleanupOrphanNATEndpoints(homeDir, activeEndpoints); err != nil {
 			return fmt.Errorf("cleanup NAT endpoints: %w", err)
 		}
+		if err := CleanupOrphanWindowsSnapshots(homeDir); err != nil {
+			return fmt.Errorf("cleanup snapshot staging: %w", err)
+		}
 	}
 	return nil
 }
@@ -1531,13 +1614,25 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 	if err := copyWindowsFile(baseDisk, targetDisk); err != nil {
 		return fmt.Errorf("copy base disk: %w", err)
 	}
+	if state.Snapshot != "" {
+		snapshotDisk := windowsSnapshotDiskPath(homeDir, state.Snapshot)
+		if _, err := os.Stat(snapshotDisk); err != nil {
+			return fmt.Errorf("snapshot %q disk: %w", state.Snapshot, err)
+		}
+		snapshotMerge := filepath.Join(tmp, "snapshot.vhdx")
+		if err := copyWindowsFile(snapshotDisk, snapshotMerge); err != nil {
+			return fmt.Errorf("copy snapshot disk: %w", err)
+		}
+		if err := windowsMergeVHDX(snapshotMerge, targetDisk); err != nil {
+			return fmt.Errorf("merge snapshot VHDX chain: %w", err)
+		}
+		_ = os.Remove(snapshotMerge)
+	}
 	mergeChild := filepath.Join(tmp, "child.vhdx")
 	if err := copyWindowsFile(childDisk, mergeChild); err != nil {
 		return fmt.Errorf("copy run disk: %w", err)
 	}
-	script := "Set-VHD -Path '" + windowsPSQuote(mergeChild) + "' -ParentPath '" + windowsPSQuote(targetDisk) + "' -ErrorAction Stop; " +
-		"Merge-VHD -Path '" + windowsPSQuote(mergeChild) + "' -DestinationPath '" + windowsPSQuote(targetDisk) + "' -Force -ErrorAction Stop"
-	if err := runWindowsPowerShell(script); err != nil {
+	if err := windowsMergeVHDX(mergeChild, targetDisk); err != nil {
 		return fmt.Errorf("merge VHDX chain: %w", err)
 	}
 	_ = os.Remove(mergeChild)
@@ -1597,6 +1692,12 @@ func copyWindowsFile(source, destination string) error {
 		return err
 	}
 	return out.Close()
+}
+
+func windowsMergeVHDX(child, destination string) error {
+	script := "Set-VHD -Path '" + windowsPSQuote(child) + "' -ParentPath '" + windowsPSQuote(destination) + "' -ErrorAction Stop; " +
+		"Merge-VHD -Path '" + windowsPSQuote(child) + "' -DestinationPath '" + windowsPSQuote(destination) + "' -Force -ErrorAction Stop"
+	return runWindowsPowerShell(script)
 }
 
 func runWindowsPowerShell(script string) error {

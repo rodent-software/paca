@@ -132,6 +132,24 @@ func TestOptionsValidateShares(t *testing.T) {
 	}
 }
 
+func TestBuildConfigWithRestoreState(t *testing.T) {
+	cfg := buildConfig(Options{
+		ID:               "paca-test",
+		DiskPath:         `C:\paca-test\disk.vhdx`,
+		MemoryMiB:        2048,
+		CPUs:             2,
+		RestoreStatePath: `C:\paca-test\state.vmrs`,
+	})
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	if !strings.Contains(doc, `"RestoreState":{"SaveStateFilePath":"C:\\paca-test\\state.vmrs"}`) {
+		t.Fatalf("document missing restore state:\n%s", doc)
+	}
+}
+
 func TestBuildConfigWithNetworkAdapter(t *testing.T) {
 	cfg := buildConfig(Options{
 		ID:         "paca-test",
