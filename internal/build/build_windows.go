@@ -1,0 +1,427 @@
+//go:build windows
+
+package build
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/windows"
+
+	"rodent.software/paca/artifact"
+	"rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/image"
+	pacaRuntime "rodent.software/paca/internal/runtime"
+	"rodent.software/paca/pacafile"
+)
+
+// Execute builds a Windows Paca image from a Pacafile. It boots a
+// differencing clone of the prepared base VHDX, runs each step through the
+// HvSocket agent, commits the disk, and saves the result as a Paca artifact.
+func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
+	if plan.Platform.OS != "windows" {
+		return fmt.Errorf("the windows builder only builds Windows guests, got %s", plan.Platform.OS)
+	}
+	if err := validateWindowsBuild(plan, secretSources); err != nil {
+		return err
+	}
+	log := options.logWriter()
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	store, err := artifact.NewLocalStore(home.Store(homeDir))
+	if err != nil {
+		return err
+	}
+	from, err := artifact.ParseReference(plan.File.From)
+	if err != nil {
+		return err
+	}
+	manifest, err := store.Resolve(ctx, from)
+	if err != nil {
+		return fmt.Errorf("resolve base %s: %w", from, err)
+	}
+	contextDigest, err := buildContextDigest(plan, lockPath)
+	if err != nil {
+		return err
+	}
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	baseName, err := ensureWindowsBaseImage(ctx, store, manifest, homeDir, log)
+	if err != nil {
+		return err
+	}
+	base, err := image.Load(home.ImageDir(homeDir, baseName))
+	if err != nil {
+		return fmt.Errorf("load base image: %w", err)
+	}
+	if base.Config.OS != "windows" {
+		return fmt.Errorf("base image %s is %s/%s, not windows", baseName, base.Config.OS, base.Config.Arch)
+	}
+	if base.Config.Arch != "" && base.Config.Arch != goruntime.GOARCH {
+		return fmt.Errorf("base image is windows/%s; this host can run windows/%s", base.Config.Arch, goruntime.GOARCH)
+	}
+	if base.Config.Boot != "" && base.Config.Boot != "disk" {
+		return fmt.Errorf("base image has boot %q; Windows builds require boot disk", base.Config.Boot)
+	}
+	if base.Config.DiskFormat != "vhdx" && base.Config.DiskFormat != "" {
+		return fmt.Errorf("base image has disk format %q; Windows builds require vhdx", base.Config.DiskFormat)
+	}
+	if base.Agent == nil {
+		return fmt.Errorf("base image %s has no prepared agent marker; install paca-agent.exe as service paca-agent and run `paca image prepare`", baseName)
+	}
+
+	secretTargets := map[string]string{}
+	for _, secret := range plan.File.Build.Secrets {
+		secretTargets[secret.ID] = secret.Target
+	}
+	cacheTargets := map[string]string{}
+	for _, item := range plan.File.Build.Caches {
+		cacheTargets[item.ID] = item.Target
+		if err := os.MkdirAll(filepath.Join(homeDir, "cache", "build", item.ID), 0o755); err != nil {
+			return err
+		}
+	}
+	memory, err := pacafile.ParseMemoryMiB(string(plan.File.Resources.Memory))
+	if err != nil {
+		return fmt.Errorf("resources.memory: %w", err)
+	}
+	runName := "build-" + suffix
+	committedName := "build-committed-" + suffix
+	network := plan.File.Build.Network
+	if network == "" {
+		network = "none"
+	}
+	if _, err := pacaRuntime.Create(homeDir, baseName, pacaRuntime.CreateOptions{
+		Name:        runName,
+		Network:     network,
+		CPUCount:    plan.File.Resources.CPU,
+		MemoryMiB:   memory,
+		WatchParent: true,
+	}); err != nil {
+		return err
+	}
+	finished := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = pacaRuntime.Remove(homeDir, runName, true)
+			_ = os.RemoveAll(home.ImageDir(homeDir, committedName))
+		case <-finished:
+		}
+	}()
+	defer close(finished)
+	defer func() { _ = pacaRuntime.Remove(homeDir, runName, true) }()
+
+	build := &windowsBuild{
+		homeDir:       homeDir,
+		runName:       runName,
+		plan:          plan,
+		secretTargets: secretTargets,
+		secretSources: secretSources,
+		cacheTargets:  cacheTargets,
+		log:           log,
+	}
+	for index, step := range plan.File.Build.Steps {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("build cancelled: %w", err)
+		}
+		if cacheEnabled && step.Cache {
+			fmt.Fprintf(log, "paca: step %d: step caching is not implemented on Windows yet; running step\n", index)
+		}
+		if err := build.runStep(index, step); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("build cancelled: %w", err)
+	}
+	if err := pacaRuntime.Commit(homeDir, runName, committedName, true); err != nil {
+		return err
+	}
+	defer os.RemoveAll(home.ImageDir(homeDir, committedName))
+	built, err := image.Load(home.ImageDir(homeDir, committedName))
+	if err != nil {
+		return fmt.Errorf("load committed image: %w", err)
+	}
+	out, err := artifact.ParseReference(plan.Target)
+	if err != nil {
+		return err
+	}
+	saveOptions := image.SaveOptions{
+		Log:         func(message string) { fmt.Fprintln(log, message) },
+		Annotations: buildAnnotations(plan, manifest.Digest, contextDigest),
+		Agent:       outputAgent(built),
+	}
+	digest, err := image.SaveWithOptions(ctx, built, out, store, saveOptions)
+	if err != nil {
+		return err
+	}
+	if push {
+		pushed, err := options.push(ctx, built, out, saveOptions)
+		if err != nil {
+			return err
+		}
+		if pushed != digest {
+			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
+		}
+		fmt.Fprintf(options.outputWriter(), "pushed %s\n", pushed)
+	}
+	builder, builderVersion := builderProvenance(plan)
+	if err := pacafile.WriteLock(lockPath, pacafile.Lock{
+		APIVersion:     pacafile.APIVersion,
+		Base:           manifest.Digest.String(),
+		Output:         digest.String(),
+		Builder:        builder,
+		BuilderVersion: builderVersion,
+		Context:        contextDigest.String(),
+		BuiltAt:        time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		return err
+	}
+	fmt.Fprintf(options.outputWriter(), "built %s\n", digest)
+	return nil
+}
+
+func validateWindowsBuild(plan pacafile.Plan, secretSources map[string]string) error {
+	if plan.Platform.OS != "windows" {
+		return fmt.Errorf("the windows builder only builds Windows guests, got %s", plan.Platform.OS)
+	}
+	if plan.Platform.Arch != "" && plan.Platform.Arch != goruntime.GOARCH {
+		return fmt.Errorf("Windows guest is %s, host is %s", plan.Platform.Arch, goruntime.GOARCH)
+	}
+	if plan.File.Build.Network != "" && plan.File.Build.Network != "none" {
+		return fmt.Errorf("build.network %q is not supported for Windows guests yet; use none", plan.File.Build.Network)
+	}
+	if plan.File.Build.User != "" {
+		return fmt.Errorf("guest user selection is not supported on Windows yet")
+	}
+	for index, step := range plan.File.Build.Steps {
+		if step.Reboot != nil {
+			return fmt.Errorf("step %d: reboot is not supported by the Windows builder yet", index)
+		}
+		if step.User != "" {
+			return fmt.Errorf("step %d: guest user selection is not supported on Windows yet", index)
+		}
+		if step.Copy != nil {
+			if step.Copy.Mode != "" {
+				return fmt.Errorf("step %d: copy.mode is not supported on Windows", index)
+			}
+			if step.Copy.Owner != "" {
+				return fmt.Errorf("step %d: copy.owner is not supported on Windows", index)
+			}
+		}
+		for _, id := range step.Secrets {
+			if _, ok := secretSources[id]; !ok {
+				return fmt.Errorf("secret %q has no --secret source", id)
+			}
+		}
+	}
+	for _, secret := range plan.File.Build.Secrets {
+		spec, ok := secretSources[secret.ID]
+		if !ok {
+			return fmt.Errorf("secret %q has no --secret source", secret.ID)
+		}
+		if err := checkSecretSource(spec); err != nil {
+			return fmt.Errorf("secret %q: %w", secret.ID, err)
+		}
+	}
+	return nil
+}
+
+func checkSecretSource(spec string) error {
+	path := spec
+	switch {
+	case len(spec) > 4 && spec[:4] == "env:":
+		name := spec[4:]
+		if _, ok := os.LookupEnv(name); !ok {
+			return fmt.Errorf("secret environment variable %s is unset", name)
+		}
+		return nil
+	case len(spec) > 5 && spec[:5] == "file:":
+		path = spec[5:]
+	}
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("secret source %s: %w", path, err)
+	}
+	return nil
+}
+
+// ensureWindowsBaseImage materializes a base artifact once and reuses it for
+// later builds under a hidden name that `paca image list` skips.
+func ensureWindowsBaseImage(ctx context.Context, store artifact.Store, manifest artifact.Manifest, homeDir string, log io.Writer) (string, error) {
+	name := ".paca-base-" + manifest.Digest.Hex()
+	directory := home.ImageDir(homeDir, name)
+	valid := func() bool {
+		base, err := image.Load(directory)
+		if err != nil || base.Source == nil || base.Source.Digest != manifest.Digest.String() {
+			return false
+		}
+		if _, err := os.Stat(base.DiskPath()); err != nil {
+			return false
+		}
+		return base.Agent != nil
+	}
+	if valid() {
+		return name, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(directory), 0o755); err != nil {
+		return "", err
+	}
+	lock, err := os.OpenFile(directory+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	var overlapped windows.Overlapped
+	if err := windows.LockFileEx(windows.Handle(lock.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &overlapped); err != nil {
+		return "", err
+	}
+	defer windows.UnlockFileEx(windows.Handle(lock.Fd()), 0, 1, 0, &overlapped)
+	if valid() {
+		return name, nil
+	}
+	if _, err := image.Materialize(ctx, manifest, name, directory, true, store, func(message string) {
+		fmt.Fprintln(log, message)
+	}); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+type windowsBuild struct {
+	homeDir       string
+	runName       string
+	plan          pacafile.Plan
+	secretTargets map[string]string
+	secretSources map[string]string
+	cacheTargets  map[string]string
+	log           io.Writer
+}
+
+func (b *windowsBuild) runStep(index int, step pacafile.Step) error {
+	if err := b.stageCaches(step); err != nil {
+		return fmt.Errorf("step %d cache: %w", index, err)
+	}
+	cleanup, err := stageWindowsSecrets(b.homeDir, b.runName, step.Secrets, b.secretTargets, b.secretSources, b.log)
+	if err != nil {
+		return fmt.Errorf("step %d secrets: %w", index, err)
+	}
+	stepErr := runBuildStep(b.homeDir, b.runName, b.plan, step, index, b.log)
+	if cleanup != nil {
+		if cleanupErr := cleanup(); stepErr == nil && cleanupErr != nil {
+			stepErr = fmt.Errorf("step %d secret cleanup: %w", index, cleanupErr)
+		}
+	}
+	if stepErr != nil {
+		return stepErr
+	}
+	if err := b.syncCachesOut(step); err != nil {
+		return fmt.Errorf("step %d cache sync: %w", index, err)
+	}
+	return nil
+}
+
+func (b *windowsBuild) cacheDir(id string) string {
+	return filepath.Join(b.homeDir, "cache", "build", id)
+}
+
+func (b *windowsBuild) stageCaches(step pacafile.Step) error {
+	for _, id := range step.Caches {
+		target, ok := b.cacheTargets[id]
+		if !ok {
+			return fmt.Errorf("unknown cache %q", id)
+		}
+		dir := b.cacheDir(id)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := pacaRuntime.Copy(b.homeDir, dir, b.runName+":"+target, 0); err != nil {
+			return fmt.Errorf("copy cache %s into guest: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func (b *windowsBuild) syncCachesOut(step pacafile.Step) error {
+	for _, id := range step.Caches {
+		target, ok := b.cacheTargets[id]
+		if !ok {
+			return fmt.Errorf("unknown cache %q", id)
+		}
+		dir := b.cacheDir(id)
+		if err := pacaRuntime.Copy(b.homeDir, b.runName+":"+target, dir, 0); err != nil {
+			return fmt.Errorf("copy cache %s out of guest: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func stageWindowsSecrets(homeDir, runName string, ids []string, targets, sources map[string]string, log io.Writer) (func() error, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var mounted []string
+	var temporary []string
+	cleanup := func() error {
+		var firstErr error
+		for _, target := range mounted {
+			if err := removeWindowsGuestPath(homeDir, runName, target); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		for _, path := range temporary {
+			_ = os.Remove(path)
+		}
+		return firstErr
+	}
+	for _, id := range ids {
+		target, ok := targets[id]
+		if !ok {
+			_ = cleanup()
+			return nil, fmt.Errorf("unknown secret %q", id)
+		}
+		path, temporaryPath, err := secretSource(sources[id])
+		if err != nil {
+			_ = cleanup()
+			return nil, err
+		}
+		if temporaryPath != "" {
+			temporary = append(temporary, temporaryPath)
+		}
+		if err := pacaRuntime.Copy(homeDir, path, runName+":"+target, 0); err != nil {
+			_ = cleanup()
+			return nil, fmt.Errorf("copy %s: %w", id, err)
+		}
+		mounted = append(mounted, target)
+	}
+	_ = log
+	return cleanup, nil
+}
+
+func removeWindowsGuestPath(homeDir, runName, target string) error {
+	script := "Remove-Item -LiteralPath '" + windowsBuildPSQuote(target) + "' -Force -ErrorAction SilentlyContinue"
+	var stderr strings.Builder
+	status, err := pacaRuntime.Exec(homeDir, runName, pacaRuntime.ExecOptions{
+		Command: []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script},
+		Timeout: 60 * time.Second,
+		Stderr:  &stderr,
+	})
+	if err != nil {
+		return err
+	}
+	if status != 0 {
+		return fmt.Errorf("remove secret failed with status %d: %s", status, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+func windowsBuildPSQuote(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
+}

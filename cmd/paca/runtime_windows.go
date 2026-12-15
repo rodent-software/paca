@@ -677,6 +677,7 @@ func ipCommand(args []string) error {
 
 func vmhostCommand(args []string) error {
 	runDir, boot := "", 60
+	var parentPID int32
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--run-dir":
@@ -701,6 +702,21 @@ func vmhostCommand(args []string) error {
 				return err
 			}
 			boot = value
+		case args[i] == "--parent-pid":
+			if err := nextValue(args, &i, "--parent-pid"); err != nil {
+				return err
+			}
+			value, err := strconv.Atoi(args[i])
+			if err != nil {
+				return err
+			}
+			parentPID = int32(value)
+		case strings.HasPrefix(args[i], "--parent-pid="):
+			value, err := strconv.Atoi(strings.TrimPrefix(args[i], "--parent-pid="))
+			if err != nil {
+				return err
+			}
+			parentPID = int32(value)
 		default:
 			return fmt.Errorf("unknown option %q", args[i])
 		}
@@ -708,7 +724,7 @@ func vmhostCommand(args []string) error {
 	if runDir == "" {
 		return errors.New("__vmhost needs --run-dir")
 	}
-	return runtime.Daemon(filepath.Clean(runDir), time.Duration(boot)*time.Second)
+	return runtime.Daemon(filepath.Clean(runDir), time.Duration(boot)*time.Second, parentPID)
 }
 
 func parseShare(value string, index int) (run.Share, error) {

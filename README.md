@@ -37,7 +37,7 @@ The same contract covers three very different guests:
 - **macOS** is a full-OS VM: a disk and NVRAM image through
   Virtualization.framework, with a warm pool for jobs that cannot tolerate a
   cold boot.
-- **Windows** will use the same full-OS VM contract through Hyper-V.
+- **Windows** uses the same full-OS VM contract through Hyper-V/HCS.
 
 The artifact envelope is portable, but the payload follows the guest platform.
 A `linux/arm64` rootfs artifact runs on both an arm64 KVM host and an Apple
@@ -52,11 +52,11 @@ The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 |---|---|---|
 | macOS on Apple silicon | macOS, `linux/arm64` rootfs | `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish) |
 | Linux with KVM | Linux rootfs | `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push |
-| Windows with Hyper-V | Windows | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc` through HCS and HvSocket; no networking, snapshot, or Pacafile builder yet |
+| Windows with Hyper-V | Windows | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc` and Pacafile builds through HCS and HvSocket; prepared VHDX import only; no networking, snapshot, or warm pool yet |
 
 macOS guests run only on Apple hardware. `paca run` works for `linux/arm64`
 rootfs images on macOS; macOS disk images use `paca create` and `paca exec`.
-Windows support is not part of the first alpha.
+Windows support runs from source on Windows 11 with Hyper-V; networking, snapshots, a warm pool and packaged Windows installers are follow-ups.
 
 Linux is the speed proof. On the pinned development host, cold boot to the first
 command measured p50 395 ms and p95 409 ms, with eight VMs in the density smoke.
@@ -96,6 +96,7 @@ with the OS.
 | Cut a release | [Releasing](RELEASING.md); packages, repositories, signatures, and the SBOM |
 | Run and build Linux microVMs | [Scope and measurements](docs/scope.md); the commands are below |
 | Run macOS jobs from Vole | [macOS jobs with Paca](docs/vole-macos.md) |
+| Run Windows guests and build VHDX images | [Windows on Hyper-V](docs/windows.md) |
 | Write a Pacafile | [Pacafile reference](docs/pacafile.md) |
 | Use or rebuild the base images | [Base images](images/README.md) |
 | Understand the image format | [Artifact contract](docs/artifacts.md) |
@@ -146,9 +147,10 @@ The artifact and Pacafile layers are importable as libraries:
 
 Paca does not import OCI images, run Docker or Podman containers, emulate one
 guest OS inside another, or run macOS guests off Apple hardware. Build caching
-over a remote store and Windows execution are later work. The project is in
-public alpha: the macOS and Linux paths are usable, the interfaces can still
-change, and Windows is not ready.
+over a remote store, Windows networking/snapshots and Windows guests on KVM/VZ
+are later work. The project is in public alpha: the macOS and Linux paths are
+usable, the interfaces can still change, and Windows networking, snapshots and
+warm pools are not ready.
 
 ## License
 

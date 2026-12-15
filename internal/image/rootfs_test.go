@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -56,6 +57,9 @@ func tarRootfs(t *testing.T, gzipIt bool) string {
 }
 
 func TestImportRootfsTarKeepsModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes and symlinks are not available to a non-privileged Windows process")
+	}
 	for _, gzipIt := range []bool{false, true} {
 		name := "plain"
 		if gzipIt {
@@ -122,6 +126,9 @@ func TestImportRootfsTarRejectsEscapingPath(t *testing.T) {
 }
 
 func TestImportRootfsDirRestoresModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes and sticky bits are not available on Windows")
+	}
 	home := t.TempDir()
 	source := filepath.Join(t.TempDir(), "rootfs")
 	if err := os.MkdirAll(filepath.Join(source, "tmp"), 0o755); err != nil {

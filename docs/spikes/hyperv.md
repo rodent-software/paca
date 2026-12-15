@@ -286,6 +286,15 @@ The HCS/HvSocket spike has been replaced by the product path under
   the run directory on cleanup. Killing the VM host process terminates the HCS
   compute system through `ShouldTerminateOnLastHandleClosed`; `paca gc` removes
   the orphaned run directory.
+- `paca image commit` stops the run, flushes `C:`, copies the prepared base
+  VHDX, reparents a temporary copy of the run differencing disk, and flattens it
+  with `Set-VHD`/`Merge-VHD`; the sealed base image is not modified.
+- `paca build` runs Windows Pacafiles through the agent, commits the disk and
+  saves a bootable Paca VHDX artifact with `Pacafile.lock` provenance. Secrets
+  are copied in for one step and removed; declared caches are copied in/out of
+  the guest around steps. Unsupported features fail before boot.
 - Not implemented yet: networking/`--publish`, shares, snapshots/warm pool,
-  image commit, and the Windows Pacafile builder. `paca cp` uses the agent and
-  the guest's built-in `tar.exe`; it does not expose host paths to the guest.
+  step-level caching, and vTPM state-file preparation. `paca cp` uses the agent
+  and the guest's built-in `tar.exe`; it does not expose host paths to the
+  guest. See [../windows.md](../windows.md) for the base-image and builder
+  runbook.

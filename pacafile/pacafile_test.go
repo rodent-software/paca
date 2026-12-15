@@ -466,3 +466,24 @@ func TestImageDefaults(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestWindowsResolveRequiresMatchingHost(t *testing.T) {
+	text := beforeBuild(validLinux, "platform:\n  os: windows\n  arch: amd64\n")
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(file, "linux", "amd64"); err == nil {
+		t.Fatal("windows build accepted on linux")
+	}
+	if _, err := Resolve(file, "windows", "arm64"); err == nil || !strings.Contains(err.Error(), "windows guest is amd64") {
+		t.Fatalf("wrong host arch error = %v", err)
+	}
+	plan, err := Resolve(file, "windows", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Backend != "windows-hcs" || plan.Platform.Boot != "disk" || plan.File.Build.Shell != "cmd /c" {
+		t.Fatalf("plan = %+v", plan)
+	}
+}

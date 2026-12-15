@@ -646,6 +646,9 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 		if hostOS != "windows" {
 			return Plan{}, fmt.Errorf("windows guest builds require a windows host, host is %s/%s", hostOS, hostArch)
 		}
+		if hostArch != platform.Arch {
+			return Plan{}, fmt.Errorf("windows guest is %s, host is %s", platform.Arch, hostArch)
+		}
 	}
 	return plan, nil
 }

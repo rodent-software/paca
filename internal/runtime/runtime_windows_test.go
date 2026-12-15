@@ -68,3 +68,19 @@ func TestWindowsPSQuote(t *testing.T) {
 		t.Fatalf("quote = %q", got)
 	}
 }
+
+func TestCommitRejectsMissingRun(t *testing.T) {
+	homeDir := t.TempDir()
+	if err := Commit(homeDir, "missing", "out", false); err == nil {
+		t.Fatal("Commit accepted a missing run")
+	}
+}
+
+func TestWindowsProcessAlive(t *testing.T) {
+	if !windowsProcessAlive(int32(os.Getpid())) {
+		t.Fatal("current process reported dead")
+	}
+	if windowsProcessAlive(0) {
+		t.Fatal("pid 0 reported alive")
+	}
+}

@@ -151,16 +151,21 @@ shows the host backend, base, steps, target and the effective `shell`, `network`
 `cpu` and `memory`. A Linux build runs a writable rootfs VM,
 executes the steps through the agent, and saves the result as a Paca artifact.
 A macOS build boots a clone of the prepared base, provisions it, commits the
-disk/NVRAM, and saves the result. Windows build execution is still blocked on
-the HCS backend.
+disk/NVRAM, and saves the result. A Windows build boots a differencing clone of
+the prepared VHDX base, runs the steps through the HvSocket agent, flattens the
+committed disk, and saves the Paca VHDX artifact; see [windows.md](windows.md)
+for base-image preparation, supported step semantics and current limits.
 
 Build secrets use `--secret id=env:VAR` or `--secret id=file:/path`. They are
 copied to the step target and removed before the next step. Declared caches are
-persistent host directories mounted at their target. `cache: true` steps use
+persistent host directories mounted at their target (and, on Windows, copied
+into and out of the guest around steps through the agent). `cache: true` steps use
 the local cache; `--no-cache` bypasses it. On Linux the cache uses GNU tar
 incremental layers and a stored tar state file, so only changed rootfs files
 are written after the first layer. On macOS the fast path is an APFS clone of
-`disk.img` and `nvram.bin`, not a chunked artifact. Linux rootfs output layers
+`disk.img` and `nvram.bin`, not a chunked artifact. Windows step caching is not
+implemented yet; `cache: true` logs that and runs the step. Declared caches are
+copied in/out of the Windows guest through the agent. Linux rootfs output layers
 normalize file timestamps, so an unchanged build produces a stable artifact
 digest.
 
@@ -223,8 +228,8 @@ On a hit Paca restores the snapshot and skips the step. On a miss it runs the
 step, snapshots, stores the entry, and continues. `--no-cache` executes every
 step and writes no entries.
 
-macOS keeps one hidden materialized copy of each base artifact under
-`<home>/vms/.paca-base-<digest>`, then APFS-clones it for each run. This avoids
+macOS and Windows keep one hidden materialized copy of each base artifact under
+`<home>/vms/.paca-base-<digest>`, then clone it for each run. This avoids
 materializing another full disk for every build and keeps cache restores from
 pinning an extra base copy.
 
@@ -248,7 +253,13 @@ There is no OCI import. Create a local base from content you already have:
 paca image import base --rootfs ./rootfs --os linux --arch amd64
 paca image import mac-base --disk ./disk.img --nvram ./nvram.bin --os macos --arch arm64
 paca image import win-base --disk ./disk.vhdx --os windows --arch amd64
+paca image prepare win-base
 ```
+
+Windows base images use local VHDX import only for now. The VHDX must already
+have `paca-agent.exe` installed as service `paca-agent`; `paca image prepare`
+records the prepared marker without modifying the disk. See
+[windows.md](windows.md).
 
 `--rootfs-tar` accepts a tar (optionally gzip-compressed) instead of a
 directory. Disk imports accept raw or VHDX images; macOS also takes NVRAM.

@@ -1,0 +1,158 @@
+# Windows on Hyper-V
+
+Paca runs Windows VHDX images on a Windows 11 host with Hyper-V enabled through
+HCS, using an HvSocket agent channel and no guest network adapter. The guest
+agent is `paca-agent.exe`, installed as Windows service `paca-agent` and
+listening on the stable HvSocket service GUID documented in
+[spikes/hyperv.md](spikes/hyperv.md).
+
+## Host requirements
+
+- Windows 11 Pro or Enterprise on x86_64 with Hyper-V enabled (`vmcompute` and
+  `vmms` running).
+- Membership in `Hyper-V Administrators` is sufficient for the runtime and
+  builder on the tested build. No full elevation is required for HCS create,
+  start, stop, HvSocket connect, `Set-VHD` or `Merge-VHD`.
+- The tested host floor is Windows 11 Pro build 26300 with Secure Boot
+  templates. Windows Server is expected to work but has not been validated.
+- vTPM is not required for the prepared Windows 11 image used by this path.
+  HCS vTPM needs prepared `GuestState` files created from an elevated session;
+  that remains a follow-up.
+
+## Base image path
+
+The first milestone uses local VHDX import only. Paca does not redistribute
+Windows media or automate Windows Setup/licensing.
+
+1. Obtain licensed Windows 11 x64 media (the official Enterprise Evaluation ISO
+   is suitable for testing) and install it into a Gen2 VHDX with Secure Boot
+   enabled. An 80 GiB dynamic VHDX is enough for the evaluation image. The guest
+   does not need a network adapter after installation.
+2. Install the Windows guest agent from a binary built from this tree:
+
+   ```sh
+   GOOS=windows GOARCH=amd64 go build -o paca-agent.exe ./internal/agentcmd
+   ```
+
+   Copy `paca-agent.exe` into the guest and register it as an automatic
+   `LocalSystem` service named `paca-agent`. The runtime waits for this service
+   to accept the Paca protocol on HvSocket. Shut the guest down cleanly, then
+   copy the VHDX to the host.
+3. Import and mark the prepared base:
+
+   ```sh
+   paca image import win-base --os windows --arch amd64 --disk base.vhdx
+   paca image prepare win-base
+   ```
+
+   `paca image prepare` writes the agent marker for the prepared VHDX; it does
+   not inject the agent into the disk. The default marker records
+   `C:\paca-spike\paca-agent.exe` as the guest agent path; pass
+   `--agent <guest-path>` if the binary lives elsewhere.
+4. Save the base as a Paca artifact before using it in a Pacafile build:
+
+   ```sh
+   paca image save win-base --to paca://local/win-base:latest
+   ```
+
+Prepared images are local artifacts only; the VHDX payload is Windows-host
+specific and cannot run on Linux KVM or macOS VZ.
+
+## Runtime commands
+
+With a prepared image in the local store or `<home>/vms`:
+
+```sh
+paca run win-base -- cmd.exe /c echo hello
+paca create win-base --name win
+paca exec win -- cmd.exe /c ver
+paca cp ./payload.txt win:C:\Windows\Temp\payload.txt
+paca cp win:C:\Windows\Temp\payload.txt ./payload.txt
+paca ps
+paca stop win
+paca rm win
+paca gc
+```
+
+Each run creates a differencing VHDX under `<home>/runs/<name>`, boots a Gen2
+HCS compute system with Secure Boot and no network adapter, and connects to the
+agent over HvSocket. `paca cp` transfers files and directories through the
+agent using the guest's built-in `tar.exe`; no host path is shared into the
+guest. Killing the VM host process terminates the HCS system through
+`ShouldTerminateOnLastHandleClosed`; `paca gc` removes the orphaned run
+directory.
+
+Not implemented yet: guest networking (`--network nat`, `ip`, `--publish`),
+host directory shares (`--share`), snapshots, and a warm pool. Those options
+fail before boot with a clear error.
+
+## Pacafile builds
+
+A Windows Pacafile builds a bootable VHDX artifact. See
+[examples/windows/Pacafile](../examples/windows/Pacafile) for a working file:
+
+```yaml
+name: win-example
+from: paca://local/win-base:latest
+platform:
+  os: windows
+  arch: amd64
+context: .
+build:
+  workdir: C:\Windows\Temp\paca-build
+  env:
+    PACA_BUILD_TEST: hello
+  steps:
+    - copy:
+        from: payload.txt
+        to: C:\Windows\Temp\paca-build\payload.txt
+    - run: type payload.txt > seen.txt
+```
+
+```sh
+paca build -f Pacafile --home 'C:\paca-home'
+paca image pull paca://local/win-example:latest --name win-example
+paca run win-example -- cmd.exe /c type C:\Windows\Temp\paca-build\seen.txt
+```
+
+The builder materializes the base artifact once under
+`<home>/vms/.paca-base-<digest>`, boots a differencing clone, runs the steps
+through the agent, flushes the guest volume, stops the VM, and flattens the
+disk into a standalone VHDX. Flattening copies the prepared base VHDX, reparents
+a temporary copy of the run's differencing disk to that copy, and merges with
+the Hyper-V `Set-VHD`/`Merge-VHD` cmdlets so the sealed base image is never
+modified. The output is saved as a Paca artifact and recorded in
+`Pacafile.lock` with base, output, builder, context and timestamp fields. If
+the build process itself exits, the build VM host watches its parent and stops
+the guest; `paca gc` then removes the orphaned build run directory.
+
+Windows builder semantics:
+
+- The default shell is `cmd /c`. `run` supports `workdir`, `shell`, `timeout`,
+  `env` and step `secrets`; `copy` copies files or directories from the build
+  context through the agent.
+- Secrets are copied into the guest for one step and removed afterwards.
+- Declared caches are persistent host directories under
+  `<home>/cache/build/<id>`. Because Windows guests have no host share, the
+  builder copies the cache directory into the guest before a step that references
+  it and copies it back after the step succeeds.
+- Step-level `cache: true` is not implemented for Windows yet; the step runs and
+  the builder logs that caching is unavailable. `--no-cache` is accepted.
+- Unsupported steps fail before boot: guest `user` selection, `copy.mode`,
+  `copy.owner`, `reboot`, `build.network: nat`, `--share` and `--publish`.
+- `from` follows the same digest pinning and `--require-pinned` policy as the
+  Linux and macOS builders. Tagged bases resolve and write the digest to the
+  lockfile; release builds can require a pinned base.
+
+Builder output digests include the committed VHDX and are not bit-reproducible:
+the disk contains normal Windows boot state, so two builds of the same Pacafile
+are content-equivalent but have different manifest digests. The lock records
+the exact base and output digests.
+
+## Measurements on the test host
+
+On `rodent-2` (Windows 11 Pro 10.0.26300, 20 logical CPUs, 32 GiB RAM, prepared
+Windows 11 Enterprise Evaluation 26100.1742 x64 VHDX), cold boot to a command is
+about 31 s. A full Pacafile build with the 16 GiB VHDX took about 3.5 minutes,
+dominated by flattening/copying the base and saving the VHDX artifact. Snapshot
+restore and a warm pool for the p95 ≤ 2 s target are not implemented yet.

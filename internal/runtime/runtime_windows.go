@@ -52,6 +52,9 @@ type CreateOptions struct {
 	VirtioFSD       string
 	AgentPath       string
 	RootfsMode      string
+	// WatchParent makes the VM host daemon stop the guest if the creating
+	// process exits. Builders use it so a killed build does not leave a VM.
+	WatchParent bool
 }
 
 // ExecOptions are the flags accepted by `paca exec` on Windows.
@@ -392,7 +395,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err := state.Save(); err != nil {
 		return run.State{}, err
 	}
-	pid, err := startWindowsDaemon(runDir, options.BootTimeout)
+	pid, err := startWindowsDaemon(runDir, options.BootTimeout, options.WatchParent)
 	if err != nil {
 		return run.State{}, err
 	}
@@ -412,7 +415,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	return state, nil
 }
 
-func startWindowsDaemon(runDir string, bootTimeout time.Duration) (int32, error) {
+func startWindowsDaemon(runDir string, bootTimeout time.Duration, watchParent bool) (int32, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return 0, err
@@ -422,8 +425,12 @@ func startWindowsDaemon(runDir string, bootTimeout time.Duration) (int32, error)
 		return 0, err
 	}
 	defer logFile.Close()
-	cmd := exec.Command(executable, "__vmhost", "--run-dir", runDir,
-		"--boot-timeout", strconv.Itoa(int(bootTimeout.Seconds())))
+	args := []string{"__vmhost", "--run-dir", runDir,
+		"--boot-timeout", strconv.Itoa(int(bootTimeout.Seconds()))}
+	if watchParent {
+		args = append(args, "--parent-pid", strconv.Itoa(os.Getpid()))
+	}
+	cmd := exec.Command(executable, args...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = nil
@@ -467,7 +474,7 @@ func windowsLogTail(path string, maxBytes int) string {
 }
 
 // Daemon is the long-lived process that owns one Windows HCS VM.
-func Daemon(runDir string, bootTimeout time.Duration) error {
+func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	state, err := run.Load(runDir)
 	if err != nil {
 		return err
@@ -541,6 +548,23 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		}
 	}()
 	defer shutdown()
+	if parentPID > 0 {
+		go func() {
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopCh:
+					return
+				case <-ticker.C:
+					if !windowsProcessAlive(parentPID) {
+						shutdown()
+						return
+					}
+				}
+			}
+		}()
+	}
 
 	if err := machine.Start(ctx); err != nil {
 		return err
@@ -571,6 +595,18 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		go handleWindowsControl(conn, machine, runDir, ctx, shutdown)
 	}
 	return nil
+}
+
+func windowsProcessAlive(pid int32) bool {
+	if pid <= 0 {
+		return false
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(handle)
+	return true
 }
 
 func waitWindowsAgent(ctx context.Context, machine hypervisor.Machine, port uint32, timeout time.Duration) error {
@@ -1209,7 +1245,161 @@ func windowsExtractGuestTar(reader io.Reader, hostPath string, isDir, existingIs
 	}
 }
 
-// Commit copies a run's disk into a new local image.
+// Commit copies a run's disk into a new local image. It stops the run,
+// flushes the guest filesystem, flattens the differencing VHDX into a standalone
+// disk, and copies the image metadata into a new local image directory.
 func Commit(homeDir, runName, imageName string, force bool) error {
-	return errors.New("paca image commit is not implemented on Windows yet")
+	state, err := Find(homeDir, runName)
+	if err != nil {
+		return err
+	}
+	if !run.ValidName(imageName) {
+		return fmt.Errorf("invalid image name %q", imageName)
+	}
+	runImage, err := image.Load(state.RunDirectory)
+	if err != nil {
+		return fmt.Errorf("load run image: %w", err)
+	}
+	if runImage.Config.OS != "windows" {
+		return fmt.Errorf("%s is %s, not a Windows run", runName, runImage.Config.OS)
+	}
+	target := home.ImageDir(homeDir, imageName)
+	if _, err := os.Stat(target); err == nil && !force {
+		return fmt.Errorf("image %q already exists (use --force)", imageName)
+	}
+	baseDir := state.ImageDirectory
+	if baseDir == "" {
+		return fmt.Errorf("run %q has no source image directory", runName)
+	}
+	baseImage, err := image.Load(baseDir)
+	if err != nil {
+		return fmt.Errorf("load base image: %w", err)
+	}
+	if baseImage.Config.OS != "windows" {
+		return fmt.Errorf("run %q base image is %s, not windows", runName, baseImage.Config.OS)
+	}
+	baseDisk := baseImage.DiskPath()
+	if _, err := os.Stat(baseDisk); err != nil {
+		return fmt.Errorf("base disk: %w", err)
+	}
+	childDisk := filepath.Join(state.RunDirectory, "disk.vhdx")
+	if _, err := os.Stat(childDisk); err != nil {
+		return fmt.Errorf("run disk: %w", err)
+	}
+	if state.IsAlive() {
+		if state.IsReady() {
+			var stderr strings.Builder
+			status, execErr := Exec(homeDir, runName, ExecOptions{
+				Command: []string{"fsutil.exe", "volume", "flush", "C:"},
+				Timeout: 60 * time.Second,
+				Stderr:  &stderr,
+			})
+			if execErr != nil {
+				return fmt.Errorf("flush guest filesystem: %w", execErr)
+			}
+			if status != 0 {
+				return fmt.Errorf("flush guest filesystem failed with status %d: %s", status, strings.TrimSpace(stderr.String()))
+			}
+		}
+		if err := Stop(homeDir, runName, false); err != nil {
+			return err
+		}
+	}
+	parent := filepath.Dir(target)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(parent, "."+imageName+".commit-")
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(tmp)
+		}
+	}()
+	targetDisk := filepath.Join(tmp, "disk.vhdx")
+	if err := copyWindowsFile(baseDisk, targetDisk); err != nil {
+		return fmt.Errorf("copy base disk: %w", err)
+	}
+	mergeChild := filepath.Join(tmp, "child.vhdx")
+	if err := copyWindowsFile(childDisk, mergeChild); err != nil {
+		return fmt.Errorf("copy run disk: %w", err)
+	}
+	script := "Set-VHD -Path '" + windowsPSQuote(mergeChild) + "' -ParentPath '" + windowsPSQuote(targetDisk) + "' -ErrorAction Stop; " +
+		"Merge-VHD -Path '" + windowsPSQuote(mergeChild) + "' -DestinationPath '" + windowsPSQuote(targetDisk) + "' -Force -ErrorAction Stop"
+	if err := runWindowsPowerShell(script); err != nil {
+		return fmt.Errorf("merge VHDX chain: %w", err)
+	}
+	_ = os.Remove(mergeChild)
+	for _, name := range []string{"config.json", "agent.json"} {
+		data, readErr := os.ReadFile(filepath.Join(state.RunDirectory, name))
+		if errors.Is(readErr, os.ErrNotExist) {
+			continue
+		}
+		if readErr != nil {
+			return readErr
+		}
+		if err := os.WriteFile(filepath.Join(tmp, name), data, 0o644); err != nil {
+			return err
+		}
+	}
+	if _, err := image.Load(tmp); err != nil {
+		return fmt.Errorf("load committed image: %w", err)
+	}
+	if _, err := os.Stat(target); err == nil {
+		if err := os.RemoveAll(target); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func copyWindowsFile(source, destination string) error {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(destination, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	buffer := make([]byte, 4<<20)
+	if _, err := io.CopyBuffer(out, in, buffer); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func runWindowsPowerShell(script string) error {
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			return err
+		}
+		return fmt.Errorf("%w: %s", err, message)
+	}
+	return nil
 }

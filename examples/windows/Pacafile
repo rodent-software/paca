@@ -1,0 +1,20 @@
+name: win-example
+from: paca://local/win-base:latest
+platform:
+  os: windows
+  arch: amd64
+context: .
+resources:
+  cpu: 2
+  memory: 4GiB
+build:
+  workdir: C:\Windows\Temp\paca-build
+  env:
+    PACA_BUILD_TEST: hello
+  steps:
+    - copy:
+        from: payload.txt
+        to: C:\Windows\Temp\paca-build\payload.txt
+    - run: type payload.txt > seen.txt
+    - run: echo %PACA_BUILD_TEST% > env.txt
+    - run: echo built-marker > built.txt
