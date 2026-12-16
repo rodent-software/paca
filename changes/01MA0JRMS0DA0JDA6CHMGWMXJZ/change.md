@@ -3,7 +3,7 @@ title: "linux: set the guest wall clock from the host"
 state: open
 author: keenan
 base: main
-head: 6a10cea1d52e1caeaf75fe95d4b7f1fd6b1b0091
+head: 802cf9725af05132e742b91f8a08bb900dc28cc1
 head_ref: fix/linux-guest-clock
 closes:
   - 01MA0GT2V3QDYFY2X9CSQTASG4
