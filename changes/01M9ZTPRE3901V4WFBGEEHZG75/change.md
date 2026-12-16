@@ -1,11 +1,15 @@
 ---
 title: "kvm: harden vsock, 9P xattrs and device failure paths"
-state: open
+state: merged
 author: keenan
 base: main
 head: 20d23a76dc97077176a2d53878e7b98b9921277a
 head_ref: kvm-hardening
 created: 2026-12-16T16:24:27Z
+merged_base: 4703ff5a03b0ecfca9bbcf5b0e7d495650601fa0
+merged_head: 20d23a76dc97077176a2d53878e7b98b9921277a
+merged_by: keenan
+merged_at: 2026-12-16T16:32:59Z
 ---
 Stacks on #150. Works toward #135.
 
