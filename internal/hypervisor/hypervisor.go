@@ -42,8 +42,6 @@ type Spec struct {
 	InitramfsPath   string
 	KernelCmdline   string
 	ScratchDiskPath string
-	VMMPath         string
-	VirtioFSDPath   string
 	GuestCID        uint32
 }
 
@@ -57,9 +55,7 @@ type Machine interface {
 }
 
 // GuestNetworkAcceptor is implemented by backends that can accept a
-// guest-initiated virtio-vsock connection directly instead of through a VMM
-// side-channel socket. VZ, the direct KVM backend and Cloud Hypervisor fallback
-// can all use it; the Cloud Hypervisor fallback still exposes a unix socket.
+// guest-initiated virtio-vsock connection directly.
 type GuestNetworkAcceptor interface {
 	ListenGuest(ctx context.Context, port uint32) (net.Listener, error)
 }

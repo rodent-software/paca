@@ -1,9 +1,9 @@
 # Licensing
 
-Status: audit of the S0 engine choice, updated when the x86_64/arm64 direct KVM
-VMM replaced Cloud Hypervisor. This is an engineering summary, not legal
-advice; have counsel review the release bundle and EULA before a commercial
-ship.
+Status: audit of the S0 engine choice, updated after the x86_64/arm64 direct
+KVM VMM replaced Cloud Hypervisor and the Cloud Hypervisor fallback was removed.
+This is an engineering summary, not legal advice; have counsel review the
+release bundle and EULA before a commercial ship.
 
 ## Direct KVM VMM (x86_64 and arm64)
 
@@ -11,24 +11,22 @@ On `linux/amd64` and `linux/arm64` Paca now boots guests with its own in-process
 VMM and virtio-9p file server in `internal/hypervisor/kvm` using only `/dev/kvm`,
 Go's standard library, and `golang.org/x/sys/unix` (BSD-3-Clause, already in
 Paca's permissive Go module graph). No Cloud Hypervisor or `virtiofsd` binary is
-required or shipped for those paths, so the CH notices and MPL-2.0 source-offer
-obligations below no longer apply to a pure x86_64/arm64 Linux bundle. Other
-Linux architectures still compile the Cloud Hypervisor fallback
-(`machine_ch.go`) and need the CH and virtiofsd audits if that fallback is
-distributed.
+required, shipped, or invoked by Paca, so the historical CH notices and MPL-2.0
+source-offer obligations below do not apply. Other Linux architectures are not
+supported.
 
 ## Engines
 
 | Component | License | Fit |
 |---|---|---|
-| Cloud Hypervisor v55.0 | `Apache-2.0 AND BSD-3-Clause` | permissive; chosen engine |
+| Cloud Hypervisor v55.0 | `Apache-2.0 AND BSD-3-Clause` | historical S0 engine; removed |
 | QEMU | GPL-2.0 (some LGPL/BSD parts) | host-provided fallback only; do not bundle without GPL compliance |
 | Firecracker | Apache-2.0 | permissive; excluded on technical grounds |
 
-Paca invokes Cloud Hypervisor as a separate process. It does not link CH into
-Paca, so CH's licenses do not reach Paca's own source.
+Paca no longer invokes or links Cloud Hypervisor. The audit below is kept as
+historical context for the S0 spike artifacts only.
 
-## Cloud Hypervisor dependency audit
+## Cloud Hypervisor dependency audit (historical)
 
 Audited the upstream `v55.0` release tarball
 (`cloud-hypervisor-v55.0.tar.xz`, SHA-256
@@ -42,7 +40,7 @@ cargo tree -p cloud-hypervisor --target aarch64-unknown-linux-gnu \
   --edges normal --offline
 ```
 
-Findings for the binaries Paca would ship:
+Findings for the historical Cloud Hypervisor binary:
 
 - **No GPL, AGPL, or LGPL** in the production graph.
 - **`epoll` 4.4.0 is MPL-2.0** and is compiled into both the x86_64 and aarch64
@@ -93,11 +91,8 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
   (MIT). No GPL/AGPL/LGPL is added to the production Go graph. The design
   keeps networking in Paca instead of adding the GPL-2.0+ `passt` daemon (see
   [linux-networking.md](linux-networking.md)).
-- **virtiofsd:** only the Cloud Hypervisor fallback for Linux architectures
-  other than amd64/arm64 needs the Rust virtiofsd (1.13.x, the Ubuntu package),
-  which is `Apache-2.0 AND BSD-3-Clause`. The old C virtiofsd from QEMU is
-  GPL-2.0; do not substitute it when bundling. The direct KVM backends use the
-  in-process Go virtio-9p server and do not ship or require virtiofsd.
+- **virtiofsd:** removed; the direct KVM backends use the in-process Go
+  virtio-9p server and do not ship or require virtiofsd.
 - **vTPM:** `swtpm` and `libtpms` are BSD-3-Clause.
 - **Guest Linux kernel:** GPL-2.0. The syscall note covers user-space programs,
   not the kernel binary. If Paca distributes a kernel, it must provide the

@@ -374,20 +374,6 @@ func createCommand(args []string) error {
 			options.Initramfs = args[i]
 		case strings.HasPrefix(args[i], "--initramfs="):
 			options.Initramfs = strings.TrimPrefix(args[i], "--initramfs=")
-		case args[i] == "--cloud-hypervisor":
-			if err := nextValue(args, &i, "--cloud-hypervisor"); err != nil {
-				return err
-			}
-			options.CloudHypervisor = args[i]
-		case strings.HasPrefix(args[i], "--cloud-hypervisor="):
-			options.CloudHypervisor = strings.TrimPrefix(args[i], "--cloud-hypervisor=")
-		case args[i] == "--virtiofsd":
-			if err := nextValue(args, &i, "--virtiofsd"); err != nil {
-				return err
-			}
-			options.VirtioFSD = args[i]
-		case strings.HasPrefix(args[i], "--virtiofsd="):
-			options.VirtioFSD = strings.TrimPrefix(args[i], "--virtiofsd=")
 		case args[i] == "--agent":
 			if err := nextValue(args, &i, "--agent"); err != nil {
 				return err

@@ -60,8 +60,6 @@ type CreateOptions struct {
 	SnapshotDisks     []string
 	Kernel            string
 	Initramfs         string
-	CloudHypervisor   string
-	VirtioFSD         string
 	AgentPath         string
 	RootfsMode        string
 	// WatchParent makes the VM host daemon stop the guest if the creating
@@ -122,7 +120,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if options.RootfsMode != "" {
 		return 0, errors.New("--rootfs is only valid for Linux rootfs images")
 	}
-	if options.Kernel != "" || options.Initramfs != "" || options.CloudHypervisor != "" || options.VirtioFSD != "" {
+	if options.Kernel != "" || options.Initramfs != "" {
 		return 0, errors.New("Linux VMM options are not valid for Windows guests")
 	}
 	network, err := validateWindowsNetwork(options.Network)
@@ -469,7 +467,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if options.RootfsMode != "" {
 		return run.State{}, errors.New("--rootfs is only valid for Linux rootfs images")
 	}
-	if options.Kernel != "" || options.Initramfs != "" || options.CloudHypervisor != "" || options.VirtioFSD != "" {
+	if options.Kernel != "" || options.Initramfs != "" {
 		return run.State{}, errors.New("Linux VMM options are not valid for Windows guests")
 	}
 	network, err := validateWindowsNetwork(options.Network)

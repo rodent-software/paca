@@ -7,12 +7,6 @@
 package runtime
 
 import (
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-
 	"rodent.software/paca/internal/hypervisor"
 	"rodent.software/paca/internal/hypervisor/kvm"
 )
@@ -24,33 +18,4 @@ func linuxShareTransport() string { return "9p" }
 // newLinuxMachine boots the shared Linux spec directly on /dev/kvm.
 func newLinuxMachine(homeDir string, spec hypervisor.Spec) (hypervisor.Machine, error) {
 	return kvm.NewMachine(spec)
-}
-
-// resolveVMMBinary is a no-op on amd64 and arm64: the direct VMM is built into
-// paca and no Cloud Hypervisor executable is required.
-func resolveVMMBinary(flagValue, homeDir string) (string, error) {
-	return "", nil
-}
-
-func resolveBinary(flagValue, envName, local, name string) (string, error) {
-	value := flagValue
-	if value == "" {
-		value = os.Getenv(envName)
-	}
-	if value == "" {
-		value = local
-	}
-	if strings.ContainsRune(value, os.PathSeparator) {
-		if _, err := os.Stat(value); err != nil {
-			return "", err
-		}
-		return filepath.Abs(value)
-	}
-	if path, err := exec.LookPath(value); err == nil {
-		return filepath.Abs(path)
-	}
-	if _, err := os.Stat(local); err == nil {
-		return filepath.Abs(local)
-	}
-	return "", fmt.Errorf("%s not found (set %s)", name, envName)
 }

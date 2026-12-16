@@ -294,15 +294,15 @@ until that run is done.
    KVM ioctl/VGIC/PL011 hardware path exposes. The arm64 layout currently caps
    vCPUs at 123 (single GICR region in the QEMU-virt-style memory map); raise
    that if arm64 hosts with more CPUs need larger `--cpu` values.
-2. Remove the leftover Cloud Hypervisor runtime plumbing from the amd64/arm64
-   build path/CLI help and decide whether the remaining non-arm64/non-amd64
-   Linux fallback stays in the product.
+2. ~~Remove the leftover Cloud Hypervisor runtime plumbing and fallback.~~
+   Completed: Cloud Hypervisor and `virtiofsd` support are removed; other Linux
+   architectures return an unsupported-architecture error.
 3. Harden the direct backend and 9P server further: xattrs/locking, concurrent
    request handling/performance if large shared-rootfs writes matter, full
    vsock shutdown/credit edge cases, and tests for the remaining ring/device
    helpers.
-4. Decide whether snapshots/vTPM/UEFI are in scope for Linux guests, or whether
-   the remaining Cloud Hypervisor fallback is still needed for those features.
+4. Decide whether snapshots/vTPM/UEFI are in scope for Linux guests; the
+   removed Cloud Hypervisor fallback is no longer an option for them.
 
 ## virtio-9p migration (current)
 

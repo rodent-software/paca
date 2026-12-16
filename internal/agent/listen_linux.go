@@ -12,8 +12,8 @@ import (
 )
 
 // Listen creates the guest-side AF_VSOCK listener. On a KVM guest the host
-// reaches it through Cloud Hypervisor's vsock proxy; the host itself does not
-// connect with AF_VSOCK.
+// reaches it through Paca's in-process virtio-vsock device; the host itself does
+// not connect with AF_VSOCK.
 func Listen(port uint32) (net.Listener, error) {
 	descriptor, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {

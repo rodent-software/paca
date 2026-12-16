@@ -71,7 +71,7 @@ Host backends:
 
 | Host | Hypervisor | Why |
 |---|---|---|
-| Linux x86_64/arm64 | KVM: in-process direct KVM VMM (no external VMM); Cloud Hypervisor remains the fallback on other Linux architectures, QEMU the compatibility fallback; see [spikes/direct-kvm.md](spikes/direct-kvm.md) | Direct KVM replaced Cloud Hypervisor on x86_64 and arm64; arm64 hardware KVM validation still pending; see S0 below |
+| Linux x86_64/arm64 | KVM: in-process direct KVM VMM and virtio-9p file server (no external VMM or filesystem daemon); see [spikes/direct-kvm.md](spikes/direct-kvm.md) | Direct KVM replaced Cloud Hypervisor on x86_64 and arm64; other Linux architectures are unsupported; arm64 hardware KVM validation still pending; see S0 below |
 | macOS on Apple silicon | Virtualization.framework | The only supported and licensed way to run macOS guests, and a supported Linux guest path |
 | macOS on Intel | Virtualization.framework | Supported Linux guest path (`linux/amd64`); Apple's framework has no macOS guest boot loader on x86_64 |
 | Windows 11 Pro/Enterprise/Server | Hyper-V through HCS | The local VM API Microsoft uses for WSL, Windows Sandbox and containers |
@@ -124,8 +124,8 @@ Hypervisor on `linux/amd64` and `linux/arm64` with Paca's own in-process
 direct-KVM VMM and in-process virtio-9p share server, keeping the same agent
 and NAT paths. The arm64 path is built and its DTB/guest assets boot under QEMU
 TCG, but it still needs a real arm64 KVM hardware run. Cloud Hypervisor and
-`virtiofsd` remain the fallback on other Linux architectures; x86_64/arm64
-production has no external VMM or filesystem-daemon dependency.
+`virtiofsd` support has been removed; other Linux architectures are unsupported,
+and x86_64/arm64 production has no external VMM or filesystem-daemon dependency.
 
 Decision criteria, in order: (1) the guests this scope requires, (2) virtio-fs
 rootfs, (3) firmware, vTPM and snapshot/restore, (4) programming interface and
@@ -240,7 +240,7 @@ microVM track is additive.
 
 | | Phase | Exit criterion | Status |
 |---|---|---|---|
-| S0 | Accept this scope; spike the Linux VMM ([runbook](spikes/linux-kvm.md)) | Firecracker, Cloud Hypervisor and QEMU scored on guest coverage, virtio-fs, firmware/vTPM and snapshot; one engine chosen; Linux guest boots to an agent command on KVM | met: CH chosen |
+| S0 | Accept this scope; spike the Linux VMM ([runbook](spikes/linux-kvm.md)) | Firecracker, Cloud Hypervisor and QEMU scored on guest coverage, virtio-fs, firmware/vTPM and snapshot; one engine chosen; Linux guest boots to an agent command on KVM | met: CH chosen (later replaced by the direct KVM VMM) |
 | S1 | Linux host, Linux guest, rootfs microVM | A Paca rootfs image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core, measured before the Paca-artifact migration): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
 | S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | met for the runtime and pool: one-job warm claim+first exec p95 273 ms, two concurrent 185 ms; real signing remains #74 |
 | S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | Windows HCS runtime, agent-tunnelled `--publish`, HCN NAT networking/`ip`, VSMB host directory shares, Pacafile builder with step cache, warm pool, snapshot restore and opt-in vTPM (`--vtpm`/`build.vtpm`, secure boot + TPM 2.0 verified) met (see [windows.md](windows.md)); warmed claim-to-first-output measured 365–513 ms over 3 smoke samples on `rodent-2`; after overlapping HvSocket dial attempts fixed the ~30 s early-connect stall, Windows cold boot measured 4.5–5.2 s and explicit snapshot restore boot measured p50 1.68 s over 5 samples (max 1.735 s, under the 2 s target; the warm pool remains the fast path); Windows releases ship the reproducible `paca-windows-amd64.zip` package with `install.ps1` and guest `install-agent.ps1`/`uninstall-agent.ps1`, verified live on `rodent-2`; Windows guests on KVM/VZ remain |

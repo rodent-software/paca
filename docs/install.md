@@ -168,10 +168,10 @@ release.
 The package installs the host runtime. A Linux microVM also needs a guest
 kernel, initramfs, and scratch disk. Those are host-provided today; they are
 not part of the package because their licenses still need the review recorded
-in [licensing.md](licensing.md). On x86_64 and arm64 the direct KVM VMM and its
-virtio-9p file server are built into Paca, so no Cloud Hypervisor or virtiofsd
-binary is required; other Linux architectures still use the Cloud Hypervisor
-fallback. From a checkout, build and install them with:
+in [licensing.md](licensing.md). On Linux amd64 and arm64 the direct KVM VMM
+and its in-process virtio-9p file server are built into Paca and need only
+`/dev/kvm`; no Cloud Hypervisor or virtiofsd binary is required. Other Linux
+architectures are not supported. From a checkout, build and install them with:
 
 ```sh
 scripts/build-agents.sh
@@ -179,8 +179,6 @@ scripts/build-linux-guest.sh
 scripts/install-linux-assets.sh
 ```
 
-On the Cloud Hypervisor fallback for other Linux architectures, `virtiofsd`
-comes from the host package (`/usr/libexec/virtiofsd` on many distributions).
 macOS uses the Virtualization.framework that ships with the OS; build the guest
 assets for the host architecture (`linux/arm64` on Apple silicon, `linux/amd64`
 on Intel Macs).

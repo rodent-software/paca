@@ -75,9 +75,6 @@ func validateLinuxWindowsRunOptions(options RunOptions) (string, []run.Share, er
 	if options.Snapshot != "" {
 		return "", nil, errors.New("--snapshot is only supported for Windows guests")
 	}
-	if options.CloudHypervisor != "" || options.VirtioFSD != "" {
-		return "", nil, errors.New("Linux VMM options are not valid for HCS Linux guests")
-	}
 	if options.AgentPath != "" {
 		return "", nil, errors.New("--agent is not supported for Linux guests on Windows; the agent is shipped in the HCS initramfs")
 	}
@@ -109,9 +106,6 @@ func validateLinuxWindowsCreateOptions(options CreateOptions) (string, []run.Sha
 	}
 	if options.SnapshotDiskPath != "" || options.SnapshotStatePath != "" || len(options.SnapshotDisks) > 0 {
 		return "", nil, errors.New("snapshot restore is only supported for Windows guests")
-	}
-	if options.CloudHypervisor != "" || options.VirtioFSD != "" {
-		return "", nil, errors.New("Linux VMM options are not valid for HCS Linux guests")
 	}
 	if options.AgentPath != "" {
 		return "", nil, errors.New("--agent is not supported for Linux guests on Windows; the agent is shipped in the HCS initramfs")

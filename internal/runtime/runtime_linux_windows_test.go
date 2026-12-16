@@ -41,8 +41,6 @@ func TestLinuxHCSRunOptionsRejectedBeforeBoot(t *testing.T) {
 		"vtpm":        {VTPM: true},
 		"snapshot":    {Snapshot: "snap"},
 		"bad share":   {Shares: []run.Share{{HostPath: sharePath, Tag: "x", MountPoint: "relative/path"}}},
-		"cloud":       {CloudHypervisor: `C:\ch`},
-		"virtiofsd":   {VirtioFSD: `C:\v`},
 		"agent path":  {AgentPath: `C:\agent`},
 		"bad rootfs":  {RootfsMode: "weird"},
 		"bad publish": {Publish: []string{"not-a-mapping"}},
@@ -68,7 +66,6 @@ func TestLinuxHCSCreateOptionsRejectedBeforeBoot(t *testing.T) {
 		"cache snap":  {SnapshotDiskPath: `C:\missing.vhdx`},
 		"pool nat":    {Pool: true, Network: "nat"},
 		"bad share":   {Shares: []run.Share{{HostPath: sharePath, Tag: "x", MountPoint: "relative/path"}}},
-		"kernel opt":  {CloudHypervisor: `C:\ch`},
 		"bad publish": {Publish: []string{"8080:99999"}},
 	} {
 		if _, err := Create(homeDir, "alpine", options); err == nil {

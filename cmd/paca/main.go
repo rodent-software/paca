@@ -130,7 +130,7 @@ Usage:
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca assets install-linux [--home <path>] [--force] [--repo <url>]
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
-             [--cloud-hypervisor <path>] [--virtiofsd <path>] [--rootfs memory|disk|copy] [--cpu <n>]
+             [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--user <user>] [--snapshot <name>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]... [--vtpm]
              [--share <host>[:<tag>][:<guest-path>][:ro]]...

@@ -158,8 +158,6 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		MemoryBytes:     uint64(options.MemoryMiB) << 20,
 		Shares:          []hypervisor.Share{{HostPath: rootfs, Tag: "paca-root", ReadOnly: readOnly}},
 		SerialLog:       filepath.Join(runDir, "serial.log"),
-		VMMPath:         options.CloudHypervisor,
-		VirtioFSDPath:   options.VirtioFSD,
 	})
 	if err != nil {
 		return 0, err

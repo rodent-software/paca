@@ -98,8 +98,8 @@ for one job and 185 ms for two concurrent jobs.
 
 The normal install needs no daemon and no root. On Linux x86_64 and arm64 the
 direct KVM VMM and its virtio-9p share server are built into Paca and need only
-`/dev/kvm`; other Linux architectures still need Cloud Hypervisor and
-`virtiofsd`. macOS uses the Virtualization.framework that ships with the OS.
+`/dev/kvm`; other Linux architectures are not supported. macOS uses the
+Virtualization.framework that ships with the OS.
 
 ## Start here
 

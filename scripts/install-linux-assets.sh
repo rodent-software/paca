@@ -1,9 +1,8 @@
 #!/bin/sh
-# Install the Linux kernel, base/network initramfs and (on Linux hosts without
-# a direct VMM) a local Cloud Hypervisor into PACA_HOME so `paca run` finds them
-# without flags. amd64 and arm64 use Paca's built-in direct KVM VMM. This is a
-# development convenience; a release bundle that includes Cloud Hypervisor also
-# needs its license and third-party notices (see docs/licensing.md).
+# Install the Linux kernel, base/network initramfs and scratch disk into
+# PACA_HOME so `paca run` finds them without flags. Linux amd64 and arm64 use
+# Paca's built-in direct KVM VMM and in-process virtio-9p server; other Linux
+# architectures are not supported.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -21,7 +20,7 @@ if [ ! -f "$src/vmlinuz" ]; then
 	exit 2
 fi
 
-mkdir -p "$home/assets/linux" "$home/bin"
+mkdir -p "$home/assets/linux"
 cp "$src/vmlinuz" "$home/assets/linux/vmlinuz"
 if [ -f "$src/Image" ]; then
 	cp "$src/Image" "$home/assets/linux/Image"
@@ -35,25 +34,9 @@ if [ -s "$src/scratch.ext4" ]; then
 		cp --sparse=always "$src/scratch.ext4" "$home/assets/linux/scratch.ext4"
 	fi
 fi
-case "$(uname -m)" in
-x86_64 | aarch64 | arm64) ;;
-*)
-	if [ -x "$root/.build/bin/cloud-hypervisor" ]; then
-		cp "$root/.build/bin/cloud-hypervisor" "$home/bin/cloud-hypervisor"
-	fi
-	;;
-esac
 echo "installed Linux assets in $home/assets/linux"
-if [ -x "$home/bin/cloud-hypervisor" ]; then
-	echo "installed cloud-hypervisor in $home/bin"
+if [ "$(uname -m)" = x86_64 ] || [ "$(uname -m)" = aarch64 ] || [ "$(uname -m)" = arm64 ]; then
+	echo "Linux amd64/arm64 use the built-in direct KVM VMM and virtio-9p server; no cloud-hypervisor or virtiofsd needed"
 else
-	echo "amd64 and arm64 use the built-in direct KVM VMM; no cloud-hypervisor needed"
+	echo "warning: linux/$(uname -m) is not supported; Paca supports linux/amd64 and linux/arm64" >&2
 fi
-case "$(uname -m)" in
-x86_64 | aarch64 | arm64)
-	echo "amd64 and arm64 serve shares in-process over virtio-9p; no virtiofsd needed"
-	;;
-*)
-	echo "the Cloud Hypervisor fallback expects virtiofsd (for example /usr/libexec/virtiofsd)"
-	;;
-esac

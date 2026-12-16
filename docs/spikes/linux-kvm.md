@@ -4,9 +4,11 @@
 > validation guest) was removed after its decisions landed. The commands below
 > are reproduction notes for the original measurements; the product path is
 > `paca run` and the current build scripts under `scripts/`.
-Status: **S0 is met**. All three engines are measured, Cloud Hypervisor is
-chosen and QEMU is the compatibility fallback, and the CH vTPM and
-snapshot/restore paths have been exercised. This is not the parity claim: it is
+Status: **S0 is met (historical)**. All three engines were measured and Cloud
+Hypervisor was chosen for S0; it was later replaced on linux/amd64 and
+linux/arm64 by Paca's direct KVM VMM and removed from the product. The
+Cloud Hypervisor vTPM and snapshot/restore paths were exercised during the
+spike only. This is not the parity claim: it is
 the engine-selection gate in [scope.md](../scope.md). The 50-VM density run is
 deferred to a 32 GiB host; S1 uses an 8-VM smoke on this host.
 

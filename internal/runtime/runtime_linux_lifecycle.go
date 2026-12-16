@@ -23,7 +23,6 @@ import (
 	"rodent.software/paca/internal/guest"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/hypervisor"
-	"rodent.software/paca/internal/hypervisor/kvm"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/protocol"
 	"rodent.software/paca/internal/run"
@@ -31,19 +30,17 @@ import (
 
 // CreateOptions are the flags accepted by `paca create` on Linux.
 type CreateOptions struct {
-	Name            string
-	Network         string
-	BootTimeout     time.Duration
-	MemoryMiB       int
-	CPUCount        int
-	Shares          []run.Share
-	Publish         []string
-	Kernel          string
-	Initramfs       string
-	CloudHypervisor string
-	VirtioFSD       string
-	AgentPath       string
-	RootfsMode      string // "memory" (tmpfs overlay) or "disk" (per-run copy)
+	Name        string
+	Network     string
+	BootTimeout time.Duration
+	MemoryMiB   int
+	CPUCount    int
+	Shares      []run.Share
+	Publish     []string
+	Kernel      string
+	Initramfs   string
+	AgentPath   string
+	RootfsMode  string // "memory" (tmpfs overlay) or "disk" (per-run copy)
 }
 
 // ExecOptions are the flags accepted by `paca exec`.
@@ -143,23 +140,12 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err != nil {
 		return run.State{}, err
 	}
-	vmm, err := resolveVMMBinary(options.CloudHypervisor, homeDir)
-	if err != nil {
-		return run.State{}, err
-	}
-	virtiofsd := ""
-	if linuxShareTransport() == "virtiofs" {
-		virtiofsd, _ = resolveBinary(options.VirtioFSD, "PACA_VIRTIOFSD", filepath.Join(homeDir, "bin", "virtiofsd"), "virtiofsd")
-	}
-
 	state := run.NewState(name, imageName, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
 	state.CPUCount = &options.CPUCount
 	state.MemoryMiB = &options.MemoryMiB
 	state.KernelPath = kernel
 	state.InitramfsPath = initramfs
-	state.VMMPath = vmm
-	state.VirtioFSDPath = virtiofsd
 	state.Shares = []run.Share{{HostPath: rootfs, Tag: "paca-root", MountPoint: "/", ReadOnly: readOnly}}
 	state.ScratchDisk = scratch
 	state.Publish = options.Publish
@@ -295,17 +281,6 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			return err
 		}
 	}
-	vmm := state.VMMPath
-	if vmm == "" {
-		vmm, err = resolveVMMBinary("", homeDir)
-		if err != nil {
-			return err
-		}
-	}
-	virtiofsd := state.VirtioFSDPath
-	if linuxShareTransport() == "virtiofs" && virtiofsd == "" {
-		virtiofsd, _ = resolveBinary("", "PACA_VIRTIOFSD", filepath.Join(homeDir, "bin", "virtiofsd"), "virtiofsd")
-	}
 	shares := make([]hypervisor.Share, 0, len(state.Shares))
 	for _, share := range state.Shares {
 		shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: share.ReadOnly})
@@ -317,7 +292,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			break
 		}
 	}
-	machine, err := kvm.NewMachine(hypervisor.Spec{
+	machine, err := newLinuxMachine(homeDir, hypervisor.Spec{
 		Directory:       runDir,
 		KernelPath:      kernel,
 		InitramfsPath:   initramfs,
@@ -327,8 +302,6 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		MemoryBytes:     memory,
 		Shares:          shares,
 		SerialLog:       filepath.Join(runDir, "serial.log"),
-		VMMPath:         vmm,
-		VirtioFSDPath:   virtiofsd,
 	})
 	if err != nil {
 		return err
