@@ -1,11 +1,15 @@
 ---
 title: "spike: persist EFI vars, ACPI S5 poweroff and PCI _PRT"
-state: open
+state: merged
 author: keenan
 base: main
 head: 641abc3be3d769c534aa6fcd49002c0ee987eec6
 head_ref: issue/158-platform-lifecycle
 created: 2026-12-16T18:54:46Z
+merged_base: 00e48ddd7d0b1290fdeff985a00bc8134b1aba56
+merged_head: 641abc3be3d769c534aa6fcd49002c0ee987eec6
+merged_by: keenan
+merged_at: 2026-12-16T20:18:05Z
 ---
 Next #158 spike stage, stacked on #166: persists the OVMF variable store, shuts the guest down through ACPI S5 instead of leaving it parked, and resolves PCI INTx routing through ACPI `_PRT` (with a legacy INTx fallback path). No QEMU.
 
