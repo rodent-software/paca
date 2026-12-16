@@ -1,11 +1,15 @@
 ---
 title: "docs: build the site with MkDocs and publish to Vole pages"
-state: open
+state: merged
 author: keenan
 base: main
 head: 2bfbf1b3eb7b6e988f75f786ffc198bd541402bb
 head_ref: docs/mkdocs-site
 created: 2026-12-16T22:51:34Z
+merged_base: b671b36d4e9e516f724da5964494c6154195a35a
+merged_head: 8aa99c1d83717d8130be137372348c6cf9694d37
+merged_by: keenan
+merged_at: 2026-12-16T22:54:06Z
 ---
 Adds the Paca documentation site built with MkDocs and the Rodent docs theme, plus CI publishing to Vole pages.
 
