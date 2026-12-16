@@ -7,9 +7,8 @@ head: 4db985c0ec6d062b0fdbd5bdaab081d5492a2c1e
 head_ref: direct-kvm-arm64
 created: 2026-12-16T00:15:51Z
 ---
-Adds the arm64 direct KVM boot path on top of the amd64 direct VMM branch
-(`direct-kvm`). This is a stacked change request; it will need its base
-retargeted to `main` once the amd64 change lands.
+Adds the arm64 direct KVM boot path on top of main, after the amd64 direct VMM
+change landed and the split cleanup (#140) restored the amd64-only tree.
 
 Changes:
 - `internal/hypervisor/kvm/direct_vmm_arm64.go`: uncompressed arm64 `Image` boot at `0x40000000` + 2 MiB, generated FDT v17 (`/chosen`, `/memory`, `/cpus`, `/psci`, GICv3 `/intc`, `/timer`, `/pl011`, `/virtio_mmio`), KVM ARM vCPU init with PSCI 0.2 and `POWER_OFF` secondary CPUs, core-register setup, VGICv3 device setup and GIC SPI injection, PSCI/system-event/MMIO/NISV exits
@@ -24,9 +23,8 @@ Validation from amd64:
 - Alpine 6.12.122 arm64 `Image` + generated DTB + initramfs booted under QEMU TCG with 2 vCPUs: GICv3 redistributors, timer, PL011, modules and `paca-init` worked
 - arm64 product assets (Image, aarch64 static `paca-init`/`paca-agent`/`paca-net`, initramfs, scratch disk) built on this x86_64 host
 
-**Hardware validation is still open in #134.** The arm64 `/dev/kvm` path
-(KVM ARM ioctls, VGIC, PSCI CPU_ON and PL011 emulation) has not yet run on real
-arm64 hardware. Do not close #134 on merge; this change request only delivers
-the built and TCG-validated implementation.
-
-Refs: #133, #134, #135, #136.
+**Hardware validation is tracked in #134 and remains open.** The arm64
+`/dev/kvm` path (KVM ARM ioctls, VGIC, PSCI CPU_ON and PL011 emulation) has not
+yet run on real arm64 hardware. This PR references #134 but does not close it;
+keep #134 open after merge and keep this PR open until the live hardware check
+is done.
