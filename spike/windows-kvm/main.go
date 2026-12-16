@@ -147,6 +147,7 @@ type config struct {
 	verbose     bool
 	dumpRAM     bool
 	stopMarker  string
+	diskPath    string
 }
 
 func main() {
@@ -155,7 +156,7 @@ func main() {
 	flag.StringVar(&cfg.ovmfVars, "ovmf-vars", "/usr/share/OVMF/OVMF_VARS_4M.fd", "OVMF vars pflash image")
 	flag.StringVar(&cfg.kernel, "kernel", ".build/linux-guest/vmlinuz", "EFI-stub kernel blob")
 	flag.StringVar(&cfg.initrd, "initrd", ".build/linux-guest/paca-initramfs.cpio.gz", "initrd blob")
-	flag.StringVar(&cfg.cmdline, "cmdline", "console=ttyS0 rdinit=/init pci=off hpet=disable", "kernel command line")
+	flag.StringVar(&cfg.cmdline, "cmdline", "console=ttyS0 rdinit=/init hpet=disable", "kernel command line")
 	flag.StringVar(&cfg.fwcfgTree, "fwcfg-tree", "", "optional directory of reference fw_cfg files overriding built-ins")
 	flag.Uint64Var(&cfg.memMB, "mem-mb", 512, "guest memory in MiB")
 	flag.IntVar(&cfg.cpus, "cpus", 1, "vCPU count (spike only supports 1)")
@@ -165,6 +166,7 @@ func main() {
 	flag.BoolVar(&cfg.verbose, "v", false, "log unhandled exits")
 	flag.BoolVar(&cfg.dumpRAM, "dump-ram", false, "dump 0x1e000000..mem on timeout to /tmp/ovmf-ram.bin")
 	flag.StringVar(&cfg.stopMarker, "stop-marker", "Run /init as init process", "stop successfully when this text appears on the guest serial console")
+	flag.StringVar(&cfg.diskPath, "disk", "", "attach a raw disk as a modern virtio-blk-pci device")
 	flag.Parse()
 	if err := run(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "uefi-spike:", err)
@@ -286,6 +288,20 @@ func run(cfg config) error {
 		return err
 	}
 
+	pci := newPCIConfig()
+	var virtioBlk *virtioPCIDevice
+	var diskFile *os.File
+	if cfg.diskPath != "" {
+		diskFile, err = os.OpenFile(cfg.diskPath, os.O_RDWR, 0)
+		if err != nil {
+			return fmt.Errorf("open disk: %w", err)
+		}
+		defer diskFile.Close()
+		virtioBlk, err = newVirtioBlockPCIDevice(pci, guestRAM, vm, diskFile)
+		if err != nil {
+			return fmt.Errorf("virtio-blk-pci: %w", err)
+		}
+	}
 	m := &machine{
 		cfg:         cfg,
 		serial:      serialFile,
@@ -297,7 +313,8 @@ func run(cfg config) error {
 		aliasBase:   ovmfAliasBase,
 		aliasSize:   ovmfAliasSize,
 		aliasStart:  aliasOffset,
-		pci:         newPCIConfig(),
+		pci:         pci,
+		virtioBlk:   virtioBlk,
 		startTime:   time.Now(),
 		seenIO:      map[string]int{},
 		seenMMIO:    map[string]int{},
@@ -330,6 +347,7 @@ func run(cfg config) error {
 	exits := uint64(0)
 	reasonCounts := map[uint32]uint64{}
 	markerHit := false
+	timedOut := false
 	for {
 		if m.hitMarker.Load() {
 			markerHit = true
@@ -346,7 +364,7 @@ func run(cfg config) error {
 				_ = os.WriteFile("/tmp/ovmf-ram.bin", guestRAM[0x1e000000:memBytes], 0o644)
 			}
 			if cfg.stopMarker != "" {
-				return fmt.Errorf("timed out before stop marker %q", cfg.stopMarker)
+				timedOut = true
 			}
 			break
 		}
@@ -391,7 +409,14 @@ func run(cfg config) error {
 	fmt.Fprintf(os.Stderr, "uefi-spike: exits=%d elapsed=%s serial=%d bytes marker=%v pflash reads=%d writes=%d\n", exits, time.Since(start), m.serialBytes, markerHit, m.pflashReads, m.pflashWrites)
 	m.dumpSeen()
 	if m.cfg.verbose {
+		fmt.Fprintf(os.Stderr, "pci:\n%s", m.pci.dump())
+		if m.virtioBlk != nil {
+			fmt.Fprintf(os.Stderr, "virtio-blk: %s\n", m.virtioBlk.debugState())
+		}
 		fmt.Fprintf(os.Stderr, "fw_cfg reads:\n%s\norder:\n%s\n", m.fwcfg.dumpReads(), m.fwcfg.dumpOrder())
+	}
+	if timedOut {
+		return fmt.Errorf("timed out before stop marker %q", cfg.stopMarker)
 	}
 	return nil
 }
@@ -409,6 +434,7 @@ type machine struct {
 	aliasSize    int
 	aliasStart   int
 	pci          *pciConfig
+	virtioBlk    *virtioPCIDevice
 	lastCMOS     byte
 	cmos         [128]byte
 	startTime    time.Time
@@ -420,6 +446,8 @@ type machine struct {
 	pflashWrites int
 	lastPFlash   string
 	pflashTrace  *os.File
+	pm1Status    uint16
+	pm1Enable    uint16
 	verbose      bool
 }
 
@@ -547,11 +575,25 @@ func (m *machine) ioAccess(port uint16, size int, data []byte, isOut bool) {
 			m.pci.ioRead(port, data)
 		}
 	case port >= 0x600 && port < 0x680:
-		// ICH9 ACPI PM block: PM1 timer at PMBASE+8 (3.579545 MHz).
-		if !isOut && port == 0x608 {
+		// ICH9 ACPI PM block: PM1 status/enable at 0x600/0x602, control at
+		// 0x604, and the 3.579545 MHz PM timer at 0x608.
+		switch {
+		case port == 0x600:
+			if isOut {
+				m.pm1Status &^= uint16(value())
+			} else {
+				put(uint32(m.pm1Status))
+			}
+		case port == 0x602:
+			if isOut {
+				m.pm1Enable = uint16(value())
+			} else {
+				put(uint32(m.pm1Enable))
+			}
+		case !isOut && port == 0x608:
 			ticks := uint32(uint64(time.Since(m.startTime).Nanoseconds()) * 3579545 / 1_000_000_000)
 			put(ticks & 0xffffff)
-		} else if !isOut {
+		case !isOut:
 			put(0)
 		}
 	case port == 0x70:
@@ -654,6 +696,9 @@ func (m *machine) handleMMIO(run []byte) {
 	case addr >= 0xe0000000 && addr < 0xf0000000:
 		m.pci.ecamAccess(addr-0xe0000000, chunk, write)
 	default:
+		if m.pci.mmioAccess(addr, chunk, write) {
+			return
+		}
 		if write {
 			if m.cfg.verbose {
 				m.seenMMIO[fmt.Sprintf("write %#x/%d", addr, length)]++

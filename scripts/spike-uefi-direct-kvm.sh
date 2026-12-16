@@ -1,18 +1,24 @@
 #!/bin/sh
-# Spike proof for issue #158: boot stock OVMF and a Linux EFI-stub kernel on
-# Paca's in-process direct KVM VMM, without QEMU.
+# Spike proof for issue #158: boot stock OVMF on Paca's in-process direct KVM
+# VMM, enumerate PCI via ACPI/MCFG, and read/write a modern virtio-blk-pci disk
+# from a Linux EFI-stub guest with no QEMU.
 #
-# Requires a linux/amd64 host with /dev/kvm access, OVMF 4M firmware, and the
-# built Linux guest kernel/initramfs under .build/linux-guest (run
-# scripts/build-linux-initramfs.sh first if needed).
+# Requires a linux/amd64 host with /dev/kvm access, OVMF 4M firmware, the built
+# Linux guest kernel under .build/linux-guest, cpio, and gzip. Run
+# scripts/build-linux-initramfs.sh first if the guest module is missing.
 set -eu
 cd "$(dirname "$0")/.."
 
 OVMF_CODE=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 KERNEL=${KERNEL:-.build/linux-guest/vmlinuz}
-INITRD=${INITRD:-.build/linux-guest/paca-initramfs.cpio.gz}
 SERIAL=${SERIAL:-/tmp/paca-uefi-spike-serial.log}
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/paca-uefi-spike.XXXXXX")
+
+cleanup() {
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
   echo "this spike needs linux/amd64" >&2
@@ -22,22 +28,50 @@ if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
   echo "/dev/kvm is not readable/writable by this user" >&2
   exit 1
 fi
-for path in "$OVMF_CODE" "$OVMF_VARS" "$KERNEL" "$INITRD"; do
+for path in "$OVMF_CODE" "$OVMF_VARS" "$KERNEL"; do
   if [ ! -r "$path" ]; then
     echo "missing $path" >&2
     exit 1
   fi
 done
+for tool in cpio gzip dd; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "missing $tool" >&2; exit 1; }
+done
+MODULE=$(find .build/linux-guest -name virtio_blk.ko 2>/dev/null | head -n 1 || true)
+if [ -z "$MODULE" ]; then
+  echo "missing virtio_blk.ko; run scripts/build-linux-initramfs.sh first" >&2
+  exit 1
+fi
 
 go build -o .build/spike-uefi-direct-kvm ./spike/windows-kvm
+go build -o "$WORK/init" ./spike/windows-kvm/spikeinit
+cp "$MODULE" "$WORK/virtio_blk.ko"
+(cd "$WORK" && printf './init\n./virtio_blk.ko\n' | cpio -o -H newc 2>/dev/null | gzip -9 > "$WORK/initramfs.cpio.gz")
+
+DISK="$WORK/disk.img"
+truncate -s 1M "$DISK"
+printf 'PACA-DIRECT-VIRTIO-BLK-MAGIC\n' | dd of="$DISK" bs=512 conv=notrunc status=none
+printf 'PACA-SECTOR2-OK\n' | dd of="$DISK" bs=1 seek=1024 conv=notrunc status=none
+
 rm -f "$SERIAL"
 .build/spike-uefi-direct-kvm \
   -ovmf-code "$OVMF_CODE" \
   -ovmf-vars "$OVMF_VARS" \
   -kernel "$KERNEL" \
-  -initrd "$INITRD" \
+  -initrd "$WORK/initramfs.cpio.gz" \
+  -cmdline 'console=ttyS0 rdinit=/init hpet=disable' \
+  -disk "$DISK" \
   -serial "$SERIAL" \
+  -stop-marker 'PACA-SPIKE-OK' \
   -timeout 15s
 grep -q 'efi: EFI v2.7' "$SERIAL" || { echo "OVMF EFI handoff was not observed" >&2; exit 1; }
-grep -q 'Run /init as init process' "$SERIAL" || { echo "init did not start" >&2; exit 1; }
-echo "direct-KVM OVMF/UEFI boot OK (serial: $SERIAL)"
+grep -q 'ACPI: PCI Root Bridge \[PCI0\]' "$SERIAL" || { echo "ACPI PCI root did not enumerate" >&2; exit 1; }
+grep -q 'virtio_blk virtio0: \[vda\]' "$SERIAL" || { echo "virtio-blk-pci did not bind" >&2; exit 1; }
+grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-READ-OK' "$SERIAL" || { echo "virtio-blk read verification failed" >&2; exit 1; }
+grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-WRITE-OK' "$SERIAL" || { echo "virtio-blk write verification failed" >&2; exit 1; }
+grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL" || { echo "guest success marker missing" >&2; exit 1; }
+dd if="$DISK" bs=512 skip=1 count=1 status=none | grep -aq 'PACA-GUEST-WRITE-OK' || {
+  echo "guest write did not reach the host disk" >&2
+  exit 1
+}
+echo "direct-KVM OVMF/PCI/virtio-blk boot OK (serial: $SERIAL)"

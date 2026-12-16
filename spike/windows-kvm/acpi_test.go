@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 )
@@ -15,7 +16,7 @@ func TestNativeFWCFGFiles(t *testing.T) {
 		}
 	}
 	tables := files["etc/acpi/tables"]
-	for _, sig := range []string{"FACS", "DSDT", "FACP", "APIC", "XSDT"} {
+	for _, sig := range []string{"FACS", "DSDT", "FACP", "APIC", "MCFG", "XSDT"} {
 		found := false
 		for i := 0; i+4 <= len(tables); i++ {
 			if string(tables[i:i+4]) == sig {
@@ -47,20 +48,29 @@ func TestNativeFWCFGFiles(t *testing.T) {
 			t.Fatalf("unknown loader command %d at entry %d", binary.LittleEndian.Uint32(loader[i:]), i/128)
 		}
 	}
-	if allocs != 1 || ptrs != 6 || cksums != 4 {
+	if allocs != 1 || ptrs != 7 || cksums != 5 {
 		t.Fatalf("loader commands: allocs=%d ptrs=%d cksums=%d", allocs, ptrs, cksums)
 	}
 	e820 := files["etc/e820"]
-	if len(e820) != 40 {
-		t.Fatalf("e820 length = %d, want 40", len(e820))
+	if len(e820) != 60 {
+		t.Fatalf("e820 length = %d, want 60", len(e820))
 	}
-	if got := binary.LittleEndian.Uint64(e820[20:]); got != 0 {
+	if got := binary.LittleEndian.Uint64(e820[20:]); got != ecamBase {
+		t.Errorf("e820 ECAM base = %#x, want %#x", got, ecamBase)
+	}
+	if got := binary.LittleEndian.Uint64(e820[28:]); got != 0x10000000 {
+		t.Errorf("e820 ECAM length = %#x, want 256 MiB", got)
+	}
+	if got := binary.LittleEndian.Uint32(e820[36:]); got != 2 {
+		t.Errorf("e820 ECAM type = %d, want 2", got)
+	}
+	if got := binary.LittleEndian.Uint64(e820[40:]); got != 0 {
 		t.Errorf("e820 RAM base = %#x, want 0", got)
 	}
-	if got := binary.LittleEndian.Uint64(e820[28:]); got != 512<<20 {
+	if got := binary.LittleEndian.Uint64(e820[48:]); got != 512<<20 {
 		t.Errorf("e820 RAM length = %#x, want 512 MiB", got)
 	}
-	if got := binary.LittleEndian.Uint32(e820[36:]); got != 1 {
+	if got := binary.LittleEndian.Uint32(e820[56:]); got != 1 {
 		t.Errorf("e820 RAM type = %d, want 1", got)
 	}
 }
@@ -98,7 +108,7 @@ func TestNativeACPILoaderSimulated(t *testing.T) {
 			tables[result] = byte(-int(sum))
 		}
 	}
-	for _, sig := range []string{"DSDT", "FACP", "APIC", "XSDT"} {
+	for _, sig := range []string{"DSDT", "FACP", "APIC", "MCFG", "XSDT"} {
 		off := -1
 		for i := 0; i+4 <= len(tables); i++ {
 			if string(tables[i:i+4]) == sig {
@@ -135,6 +145,27 @@ func TestNativeACPILoaderSimulated(t *testing.T) {
 	off := int(dsdt - base)
 	if string(tables[off:off+4]) != "DSDT" {
 		t.Errorf("FADT DSDT pointer does not point at DSDT")
+	}
+}
+
+func TestDSDTContainsPCIRoot(t *testing.T) {
+	files := buildNativeFWCFGFiles(512 << 20)
+	tables := files["etc/acpi/tables"]
+	for _, needle := range [][]byte{[]byte("PCI0"), []byte("_HID"), []byte("_CRS"), {0x0c, 0x41, 0xd0, 0x0a, 0x08}} {
+		if !bytes.Contains(tables, needle) {
+			t.Errorf("native ACPI tables do not contain % x", needle)
+		}
+	}
+	mcfg := tables
+	off := bytes.Index(mcfg, []byte("MCFG"))
+	if off < 0 {
+		t.Fatal("missing MCFG")
+	}
+	if got := binary.LittleEndian.Uint64(mcfg[off+44:]); got != ecamBase {
+		t.Errorf("MCFG base = %#x, want %#x", got, ecamBase)
+	}
+	if mcfg[off+54] != 0 || mcfg[off+55] != 0xff {
+		t.Errorf("MCFG bus range = %d..%d, want 0..255", mcfg[off+54], mcfg[off+55])
 	}
 }
 
