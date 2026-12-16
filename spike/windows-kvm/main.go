@@ -165,6 +165,8 @@ type config struct {
 	dumpRAM     bool
 	stopMarker  string
 	diskPath    string
+	diskOverlay string
+	diskCommit  string
 	vsockPort   uint
 	vsockCID    uint64
 	netDevice   bool
@@ -189,6 +191,8 @@ func main() {
 	flag.BoolVar(&cfg.dumpRAM, "dump-ram", false, "dump 0x1e000000..mem on timeout to /tmp/ovmf-ram.bin")
 	flag.StringVar(&cfg.stopMarker, "stop-marker", "Run /init as init process", "stop successfully when this text appears on the guest serial console")
 	flag.StringVar(&cfg.diskPath, "disk", "", "attach a raw disk as a modern virtio-blk-pci device")
+	flag.StringVar(&cfg.diskOverlay, "disk-overlay", "", "use a new in-process copy-on-write overlay on top of -disk")
+	flag.StringVar(&cfg.diskCommit, "disk-commit", "", "commit the merged -disk-overlay image to this path on exit")
 	flag.UintVar(&cfg.vsockPort, "vsock-port", 0, "attach a modern virtio-vsock-pci device listening on this host port (0 disables)")
 	flag.Uint64Var(&cfg.vsockCID, "vsock-cid", 3, "guest CID for the virtio-vsock-pci device")
 	flag.BoolVar(&cfg.netDevice, "net", false, "attach a modern virtio-net-pci device bridged to the gVisor netstack")
@@ -203,6 +207,9 @@ func main() {
 func run(cfg config) error {
 	if cfg.cpus != 1 {
 		return errors.New("spike currently supports only -cpus 1")
+	}
+	if cfg.diskCommit != "" && cfg.diskOverlay == "" {
+		return errors.New("-disk-commit requires -disk-overlay")
 	}
 	code, err := os.ReadFile(cfg.ovmfCode)
 	if err != nil {
@@ -325,14 +332,32 @@ func run(cfg config) error {
 
 	pci := newPCIConfig()
 	var virtioBlk *virtioPCIDevice
-	var diskFile *os.File
+	var diskOverlay *overlayDisk
 	if cfg.diskPath != "" {
-		diskFile, err = os.OpenFile(cfg.diskPath, os.O_RDWR, 0)
-		if err != nil {
-			return fmt.Errorf("open disk: %w", err)
+		if cfg.diskOverlay != "" {
+			baseFile, openErr := os.Open(cfg.diskPath)
+			if openErr != nil {
+				return fmt.Errorf("open base disk: %w", openErr)
+			}
+			defer baseFile.Close()
+			baseDisk, wrapErr := newFileBlockDisk(baseFile)
+			if wrapErr != nil {
+				return fmt.Errorf("open base disk: %w", wrapErr)
+			}
+			diskOverlay, err = newOverlayDisk(baseDisk, cfg.diskOverlay, overlayDefaultCluster)
+			if err != nil {
+				return fmt.Errorf("disk overlay: %w", err)
+			}
+			defer diskOverlay.Close()
+			virtioBlk, err = newVirtioBlockDisk(pci, guestRAM, vm, diskOverlay)
+		} else {
+			diskFile, openErr := os.OpenFile(cfg.diskPath, os.O_RDWR, 0)
+			if openErr != nil {
+				return fmt.Errorf("open disk: %w", openErr)
+			}
+			defer diskFile.Close()
+			virtioBlk, err = newVirtioBlockPCIDevice(pci, guestRAM, vm, diskFile)
 		}
-		defer diskFile.Close()
-		virtioBlk, err = newVirtioBlockPCIDevice(pci, guestRAM, vm, diskFile)
 		if err != nil {
 			return fmt.Errorf("virtio-blk-pci: %w", err)
 		}
@@ -487,7 +512,15 @@ func run(cfg config) error {
 			return fmt.Errorf("write OVMF vars: %w", err)
 		}
 	}
+	if cfg.diskCommit != "" {
+		if err := diskOverlay.Commit(cfg.diskCommit); err != nil {
+			return fmt.Errorf("commit disk overlay: %w", err)
+		}
+	}
 	fmt.Fprintf(os.Stderr, "uefi-spike: exits=%d elapsed=%s serial=%d bytes marker=%v poweroff=%v varsDirty=%v pflash reads=%d writes=%d", exits, time.Since(start), m.serialBytes, markerHit, poweredOff, m.vars.dirty, m.pflashReads, m.pflashWrites)
+	if diskOverlay != nil {
+		fmt.Fprintf(os.Stderr, " overlayDirty=%d", diskOverlay.DirtyClusters())
+	}
 	if m.virtioVsock != nil {
 		fmt.Fprintf(os.Stderr, " vsock accepted=%d echoes=%d tx=%d rx=%d signals=%d errors=%d", m.virtioVsock.accepted, m.virtioVsock.echoes, m.virtioVsock.packetsTx, m.virtioVsock.packetsRx, m.virtioVsock.signalCalls, m.virtioVsock.signalErrors)
 	}

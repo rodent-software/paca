@@ -70,6 +70,7 @@ DISK="$WORK/disk.img"
 truncate -s 1M "$DISK"
 printf 'PACA-DIRECT-VIRTIO-BLK-MAGIC\n' | dd of="$DISK" bs=512 conv=notrunc status=none
 printf 'PACA-SECTOR2-OK\n' | dd of="$DISK" bs=1 seek=1024 conv=notrunc status=none
+COMMIT="$WORK/committed.img"
 
 rm -f "$SERIAL" "$SERIAL2"
 RUN1="$WORK/run1.log"
@@ -81,6 +82,8 @@ if ! .build/spike-uefi-direct-kvm \
   -initrd "$WORK/initramfs.cpio.gz" \
   -cmdline 'console=ttyS0 rdinit=/init hpet=disable' \
   -disk "$DISK" \
+  -disk-overlay "$WORK/overlay.img" \
+  -disk-commit "$COMMIT" \
   -vsock-port 1024 \
   -vsock-cid 3 \
   -net \
@@ -106,8 +109,21 @@ if grep -qE "can't derive routing|no GSI" "$SERIAL"; then
   echo "PCI INTx routing still unresolved" >&2
   exit 1
 fi
-dd if="$DISK" bs=512 skip=1 count=1 status=none | grep -aq 'PACA-GUEST-WRITE-OK' || {
-  echo "guest write did not reach the host disk" >&2
+if dd if="$DISK" bs=512 skip=1 count=1 status=none | grep -aq 'PACA-GUEST-WRITE-OK'; then
+  echo "base disk was mutated despite -disk-overlay" >&2
+  exit 1
+fi
+[ -s "$WORK/overlay.img" ] || { echo "disk overlay was not created" >&2; exit 1; }
+dd if="$COMMIT" bs=512 skip=1 count=1 status=none | grep -aq 'PACA-GUEST-WRITE-OK' || {
+  echo "guest write did not reach the committed disk" >&2
+  exit 1
+}
+dd if="$COMMIT" bs=512 count=1 status=none | grep -aq 'PACA-DIRECT-VIRTIO-BLK-MAGIC' || {
+  echo "committed disk lost sector 0 magic" >&2
+  exit 1
+}
+dd if="$COMMIT" bs=1 skip=1024 count=32 status=none | grep -aq 'PACA-SECTOR2-OK' || {
+  echo "committed disk lost sector 2 marker" >&2
   exit 1
 }
 if [ ! -s "$WORK/vars-after.fd" ]; then
@@ -129,7 +145,7 @@ if ! .build/spike-uefi-direct-kvm \
   -kernel "$KERNEL" \
   -initrd "$WORK/initramfs.cpio.gz" \
   -cmdline 'console=ttyS0 rdinit=/init hpet=disable' \
-  -disk "$DISK" \
+  -disk "$COMMIT" \
   -vsock-port 1024 \
   -vsock-cid 3 \
   -net \
@@ -143,4 +159,4 @@ grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL2" || { echo "second boot with persi
 grep -q 'tcp=1' "$RUN2" || { echo "second boot TCP echo connection missing" >&2; exit 1; }
 grep -q 'poweroff=true' "$RUN2" || { echo "second boot did not power off" >&2; exit 1; }
 cat "$RUN2"
-echo "direct-KVM OVMF/PCI/virtio-blk/virtio-vsock/virtio-net/netstack-NAT boot + ACPI S5 poweroff + EFI vars OK (serial: $SERIAL, $SERIAL2)"
+echo "direct-KVM OVMF/PCI/virtio-blk overlay+commit/virtio-vsock/virtio-net/netstack-NAT boot + ACPI S5 poweroff + EFI vars OK (serial: $SERIAL, $SERIAL2)"

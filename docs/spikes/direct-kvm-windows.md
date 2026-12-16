@@ -1,8 +1,8 @@
 # Direct KVM Windows/UEFI spike (issue #158)
 
-Status: **spike done for firmware, PCI, virtio-blk, virtio-vsock, virtio-net +
-gVisor netstack NAT, EFI variable persistence and ACPI S5 poweroff**,
-2026-12-16. The in-process VMM
+Status: **spike done for firmware, PCI, virtio-blk with in-process overlay +
+commit, virtio-vsock, virtio-net + gVisor netstack NAT, EFI variable
+persistence and ACPI S5 poweroff**, 2026-12-16. The in-process VMM
 in `spike/windows-kvm` boots stock OVMF, enumerates a Q35 PCI root bridge
 through ACPI/MCFG, reads/writes/flushes a modern `virtio-blk-pci` disk, echoes
 an `AF_VSOCK` connection through a modern `virtio-vsock-pci` device, bridges a
@@ -31,8 +31,11 @@ The script builds `spike/windows-kvm` and a static
 (`failover.ko`, `net_failover.ko`, `virtio_net.ko`), creates a 1 MiB raw test
 disk with known sector markers, starts an ephemeral `127.0.0.1` TCP echo server
 for the netstack NAT proof, and runs a full boot with `-ovmf-vars-out` to save
-the updated OVMF variable store. It then verifies the store changed, has the
-right size, and boots a second time using that saved store. It needs a
+the updated OVMF variable store and `-disk-overlay`/`-disk-commit` to exercise
+the in-process copy-on-write disk. It then verifies the store changed, has the
+right size, that the base disk stayed unmodified while the committed image
+contains the guest's sector write plus the original magic/sector-2 markers, and
+boots a second time using the saved variable store and the committed image. It needs a
 `linux/amd64` host with `/dev/kvm`, OVMF 4M firmware
 (`/usr/share/OVMF/OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd` by default), and the
 built Linux guest assets under `.build/linux-guest` (run
@@ -71,17 +74,16 @@ Linux 6.12.120-0-virt, 1 vCPU, 512 MiB RAM.
 
 The native path boots OVMF, loads the Linux EFI-stub kernel/initramfs, sets up
 the PCI root bridge, probes `virtio-blk-pci`, `virtio-vsock-pci` and
-`virtio-net-pci`, completes guest disk I/O, the vsock handshake/echo and a TCP
-round trip through the gVisor netstack NAT, saves the changed OVMF variable
-store, and powers off via ACPI S5 in about **0.99 s** wall time (kernel
-timestamps below are ~0.19 s from boot); the second boot with the saved variable
-store takes about the same:
+`virtio-net-pci`, completes guest disk I/O through the CoW overlay, the vsock
+handshake/echo and a TCP round trip through the gVisor netstack NAT, commits
+the overlay, saves the changed OVMF variable store, and powers off via ACPI S5
+in about **0.96 s** wall time (kernel timestamps below are ~0.19 s from boot);
+the second boot from the committed image and saved variable store takes about
+the same:
 
 ```
-uefi-spike: exits=149749 elapsed=0.969s serial=20033 bytes marker=false poweroff=true varsDirty=true
-pflash reads=33402 writes=10847 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=6 rx=6 ctrl=0 tcp=1 signals=12 errors=0
-uefi-spike: exits=146809 elapsed=0.978s serial=20033 bytes marker=false poweroff=true varsDirty=true
-pflash reads=33402 writes=7999 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=6 rx=6 ctrl=0 tcp=1 signals=12 errors=0
+uefi-spike: exits=151745 elapsed=0.960s serial=20033 bytes marker=false poweroff=true varsDirty=true pflash reads=33402 writes=10847 overlayDirty=1 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=6 rx=6 ctrl=0 tcp=1 signals=12 errors=0
+uefi-spike: exits=147816 elapsed=0.951s serial=20033 bytes marker=false poweroff=true varsDirty=true pflash reads=33402 writes=7999 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=6 rx=6 ctrl=0 tcp=1 signals=12 errors=0
 ```
 
 Relevant guest log lines:
@@ -182,8 +184,19 @@ tracing OVMF and comparing against a QEMU q35 reference run:
      using the guest-programmed address/data, with vector masking and pending-bit
      handling. ISR reads return and clear queue interrupt status.
    - `virtio-blk-pci` (`1af4:1042`): one queue, IN/OUT/FLUSH against a raw
-     backing file, sector-addressed, status byte completion and used-ring
-     updates.
+     backing file or the CoW overlay backend, sector-addressed, status byte
+     completion and used-ring updates.
+   - `overlay.go`: in-process copy-on-write raw overlay (not qcow2/VHDX). A
+     4 KiB header (`PACAOVL1`, version, cluster size, logical size, data offset,
+     bitmap size) is followed by a cluster allocation bitmap and cluster data;
+     default clusters are 64 KiB. Reads come from the overlay if a bit is set,
+     otherwise from the read-only base; the first write to a cluster copies the
+     base cluster (or zero-fills past EOF), then writes the payload and marks
+     the bit. `Sync` persists the bitmap and data, `Commit` streams the merged
+     logical image to a new raw file (base + allocated clusters), and the base
+     disk is never modified. The proof writes one sector, sees
+     `overlayDirty=1` (one 64 KiB cluster), verifies the base lacks the guest
+     marker, commits, and boots the committed image as a raw disk.
    - `virtio-vsock-pci` (`1af4:1053`): three queues (RX, TX, event), read-only
      `guest_cid` device config, feature word 1 `VIRTIO_F_VERSION_1`, host
      listener on port 1024. TX `REQUEST`/`RW` packets are parsed and queued as
@@ -283,6 +296,11 @@ tracing OVMF and comparing against a QEMU q35 reference run:
 - OVMF modifies the variable store during boot (`varsDirty=true`; ~10.8k pflash
   writes); saving it to a file and booting with that file as `-ovmf-vars`
   succeeds, which is the persistence contract for `nvram` blobs in issue #158.
+- The in-process overlay/commit works without `qemu-img`: the guest sector
+  write allocates one 64 KiB cluster (`overlayDirty=1`), the base file stays
+  byte-identical, and the committed merged image passes the second boot. This
+  is enough to de-risk per-run overlays and commit; the format is deliberately
+  custom/raw and is not qcow2/VHDX compatible.
 - Current limitations of this spike stage:
   - one vCPU, one virtio-blk-pci, one virtio-vsock-pci and one virtio-net-pci
     device, 32-bit
@@ -303,6 +321,11 @@ tracing OVMF and comparing against a QEMU q35 reference run:
   - pflash variable writes are in-memory during the run and saved at exit via
     `-ovmf-vars-out` (not atomic/temp+rename yet); no `nvram` replacement on a
     crash;
+  - the disk overlay is a custom spike format: bitmap metadata is persisted on
+    sync/close (not crash-atomic), there is no discard/TRIM, existing overlay
+    resume, snapshot API, chunked export or qcow2/VHDX/VHDX-differencing support,
+    first writes copy a full 64 KiB cluster, and `Commit` writes the whole
+    merged raw image;
   - `_PRT`/legacy INTx only covers slots 4..6 INTA; there is no hotplug AML,
     `_S3_`, GPE/SCI event delivery or full PCI INTx EOI/level tracking;
   - no Windows drivers (`viostor`/`viosock`/`NetKVM`), overlay/VHDX handling,
@@ -312,7 +335,10 @@ tracing OVMF and comparing against a QEMU q35 reference run:
     Windows agent over `viosock`, and `NetKVM` against virtio-net-pci (note the
     guest kernel in this spike has `CONFIG_TCG_TPM` unset, so a TPM proof needs
     a rebuilt guest kernel or a host/Windows path);
-  - add in-process raw/VHDX overlay and commit without `qemu-img`;
-  - TPM TIS/CRB against `swtpm` and Secure Boot/SMM validation;
+  - decide whether production uses a raw overlay (this shape), qcow2 or VHDX
+    and replace the spike format with the chosen in-process writer;
+  - TPM TIS/CRB against `swtpm` and Secure Boot/SMM validation (the host has no
+    `swtpm` installed yet; the non-secure OVMF image needs no SMM, while
+    `OVMF_CODE_4M.secboot.fd` stalls before serial output without SMM);
   - fold the validated platform pieces from this spike into
     `internal/hypervisor/kvm` and remove the QEMU compatibility backend.

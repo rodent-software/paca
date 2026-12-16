@@ -64,7 +64,7 @@ type virtioPCIDevice struct {
 	dev            *pciDevice
 	memory         []byte
 	vmFd           uintptr
-	disk           *os.File
+	disk           blockDisk
 	diskSize       uint64
 	legacyIRQ      uint32
 	legacyAsserted bool
@@ -100,9 +100,16 @@ func newVirtioBlockPCIDevice(pci *pciConfig, memory []byte, vmFd uintptr, disk *
 	if disk == nil {
 		return nil, fmt.Errorf("virtio-blk: nil disk")
 	}
-	info, err := disk.Stat()
+	wrapped, err := newFileBlockDisk(disk)
 	if err != nil {
 		return nil, err
+	}
+	return newVirtioBlockDisk(pci, memory, vmFd, wrapped)
+}
+
+func newVirtioBlockDisk(pci *pciConfig, memory []byte, vmFd uintptr, disk blockDisk) (*virtioPCIDevice, error) {
+	if disk == nil {
+		return nil, fmt.Errorf("virtio-blk: nil disk")
 	}
 	dev := pci.addDevice(0, 4, 0)
 	d := &virtioPCIDevice{
@@ -110,7 +117,7 @@ func newVirtioBlockPCIDevice(pci *pciConfig, memory []byte, vmFd uintptr, disk *
 		memory:          memory,
 		vmFd:            vmFd,
 		disk:            disk,
-		diskSize:        uint64(info.Size()),
+		diskSize:        disk.Size(),
 		queueSize:       256,
 		queueMsixVector: 0xffff,
 		legacyIRQ:       16,
