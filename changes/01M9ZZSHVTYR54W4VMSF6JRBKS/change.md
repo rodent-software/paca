@@ -3,7 +3,7 @@ title: "spike: add PCIe host bridge and modern virtio-blk-pci"
 state: open
 author: keenan
 base: issue/158-direct-uefi-spike
-head: 28ec160091611c98919dbbec96c7416d3925357c
+head: 2df091bef91e1ec429ad5b3d56d4e89c39a58096
 head_ref: issue/158-pci-virtio-blk
 created: 2026-12-16T17:53:22Z
 ---
