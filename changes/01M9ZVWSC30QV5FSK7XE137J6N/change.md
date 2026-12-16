@@ -1,11 +1,15 @@
 ---
 title: "runtime: add Windows amd64 guests on Linux KVM"
-state: open
+state: merged
 author: keenan
 base: main
 head: a21daa28c2ecc4f7df4f62ba8c0d2ada25829b4f
 head_ref: issue/116-linux-kvm-windows
 created: 2026-12-16T16:45:13Z
+merged_base: b1732ba3f2241482c6c06466f47090b705890747
+merged_head: a21daa28c2ecc4f7df4f62ba8c0d2ada25829b4f
+merged_by: keenan
+merged_at: 2026-12-16T20:14:39Z
 ---
 Implements the Linux KVM side of #116 for prepared `windows/amd64` raw and VHDX disk images. Linux rootfs guests stay on the in-process direct KVM VMM; Windows disk guests use a host-provided QEMU compatibility backend under KVM because the direct VMM has no UEFI/ACPI/PCI/vTPM model yet.
 
