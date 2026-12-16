@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: investigate and reduce Windows guest cold boot time"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T00:16:43Z
 labels:
