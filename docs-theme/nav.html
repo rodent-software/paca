@@ -1,0 +1,20 @@
+{% macro nav_item(item) %}
+  {% if item.children %}
+  <li class="nav-section">
+    <p class="nav-section-title">{{ item.title }}</p>
+    <ul class="nav-list">
+      {% for child in item.children %}{{ nav_item(child) }}{% endfor %}
+    </ul>
+  </li>
+  {% else %}
+  <li class="nav-item">
+    <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.url|url }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.title }}</a>
+  </li>
+  {% endif %}
+{% endmacro %}
+
+<nav class="nav" aria-label="Documentation">
+  <ul class="nav-list nav-root">
+    {% for item in nav %}{{ nav_item(item) }}{% endfor %}
+  </ul>
+</nav>

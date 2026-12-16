@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="{{ config.theme.locale|default('en') }}" data-theme="everforest-dark-medium">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  {% if page and page.meta and page.meta.description %}
+  <meta name="description" content="{{ page.meta.description }}">
+  {% elif config.site_description %}
+  <meta name="description" content="{{ config.site_description }}">
+  {% endif %}
+  {% if page and page.canonical_url %}<link rel="canonical" href="{{ page.canonical_url }}">{% endif %}
+
+  <title>{% if page and page.title and not page.is_homepage %}{{ page.title }} · {% endif %}{{ config.site_name }}</title>
+
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ 'assets/favicon-32.png'|url }}" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ 'assets/favicon-32-dark.png'|url }}" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/svg+xml" href="{{ 'assets/favicon.svg'|url }}" sizes="any">
+  <link rel="stylesheet" href="{{ 'assets/pygments.css'|url }}">
+  <link rel="stylesheet" href="{{ 'assets/docs.css'|url }}">
+  {% for path in config.extra_css %}<link rel="stylesheet" href="{{ path|url }}">{% endfor %}
+  {% block extrahead %}{% endblock %}
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+
+<header class="topbar">
+  <button type="button" class="nav-toggle" data-nav-toggle aria-label="Open documentation navigation" aria-expanded="false" aria-controls="sidebar">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  </button>
+
+  <a class="brand" href="{{ nav.homepage.url|url }}" aria-label="{{ config.site_name }} documentation home">
+    <span class="mark" aria-hidden="true"></span>
+    <span class="brand-name">{{ config.site_name }}</span>
+    <span class="brand-note">docs</span>
+  </a>
+
+  <div class="topsearch" role="search">
+    <button type="button" class="topsearch-box" data-search-open aria-haspopup="dialog" aria-controls="search-palette" aria-keyshortcuts="Control+K Meta+K">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span class="topsearch-label">Search documentation</span>
+      <kbd class="topsearch-key" aria-hidden="true">/</kbd>
+    </button>
+  </div>
+
+  {% if config.repo_url %}
+  <a class="topbar-link" href="{{ config.repo_url }}" title="{{ config.repo_name }}" rel="noopener">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+    <span>Source</span>
+  </a>
+  {% endif %}
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    {% include "nav.html" %}
+  </aside>
+
+  <div class="nav-scrim" data-nav-close aria-hidden="true"></div>
+
+  <main class="content" id="content">
+    {% block content %}{{ page.content }}{% endblock %}
+
+    {% if page and (page.previous_page or page.next_page) %}
+    <nav class="pager" aria-label="Previous and next pages">
+      {% if page.previous_page %}
+      <a class="pager-link pager-prev" href="{{ page.previous_page.url|url }}" rel="prev">
+        <span class="pager-where">Previous</span>
+        <span class="pager-title"><span aria-hidden="true">←</span> {{ page.previous_page.title }}</span>
+      </a>
+      {% else %}<span></span>{% endif %}
+      {% if page.next_page %}
+      <a class="pager-link pager-next" href="{{ page.next_page.url|url }}" rel="next">
+        <span class="pager-where">Next</span>
+        <span class="pager-title">{{ page.next_page.title }} <span aria-hidden="true">→</span></span>
+      </a>
+      {% endif %}
+    </nav>
+    {% endif %}
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    {% include "toc.html" %}
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <p>Paca is free and open-source software under the Apache License 2.0.</p>
+  <p class="muted">Built with <a href="https://www.mkdocs.org/">MkDocs</a>.</p>
+</footer>
+
+<dialog class="palette" id="search-palette" aria-label="Search documentation">
+  <form class="palette-search" role="search" data-search-form>
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="search" id="search-query" placeholder="Search documentation" aria-label="Search documentation" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
+    <button type="button" class="palette-close" data-search-close aria-label="Close search">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </form>
+  <div class="palette-results" id="search-results" role="listbox" aria-live="polite"></div>
+  <div class="palette-foot">
+    <span><kbd>↑</kbd><kbd>↓</kbd> to move</span>
+    <span><kbd>Enter</kbd> to open</span>
+    <span><kbd>Esc</kbd> to close</span>
+  </div>
+</dialog>
+
+<script>window.DOCS_BASE_URL = {{ base_url|tojson }};</script>
+{% if page and page.meta and page.meta.mermaid %}
+<script src="{{ 'assets/mermaid.min.js'|url }}" defer></script>
+{% endif %}
+<script src="{{ 'assets/docs.js'|url }}" defer></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

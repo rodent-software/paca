@@ -103,7 +103,7 @@ silicon; Intel Macs run `linux/amd64` rootfs guests through Virtualization.frame
 
 If Homebrew already owns a `paca` installation, the script leaves it alone and
 tells you to upgrade with Homebrew. A tap formula is a separate repository; see
-[RELEASING.md](../RELEASING.md#homebrew) for the bump flow once it exists.
+[RELEASING.md](https://rodent.software/paca/blob/main/RELEASING.md#homebrew) for the bump flow once it exists.
 
 ## Install on Windows
 

@@ -1,6 +1,6 @@
 # Everything that must pass before a push to a branch: formatting, vet, build,
 # cross-builds, reachable vulnerabilities, the license allowlist, the installer,
-# links, and the tests.
+# links, the docs site, and the tests.
 #
 # This is the single entry point for CI and for people: `vole workflow run verify`
 # executes these same steps in your working tree.
@@ -111,6 +111,18 @@ jobs:
         timeout: 5m
       - name: markdown links
         run: python3 scripts/check-links.py
+      # The docs are a MkDocs site with a local theme, so a broken nav entry,
+      # template, or asset path fails here rather than on the pages deploy. The
+      # requirements are a full lock; the install needs the network the header
+      # describes.
+      - name: docs
+        run: |
+          set -eu
+          venv="${TMPDIR:-/tmp}/paca-docs-venv"
+          python3 -m venv "$venv"
+          "$venv/bin/pip" install --disable-pip-version-check --quiet --requirement requirements.txt
+          "$venv/bin/mkdocs" build --strict
+        timeout: 10m
       # The race runtime needs cgo even though the code under test does not; the
       # image sets CGO_ENABLED=0 for every other step, so it is turned back on
       # here.
