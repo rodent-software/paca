@@ -2,7 +2,7 @@
 title: "9p: use 256 KiB messages and trim large-I/O copies"
 state: open
 author: keenan
-base: 9p-concurrency
+base: main
 head: cb0e6b0a01e38b9ae8d6e736d7e1a92c320a8bb7
 head_ref: 9p-large-writes
 created: 2026-12-16T16:31:01Z
