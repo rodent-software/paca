@@ -1,11 +1,15 @@
 ---
 title: "runtime: share types and unix lifecycle control"
-state: open
+state: merged
 author: keenan
 base: main
 head: f9fcb686e87090d1a12b74e16f3292162828c6f5
 head_ref: runtime-shared-types
 created: 2026-12-16T04:40:25Z
+merged_base: 51aef1dc15db3d5946298684e6af9e91f1fa290a
+merged_head: f9fcb686e87090d1a12b74e16f3292162828c6f5
+merged_by: keenan
+merged_at: 2026-12-16T16:08:24Z
 ---
 Stacks on #145.
 
