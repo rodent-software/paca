@@ -129,6 +129,26 @@ func TestNewMachineLinuxUsesGuidAndValidates(t *testing.T) {
 	}
 }
 
+func TestBuildLinuxConfigWithScratchDisk(t *testing.T) {
+	cfg := buildConfig(Options{
+		ID:              "paca-linux",
+		Linux:           true,
+		KernelPath:      `C:\assets\vmlinuz`,
+		MemoryMiB:       1024,
+		CPUs:            2,
+		Shares:          []hypervisor.Share{{HostPath: `C:\run\transport`, Tag: "paca-root", ReadOnly: true}},
+		ScratchDiskPath: `C:\run\scratch.vhdx`,
+	})
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	if !strings.Contains(doc, `"Scsi":{"Scratch disk":{"Attachments":{"0":{"Type":"VirtualDisk","Path":"C:\\run\\scratch.vhdx"}}}}`) {
+		t.Fatalf("Linux HCS document missing scratch SCSI disk:\n%s", doc)
+	}
+}
+
 func TestBuildLinuxConfigWithNetworkAndShares(t *testing.T) {
 	cfg := buildConfig(Options{
 		ID:            "paca-linux",

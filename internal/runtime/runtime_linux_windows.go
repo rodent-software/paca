@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Microsoft/go-winio/vhd"
+
 	"rodent.software/paca/internal/control"
 	"rodent.software/paca/internal/guest"
 	"rodent.software/paca/internal/hcn"
@@ -37,23 +39,29 @@ const linuxHCSSharePort = 50001
 
 // /tmp and /var/tmp are real directories in the guest's extracted rootfs, so
 // keep them in the layer; /proc, /sys, /dev and /run are runtime mounts and
-// host shares are excluded explicitly by linuxHCSCommitCommand.
+// host shares are excluded explicitly by linuxHCSCommitCommand. Entries are
+// emitted in sorted path order with --no-recursion so the same rootfs content
+// produces the same tar stream regardless of directory iteration order (for
+// example after a cache snapshot is restored into a fresh guest tmpfs).
 func linuxHCSCommitCommand(shares []run.Share) string {
-	args := []string{"tar", "-cf", "-", "--exclude=./proc", "--exclude=./sys", "--exclude=./dev", "--exclude=./run"}
+	excluded := []string{"./proc", "./sys", "./dev", "./run"}
 	for _, share := range shares {
 		if share.Tag == "paca-root" || share.MountPoint == "" {
 			continue
 		}
 		clean := strings.TrimPrefix(path.Clean(share.MountPoint), "/")
 		if clean != "" && clean != "." {
-			args = append(args, "--exclude=./"+clean)
+			excluded = append(excluded, "./"+clean)
 		}
 	}
-	args = append(args, "-C", "/", ".")
-	for i, arg := range args {
-		args[i] = linuxShellQuote(arg)
+	patterns := make([]string, 0, len(excluded)*2)
+	for _, entry := range excluded {
+		patterns = append(patterns, linuxShellQuote(entry), linuxShellQuote(entry+"/")+"*")
 	}
-	return strings.Join(args, " ")
+	script := "cd / && find . -xdev -mindepth 1 -print | while IFS= read -r p; do case \"$p\" in " +
+		strings.Join(patterns, "|") +
+		") continue;; esac; printf '%s\\n' \"$p\"; done | LC_ALL=C sort | tar --no-recursion -cf - -T -"
+	return script
 }
 
 func validateLinuxWindowsRunOptions(options RunOptions) (string, []run.Share, error) {
@@ -74,11 +82,9 @@ func validateLinuxWindowsRunOptions(options RunOptions) (string, []run.Share, er
 		return "", nil, errors.New("--agent is not supported for Linux guests on Windows; the agent is shipped in the HCS initramfs")
 	}
 	switch options.RootfsMode {
-	case "", "memory", "copy":
-	case "disk":
-		return "", nil, errors.New("--rootfs disk is not supported for Linux guests on Windows yet")
+	case "", "memory", "copy", "disk":
 	default:
-		return "", nil, fmt.Errorf("rootfs mode must be memory or copy on Windows, got %q", options.RootfsMode)
+		return "", nil, fmt.Errorf("rootfs mode must be memory, disk or copy on Windows, got %q", options.RootfsMode)
 	}
 	if err := validatePublish(options.Publish); err != nil {
 		return "", nil, err
@@ -111,11 +117,9 @@ func validateLinuxWindowsCreateOptions(options CreateOptions) (string, []run.Sha
 		return "", nil, errors.New("--agent is not supported for Linux guests on Windows; the agent is shipped in the HCS initramfs")
 	}
 	switch options.RootfsMode {
-	case "", "memory", "copy":
-	case "disk":
-		return "", nil, errors.New("--rootfs disk is not supported for Linux guests on Windows yet")
+	case "", "memory", "copy", "disk":
 	default:
-		return "", nil, fmt.Errorf("rootfs mode must be memory or copy on Windows, got %q", options.RootfsMode)
+		return "", nil, fmt.Errorf("rootfs mode must be memory, disk or copy on Windows, got %q", options.RootfsMode)
 	}
 	if err := validatePublish(options.Publish); err != nil {
 		return "", nil, err
@@ -324,10 +328,15 @@ func writeLinuxHCSShareSpec(transport string, shares []run.Share) error {
 	return os.WriteFile(target, data, 0o644)
 }
 
-func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int) string {
+func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int, scratch bool) string {
+	scratchValue := "0"
+	if scratch {
+		scratchValue = "1"
+	}
 	cmdline := "console=ttyS0,115200 earlyprintk=serial panic=-1 rdinit=/init" +
 		" paca.agent=1 paca.vsock_port=" + fmt.Sprintf("%d", image.LinuxAgentPort) +
 		" paca.share_tag=paca-root paca.share_port=" + fmt.Sprintf("%d", linuxHCSSharePort) +
+		" paca.scratch=" + scratchValue +
 		" paca.rootfs_layers=" + strings.Join(layers, ",")
 	if network == "nat" {
 		if prefix <= 0 {
@@ -339,6 +348,13 @@ func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int) s
 		cmdline += " paca.net=0"
 	}
 	return cmdline
+}
+
+func createLinuxHCSScratchDisk(path string) error {
+	if err := vhd.CreateVhdx(path, 8, 32); err != nil {
+		return fmt.Errorf("create scratch VHDX: %w", err)
+	}
+	return nil
 }
 
 func linuxTransportLayers(runDir string) ([]string, error) {
@@ -385,17 +401,18 @@ func newLinuxHCSMachine(runDir string, state run.State, img image.Image, transpo
 		}
 	}
 	return hcs.NewMachine(hypervisor.Spec{
-		Directory:     runDir,
-		KernelPath:    kernel,
-		InitramfsPath: initramfs,
-		KernelCmdline: linuxHCSCmdline(layers, network, ip, gateway, prefix),
-		CPUCount:      cpu,
-		MemoryBytes:   uint64(memory) << 20,
-		Network:       network,
-		EndpointID:    state.EndpointID,
-		MACAddress:    state.MACAddress,
-		Shares:        shares,
-		SerialLog:     filepath.Join(runDir, "serial.log"),
+		Directory:       runDir,
+		KernelPath:      kernel,
+		InitramfsPath:   initramfs,
+		KernelCmdline:   linuxHCSCmdline(layers, network, ip, gateway, prefix, state.ScratchDisk != ""),
+		CPUCount:        cpu,
+		MemoryBytes:     uint64(memory) << 20,
+		Network:         network,
+		EndpointID:      state.EndpointID,
+		MACAddress:      state.MACAddress,
+		Shares:          shares,
+		ScratchDiskPath: state.ScratchDisk,
+		SerialLog:       filepath.Join(runDir, "serial.log"),
 	})
 }
 
@@ -513,6 +530,13 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
 		return 0, err
 	}
+	scratchDisk := ""
+	if options.RootfsMode == "disk" {
+		scratchDisk = filepath.Join(runDir, "scratch.vhdx")
+		if err := createLinuxHCSScratchDisk(scratchDisk); err != nil {
+			return 0, err
+		}
+	}
 	var endpoint *hcn.EndpointInfo
 	if network == "nat" {
 		mac, err := newWindowsMACAddress()
@@ -542,6 +566,7 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
 	state.Shares = append([]run.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}}, shares...)
+	state.ScratchDisk = scratchDisk
 	state.Publish = options.Publish
 	if endpoint != nil {
 		state.MACAddress = endpoint.MACAddress
@@ -670,6 +695,13 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
 		return run.State{}, err
 	}
+	scratchDisk := ""
+	if options.RootfsMode == "disk" {
+		scratchDisk = filepath.Join(runDir, "scratch.vhdx")
+		if err := createLinuxHCSScratchDisk(scratchDisk); err != nil {
+			return run.State{}, err
+		}
+	}
 	var endpoint *hcn.EndpointInfo
 	endpointOwned := false
 	if network == "nat" {
@@ -696,6 +728,7 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
 	state.Shares = append([]run.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}}, shares...)
+	state.ScratchDisk = scratchDisk
 	state.Publish = options.Publish
 	if options.PoolSlot != "" {
 		state.PoolSlot = options.PoolSlot
@@ -1129,28 +1162,27 @@ func linuxCopyOutWindows(homeDir, name, guestPath, hostPath string, timeout time
 	return nil
 }
 
-func commitLinuxWindows(homeDir, runName, imageName string, force bool, state run.State, runImage image.Image) error {
-	if !run.ValidName(imageName) {
-		return fmt.Errorf("invalid image name %q", imageName)
-	}
-	if !runImage.IsRootfs() {
-		return fmt.Errorf("%s is not a Linux rootfs run", runName)
+// ExportLinuxRootfsTar exports a running Linux HCS run's rootfs as a tar
+// archive without stopping the run. Builders use it to checkpoint cacheable
+// steps; commitLinuxWindows uses the same export before stopping and importing.
+func ExportLinuxRootfsTar(homeDir, runName, destination string) error {
+	state, err := Find(homeDir, runName)
+	if err != nil {
+		return err
 	}
 	if !state.IsAlive() || !state.IsReady() {
-		return fmt.Errorf("run %q is not ready; commit it while it is running", runName)
+		return fmt.Errorf("run %q is not ready", runName)
 	}
+	return exportLinuxRootfsTar(homeDir, runName, state, destination)
+}
+
+func exportLinuxRootfsTar(homeDir, runName string, state run.State, destination string) error {
 	if status, err := Exec(homeDir, runName, ExecOptions{Command: []string{"/bin/sync"}, Timeout: 30 * time.Second}); err != nil {
 		return fmt.Errorf("sync guest filesystem: %w", err)
 	} else if status != 0 {
 		return fmt.Errorf("sync guest filesystem exited with status %d", status)
 	}
-	dir, err := os.MkdirTemp(homeDir, ".commit-"+runName+"-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	rawPath := filepath.Join(dir, "rootfs.tar")
-	file, err := os.Create(rawPath)
+	file, err := os.Create(destination)
 	if err != nil {
 		return err
 	}
@@ -1173,10 +1205,32 @@ func commitLinuxWindows(homeDir, runName, imageName string, force bool, state ru
 	if status != 0 {
 		return fmt.Errorf("export rootfs: exit status %d: %s", status, strings.TrimSpace(stderr.String()))
 	}
-	if info, err := os.Stat(rawPath); err != nil {
+	if info, err := os.Stat(destination); err != nil {
 		return fmt.Errorf("export rootfs: %w", err)
 	} else if info.Size() == 0 {
 		return errors.New("export rootfs: guest wrote an empty archive")
+	}
+	return nil
+}
+
+func commitLinuxWindows(homeDir, runName, imageName string, force bool, state run.State, runImage image.Image) error {
+	if !run.ValidName(imageName) {
+		return fmt.Errorf("invalid image name %q", imageName)
+	}
+	if !runImage.IsRootfs() {
+		return fmt.Errorf("%s is not a Linux rootfs run", runName)
+	}
+	if !state.IsAlive() || !state.IsReady() {
+		return fmt.Errorf("run %q is not ready; commit it while it is running", runName)
+	}
+	dir, err := os.MkdirTemp(homeDir, ".commit-"+runName+"-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	rawPath := filepath.Join(dir, "rootfs.tar")
+	if err := exportLinuxRootfsTar(homeDir, runName, state, rawPath); err != nil {
+		return err
 	}
 	if err := Stop(homeDir, runName, false); err != nil {
 		return err

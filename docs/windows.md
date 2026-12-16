@@ -524,14 +524,16 @@ Install the Linux guest assets once:
 paca assets install-linux
 ```
 
-This downloads Alpine 3.22 `linux-virt` and its `hv_sock`/9p/overlayfs modules,
-then builds `<home>/assets/linux/paca-initramfs.cpio.gz` from the embedded
-Linux `paca-init` and `paca-agent` binaries built by `scripts/build-agents.sh`.
-The kernel is written to `<home>/assets/linux/vmlinuz`; checksums, package
-version and module list are recorded in `paca-hcs-assets.json`. `--force`
-re-installs, and `--repo` overrides the Alpine package repository. Runtime
-resolution also accepts `--kernel`/`--initramfs` flags and
-`PACA_LINUX_KERNEL`/`PACA_LINUX_INITRAMFS`.
+This downloads Alpine 3.22 `linux-virt` and its `hv_sock`/9p/overlayfs plus
+SCSI/ext4/crc32c modules, then builds `<home>/assets/linux/paca-initramfs.cpio.gz`
+from the embedded Linux `paca-init` and `paca-agent` binaries built by
+`scripts/build-agents.sh`. It also bundles the static-independent e2fsprogs
+userland (`mke2fs` plus musl and its shared libraries) from Alpine packages so
+a fresh scratch disk can be formatted inside the guest. The kernel is written
+to `<home>/assets/linux/vmlinuz`; checksums, package version and module list
+are recorded in `paca-hcs-assets.json`. `--force` re-installs, and `--repo`
+overrides the Alpine package repository. Runtime resolution also accepts
+`--kernel`/`--initramfs` flags and `PACA_LINUX_KERNEL`/`PACA_LINUX_INITRAMFS`.
 
 Import, run and inspect a Linux rootfs image:
 
@@ -584,22 +586,41 @@ before the next step; they do not appear in the output layer. The build writes
 the same Paca rootfs-layer artifact format as Linux and macOS (one gzip tar
 layer plus config/agent marker/annotations), records `builderVersion:
 windows-hcs-linux-v1` in `Pacafile.lock`, and `--push` uses the normal remote
-store path. Rootfs layers normalize entry names and mtimes, so an unchanged
-build produces the same layer digest. `paca create`/`exec`/`cp`/`stop`/`rm`
-and `paca image commit` work for Linux runs on Windows; committed artifacts also
-keep `/tmp` and `/var/tmp` as sticky directories.
+store path. Rootfs layers normalize entry names and mtimes, and commit exports
+entries in sorted path order, so an unchanged build produces the same layer
+digest even after a cache snapshot restore. `paca create`/`exec`/`cp`/`stop`/
+`rm` and `paca image commit` work for Linux runs on Windows; committed
+artifacts also keep `/tmp` and `/var/tmp` as sticky directories.
+
+Step caching (`cache: true`) and `build.caches` are supported for Linux builds
+on Windows. A cache snapshot is exported from the running guest as a normalized
+streamed rootfs layer artifact in the local artifact store and recorded in
+`<home>/cache/build/index`; a hit materializes the layer into a hidden local
+image and starts the next run from it without executing the step. Declared
+`build.caches` directories live under `<home>/cache/build/<id>` and are mounted
+at their target with Plan9 shares for the build, then excluded from the output
+rootfs. `--no-cache` bypasses step caching; steps with secrets or cache mounts
+are not cached and log that. Corrupt or missing cache manifests are treated as
+cache misses and rebuilt. `build.network` still must be `none` for Linux builds
+on Windows.
 
 How a Linux HCS boot works:
 
 - HCS boots the Alpine kernel directly (`Chipset.LinuxKernelDirect`, schema
   2.5) with the product initramfs and one Plan9 transport share containing
   `rootfs.0000.tar.gz` (and later layers) copied from the local image.
-- The guest `paca-init` mounts the Plan9 share over AF_VSOCK, extracts the
-  layers into a guest tmpfs (real symlinks, modes and ownership), installs the
-  initramfs `paca-agent` into `/usr/local/bin/paca-agent`, and binds `/dev`,
-  `/proc` and `/sys` before chrooting and exec'ing the agent on AF_VSOCK port
-  1024. The host waits about one second after HCS start before the first vsock
-  dial and retries until the agent answers.
+- The guest `paca-init` mounts the Plan9 share over AF_VSOCK and extracts the
+  layers into a guest tmpfs (real symlinks, modes and ownership), or, with
+  `--rootfs disk`, into an 8 GiB dynamic VHDX attached as a Hyper-V SCSI disk
+  (`/dev/sda`). A fresh scratch VHDX is formatted inside the guest with the
+  bundled `mke2fs -t ext4 -O ^has_journal -E lazy_itable_init=1`; existing
+  ext4 images are mounted as-is. It installs the initramfs `paca-agent` into
+  `/usr/local/bin/paca-agent` and binds `/dev`, `/proc` and `/sys` before
+  chrooting and exec'ing the agent on AF_VSOCK port 1024. The host waits for
+  the agent's `paca-agent: listening on` serial console marker before the first
+  vsock dial (falling back to a 2 s wait when serial capture is unavailable),
+  avoiding the ~30 s stall caused by dialing before the Linux hv_sock listener
+  is bound.
 - `paca run` and long-lived `paca create` daemons both use this path over the
   numeric AF_VSOCK port rather than the Windows HvSocket service GUID. Each
   compute system ID is a GUID, which HCS uses as the guest RuntimeId.
@@ -628,23 +649,24 @@ How a Linux HCS boot works:
   are rejected before boot.
 - Linux rootfs images are warm-pool eligible for `--network none` (`paca pool
   fill --image <linux-image>`, `paca create --pool`). The pool fingerprint
-  covers the image's `rootfs-layers/*.tar.gz` files, and a warmed Linux slot is
-  claimed like a Windows slot (measured claim 187 ms on `rodent-2`).
+  covers the image's `rootfs-layers/*.tar.gz` files and the rootfs mode
+  (`--rootfs disk` slots only match `--rootfs disk`), and a warmed Linux slot
+  is claimed like a Windows slot (measured claim 180–187 ms on `rodent-2`).
+  `--pool` with `nat`, shares or publish is not used for the warm pool
+  (`create --pool --network nat` is rejected; shares/publish cold-boot).
 
-Current Linux-on-Windows limits (broader runtime work stays in #124):
+Current Linux-on-Windows limits:
 
-- `--network nat`, `--network none`, `--share`, `--publish` and `--pool`
-  (with `none`, no shares/publish) are supported. `--vtpm`, `--snapshot`,
-  `--rootfs disk` and Linux VMM flags are rejected before a run or HCS system
-  is created. `--pool` with `nat`, shares or publish is not used for the warm
-  pool (`create --pool --network nat` is rejected; shares/publish cold-boot).
-- `--rootfs` accepts `memory` or `copy` (both extract layers in guest tmpfs);
-  `--rootfs disk` is not implemented yet.
-- Step caching is disabled for Linux builds on Windows and logs `paca: step
-  caching is disabled for Linux builds on Windows` when caching is enabled.
-  `--no-cache` is effectively the same. `build.caches` declarations are
-  rejected; `build.network` must be `none`. Linux snapshot/restore is not
-  implemented yet.
+- `--network nat`, `--network none`, `--share`, `--publish`, `--rootfs
+  memory|copy|disk` and `--pool` are supported. `--vtpm`, `--snapshot`,
+  snapshot restore and Linux VMM flags are rejected before a run or HCS system
+  is created. Linux snapshots are not available because
+  `HcsSaveComputeSystem` on a direct-boot Linux guest returns `Not implemented`;
+  Linux guests also use direct kernel boot with no UEFI or vTPM profile yet.
+- Step caching and `build.caches` are supported as described above;
+  `build.network` must still be `none` and `build.vtpm` is Windows-only.
+  The build still uses the guest tmpfs rootfs mode for steps; `--rootfs disk`
+  is available for `run`/`create`.
 - Local rootfs images are layer archives, not extracted trees. `paca image
   import --rootfs <dir>` is rejected on Windows; use `--rootfs-tar` or build
   inside a guest. `paca cp` from a Linux guest to a Windows host extracts
@@ -660,7 +682,11 @@ Administrators`) with the Alpine 3.22 `linux-virt` 6.12.122-r0 kernel:
 
 - `paca assets install-linux` produced an 11,867,136-byte kernel and the
   product initramfs; `paca run alpine` booted to the first command in
-  **1.253 s** and executed in **5 ms**.
+  **1.11–1.18 s** and executed in **1–2 ms** in three samples. With `--rootfs
+  disk`, boot took **1.39–1.50 s** across three samples, `/` mounted `/dev/sda`
+  as a 7.8 GiB ext4 filesystem, and a 256 MiB memory guest wrote a 300 MiB file
+  in 0.13 s (312 MiB used on the scratch disk). Committing a `--rootfs disk`
+  run preserved files in a new image.
 - A Linux Pacafile build with `copy`, `run`, a symlink, a 0755 tool, a second
   cached step and a context file completed through HCS; the output layer was
   5,462,663 bytes and a repeated unchanged build produced the same 8.2 MB
@@ -691,7 +717,15 @@ Administrators`) with the Alpine 3.22 `linux-virt` 6.12.122-r0 kernel:
   `/readonly` content.
 - A Linux `paca pool fill --image alpine --slots 1` filled in **1.718 s** and
   `paca create --pool` claimed the warm slot in **187 ms**; `paca pool drain`
-  removed it in 399 ms with zero HCS systems left.
+  removed it in 399 ms with zero HCS systems left. A `--rootfs disk` pool fill
+  filled one slot in **6.2 s** and a `--rootfs disk` claim took **180 ms**.
+- A Linux Pacafile with `cache: true` and a declared `build.caches` directory
+  wrote `share-data` to the persistent cache mount, logged `paca: step 1:
+  cached sha256:f3ea...` on the first build and `paca: step 1: cache hit
+  sha256:f3ea...` on the second, and the second build skipped the cached step
+  while seeing the persisted cache file. The first cached build, the cache-hit
+  build and a `--no-cache` build all produced the same manifest digest
+  (`sha256:aaa730de...`); every run left zero HCS systems.
 
 ## Measurements on the test host
 

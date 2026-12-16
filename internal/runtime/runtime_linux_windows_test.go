@@ -41,7 +41,6 @@ func TestLinuxHCSRunOptionsRejectedBeforeBoot(t *testing.T) {
 		"vtpm":        {VTPM: true},
 		"snapshot":    {Snapshot: "snap"},
 		"bad share":   {Shares: []run.Share{{HostPath: sharePath, Tag: "x", MountPoint: "relative/path"}}},
-		"rootfs disk": {RootfsMode: "disk"},
 		"cloud":       {CloudHypervisor: `C:\ch`},
 		"virtiofsd":   {VirtioFSD: `C:\v`},
 		"agent path":  {AgentPath: `C:\agent`},
@@ -69,7 +68,6 @@ func TestLinuxHCSCreateOptionsRejectedBeforeBoot(t *testing.T) {
 		"cache snap":  {SnapshotDiskPath: `C:\missing.vhdx`},
 		"pool nat":    {Pool: true, Network: "nat"},
 		"bad share":   {Shares: []run.Share{{HostPath: sharePath, Tag: "x", MountPoint: "relative/path"}}},
-		"rootfs disk": {RootfsMode: "disk"},
 		"kernel opt":  {CloudHypervisor: `C:\ch`},
 		"bad publish": {Publish: []string{"8080:99999"}},
 	} {
@@ -79,6 +77,25 @@ func TestLinuxHCSCreateOptionsRejectedBeforeBoot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(err) {
 		t.Fatalf("rejected Linux creates created runs directory: %v", err)
+	}
+}
+
+func TestValidateLinuxWindowsRootfsModes(t *testing.T) {
+	for _, mode := range []string{"", "memory", "copy", "disk"} {
+		if _, _, err := validateLinuxWindowsRunOptions(RunOptions{RootfsMode: mode}); err != nil {
+			t.Fatalf("run mode %q rejected: %v", mode, err)
+		}
+		if _, _, err := validateLinuxWindowsCreateOptions(CreateOptions{RootfsMode: mode}); err != nil {
+			t.Fatalf("create mode %q rejected: %v", mode, err)
+		}
+	}
+	for _, mode := range []string{"weird", "overlay"} {
+		if _, _, err := validateLinuxWindowsRunOptions(RunOptions{RootfsMode: mode}); err == nil {
+			t.Fatalf("run mode %q was accepted", mode)
+		}
+		if _, _, err := validateLinuxWindowsCreateOptions(CreateOptions{RootfsMode: mode}); err == nil {
+			t.Fatalf("create mode %q was accepted", mode)
+		}
 	}
 }
 
@@ -123,20 +140,20 @@ func TestPrepareLinuxHCSTransport(t *testing.T) {
 }
 
 func TestLinuxHCSCmdlineAndExecRequest(t *testing.T) {
-	cmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz", "rootfs.0001.tar.gz"}, "none", "", "", 0)
+	cmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz", "rootfs.0001.tar.gz"}, "none", "", "", 0, false)
 	for _, want := range []string{
 		"console=ttyS0,115200", "rdinit=/init", "paca.agent=1", "paca.vsock_port=1024",
 		"paca.share_tag=paca-root", "paca.share_port=50001",
-		"paca.rootfs_layers=rootfs.0000.tar.gz,rootfs.0001.tar.gz", "paca.net=0",
+		"paca.rootfs_layers=rootfs.0000.tar.gz,rootfs.0001.tar.gz", "paca.net=0", "paca.scratch=0",
 	} {
 		if !strings.Contains(cmdline, want) {
 			t.Fatalf("cmdline missing %q: %s", want, cmdline)
 		}
 	}
-	natCmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz"}, "nat", "192.168.42.2", "192.168.42.1", 24)
+	natCmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz"}, "nat", "192.168.42.2", "192.168.42.1", 24, true)
 	for _, want := range []string{
 		"paca.net=1", "paca.net_transport=hcn", "paca.net_ip=192.168.42.2/24",
-		"paca.net_gateway=192.168.42.1", "paca.net_dns=192.168.42.1,8.8.8.8",
+		"paca.net_gateway=192.168.42.1", "paca.net_dns=192.168.42.1,8.8.8.8", "paca.scratch=1",
 	} {
 		if !strings.Contains(natCmdline, want) {
 			t.Fatalf("nat cmdline missing %q: %s", want, natCmdline)
@@ -237,12 +254,13 @@ func TestLinuxHCSCommitCommandExcludesShares(t *testing.T) {
 		{Tag: "work", MountPoint: "/workspace"},
 		{Tag: "ro", MountPoint: "/cache/data"},
 	})
-	for _, want := range []string{"--exclude=./workspace", "--exclude=./cache/data", "'-C'", "'/'"} {
+	for _, want := range []string{
+		"'./workspace'|'./workspace/'*", "'./cache/data'|'./cache/data/'*",
+		"'./proc'|'./proc/'*", "find . -xdev -mindepth 1 -print",
+		"LC_ALL=C sort", "tar --no-recursion -cf - -T -",
+	} {
 		if !strings.Contains(command, want) {
 			t.Fatalf("commit command missing %q: %s", want, command)
 		}
-	}
-	if strings.Contains(command, "./proc") && !strings.Contains(command, "--exclude=./proc") {
-		t.Fatalf("commit command missing proc exclusion: %s", command)
 	}
 }

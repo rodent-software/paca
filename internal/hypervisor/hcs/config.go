@@ -189,11 +189,12 @@ type Options struct {
 	RuntimeStatePath   string
 
 	// Linux direct-boot fields (HCS Linux guests).
-	Linux         bool
-	KernelPath    string
-	InitramfsPath string
-	KernelCmdline string
-	SerialPipe    string
+	Linux           bool
+	KernelPath      string
+	InitramfsPath   string
+	KernelCmdline   string
+	SerialPipe      string
+	ScratchDiskPath string
 }
 
 func (o *Options) setDefaults() {
@@ -231,8 +232,13 @@ func (o Options) validate() error {
 		if o.EnableTPM {
 			return fmt.Errorf("vTPM is not supported for Linux HCS guests")
 		}
-	} else if o.DiskPath == "" {
-		return fmt.Errorf("disk path is empty")
+	} else {
+		if o.DiskPath == "" {
+			return fmt.Errorf("disk path is empty")
+		}
+		if o.ScratchDiskPath != "" {
+			return fmt.Errorf("scratch disk is only supported for Linux HCS guests")
+		}
 	}
 	if o.MemoryMiB == 0 {
 		return fmt.Errorf("memory must be greater than zero")
@@ -396,6 +402,15 @@ func buildLinuxConfig(o Options) computeSystem {
 	if o.EndpointID != "" {
 		devices.NetworkAdapters = map[string]networkAdapter{
 			"Default": {EndpointID: o.EndpointID, MACAddress: o.MACAddress},
+		}
+	}
+	if o.ScratchDiskPath != "" {
+		devices.Scsi = map[string]scsi{
+			"Scratch disk": {
+				Attachments: map[string]attachment{
+					"0": {Type: "VirtualDisk", Path: o.ScratchDiskPath},
+				},
+			},
 		}
 	}
 	return computeSystem{

@@ -36,7 +36,7 @@ const (
 )
 
 // Ordered kernel modules needed by the HCS Linux guest: AF_VSOCK on Hyper-V,
-// 9p over fd transport, and overlayfs.
+// 9p over fd transport, overlayfs, and SCSI/ext4 for a writable scratch disk.
 var hcsModules = []string{
 	"vsock",
 	"hv_sock",
@@ -45,6 +45,31 @@ var hcsModules = []string{
 	"9pnet_fd",
 	"9p",
 	"overlay",
+	"scsi_transport_fc",
+	"hv_storvsc",
+	"sd_mod",
+	"crc16",
+	"crc32c_generic",
+	"mbcache",
+	"jbd2",
+	"ext4",
+}
+
+// mkfsPackages supplies the e2fsprogs userland used to format a fresh scratch
+// disk inside the guest. The initramfs has no libc, so the musl loader and the
+// shared libraries mke2fs links against are bundled too. Each package lists the
+// guest paths that must be present in the initramfs.
+var mkfsPackages = []struct {
+	name  string
+	paths []string
+}{
+	{"e2fsprogs", []string{"sbin/mke2fs"}},
+	{"e2fsprogs-libs", []string{"usr/lib/libext2fs.so.2", "usr/lib/libe2p.so.2", "usr/lib/libss.so.2"}},
+	{"libblkid", []string{"usr/lib/libblkid.so.1"}},
+	{"libeconf", []string{"usr/lib/libeconf.so.0"}},
+	{"libuuid", []string{"usr/lib/libuuid.so.1"}},
+	{"libcom_err", []string{"usr/lib/libcom_err.so.2"}},
+	{"musl", []string{"lib/ld-musl-x86_64.so.1"}},
 }
 
 // Assets are the resolved kernel and initramfs paths.
@@ -158,7 +183,11 @@ func Install(ctx context.Context, homeDir string, options InstallOptions) (Asset
 	}
 
 	log("fetching Alpine package index from " + repo)
-	version, err := fetchPackageVersion(ctx, client, repo, "linux-virt")
+	index, err := fetchPackageIndex(ctx, client, repo)
+	if err != nil {
+		return Assets{}, err
+	}
+	version, err := parsePackageVersion(index, "linux-virt")
 	if err != nil {
 		return Assets{}, err
 	}
@@ -168,7 +197,11 @@ func Install(ctx context.Context, homeDir string, options InstallOptions) (Asset
 	if err != nil {
 		return Assets{}, err
 	}
-	initramfsData, err := buildInitramfs(initBinary, agentBinary, kernelVersion, modules)
+	toolFiles, err := fetchMkfsFiles(ctx, client, repo, index)
+	if err != nil {
+		return Assets{}, err
+	}
+	initramfsData, err := buildInitramfs(initBinary, agentBinary, kernelVersion, modules, toolFiles)
 	if err != nil {
 		return Assets{}, err
 	}
@@ -236,22 +269,22 @@ func hexSum(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func fetchPackageVersion(ctx context.Context, client *http.Client, repo, packageName string) (string, error) {
+func fetchPackageIndex(ctx context.Context, client *http.Client, repo string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, repo+"/APKINDEX.tar.gz", nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("fetch Alpine package index: %w", err)
+		return nil, fmt.Errorf("fetch Alpine package index: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("fetch Alpine package index: HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("fetch Alpine package index: HTTP %d", response.StatusCode)
 	}
 	gz, err := gzip.NewReader(response.Body)
 	if err != nil {
-		return "", fmt.Errorf("decode Alpine package index: %w", err)
+		return nil, fmt.Errorf("decode Alpine package index: %w", err)
 	}
 	defer gz.Close()
 	reader := tar.NewReader(gz)
@@ -261,22 +294,104 @@ func fetchPackageVersion(ctx context.Context, client *http.Client, repo, package
 			break
 		}
 		if err != nil {
-			return "", fmt.Errorf("read Alpine package index: %w", err)
+			return nil, fmt.Errorf("read Alpine package index: %w", err)
 		}
 		if path.Base(strings.TrimPrefix(header.Name, "./")) != "APKINDEX" {
 			continue
 		}
-		data, err := io.ReadAll(reader)
-		if err != nil {
-			return "", err
-		}
-		version, err := parsePackageVersion(data, packageName)
-		if err != nil {
-			return "", err
-		}
-		return version, nil
+		return io.ReadAll(reader)
 	}
-	return "", errors.New("Alpine package index has no APKINDEX entry")
+	return nil, errors.New("Alpine package index has no APKINDEX entry")
+}
+
+// fetchMkfsFiles downloads the packages whose files are needed by mke2fs and
+// returns guest-path -> contents. Symlinks inside packages (for example
+// libblkid.so.1 -> libblkid.so.1.1.0) are resolved to regular file contents so
+// the initramfs writer does not need symlink support.
+type apkFile struct {
+	path string
+	mode uint32
+	data []byte
+}
+
+func fetchMkfsFiles(ctx context.Context, client *http.Client, repo string, index []byte) (map[string]apkFile, error) {
+	result := map[string]apkFile{}
+	for _, pkg := range mkfsPackages {
+		version, err := parsePackageVersion(index, pkg.name)
+		if err != nil {
+			return nil, err
+		}
+		if err := fetchAPKFiles(ctx, client, repo+"/"+pkg.name+"-"+version+".apk", pkg.paths, result); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func fetchAPKFiles(ctx context.Context, client *http.Client, packageURL string, wanted []string, result map[string]apkFile) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, packageURL, nil)
+	if err != nil {
+		return err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("download %s: %w", packageURL, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("download %s: HTTP %d", packageURL, response.StatusCode)
+	}
+	gz, err := gzip.NewReader(response.Body)
+	if err != nil {
+		return fmt.Errorf("decode %s: %w", packageURL, err)
+	}
+	defer gz.Close()
+	reader := tar.NewReader(gz)
+	files := map[string]apkFile{}
+	links := map[string]string{}
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read %s: %w", packageURL, err)
+		}
+		name := strings.TrimPrefix(filepath.ToSlash(strings.TrimPrefix(header.Name, "./")), "/")
+		if name == "" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		switch header.Typeflag {
+		case tar.TypeDir:
+			continue
+		case tar.TypeSymlink:
+			links[name] = path.Clean(path.Join(path.Dir(name), header.Linkname))
+		case tar.TypeReg, tar.TypeRegA:
+			data, err := io.ReadAll(reader)
+			if err != nil {
+				return fmt.Errorf("read %s from %s: %w", name, packageURL, err)
+			}
+			files[name] = apkFile{path: name, mode: 0100000 | uint32(header.Mode&0o7777), data: data}
+		}
+	}
+	for _, target := range wanted {
+		clean := path.Clean(target)
+		name := clean
+		for hops := 0; hops < 8; hops++ {
+			if next, ok := links[name]; ok {
+				name = next
+				continue
+			}
+			break
+		}
+		file, ok := files[name]
+		if !ok {
+			return fmt.Errorf("Alpine package %s does not contain %s", path.Base(packageURL), target)
+		}
+		file.path = clean
+		result[clean] = file
+	}
+	return nil
 }
 
 func parsePackageVersion(index []byte, packageName string) (string, error) {
@@ -403,7 +518,7 @@ type cpioEntry struct {
 	dirMode bool
 }
 
-func buildInitramfs(initBinary, agentBinary []byte, kernelVersion string, modules []moduleFile) ([]byte, error) {
+func buildInitramfs(initBinary, agentBinary []byte, kernelVersion string, modules []moduleFile, tools map[string]apkFile) ([]byte, error) {
 	if len(initBinary) == 0 || len(agentBinary) == 0 {
 		return nil, errors.New("initramfs needs paca-init and paca-agent binaries")
 	}
@@ -434,6 +549,16 @@ func buildInitramfs(initBinary, agentBinary []byte, kernelVersion string, module
 		addFile(strings.TrimPrefix(guestPath, "/"), 0100644, module.data)
 	}
 	addFile("etc/paca-modules", 0100644, []byte(moduleManifest.String()))
+	for name, file := range tools {
+		for dir := path.Dir(name); dir != "/" && dir != "."; dir = path.Dir(dir) {
+			addDir(dir)
+		}
+		mode := file.mode
+		if mode&0100000 == 0 {
+			mode |= 0100000
+		}
+		addFile(name, mode, file.data)
+	}
 	names := make([]string, 0, len(entries))
 	for name := range entries {
 		names = append(names, name)

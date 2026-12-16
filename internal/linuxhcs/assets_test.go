@@ -36,6 +36,9 @@ func TestBuildInitramfsIsValidCpioGzip(t *testing.T) {
 	data, err := buildInitramfs([]byte("init-binary"), []byte("agent-binary"), "6.12.122-0-virt", []moduleFile{
 		testModule("6.12.122-0-virt", "vsock"),
 		testModule("6.12.122-0-virt", "hv_sock"),
+	}, map[string]apkFile{
+		"sbin/mke2fs":            {path: "sbin/mke2fs", mode: 0100755, data: []byte("mkfs-binary")},
+		"usr/lib/libext2fs.so.2": {path: "usr/lib/libext2fs.so.2", mode: 0100644, data: []byte("libext2fs")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +97,8 @@ func TestBuildInitramfsIsValidCpioGzip(t *testing.T) {
 		"etc/paca-modules": "/lib/modules/6.12.122-0-virt/kernel/test/vsock.ko\n/lib/modules/6.12.122-0-virt/kernel/test/hv_sock.ko\n",
 		"lib/modules/6.12.122-0-virt/kernel/test/vsock.ko":   "module-vsock",
 		"lib/modules/6.12.122-0-virt/kernel/test/hv_sock.ko": "module-hv_sock",
+		"sbin/mke2fs":            "mkfs-binary",
+		"usr/lib/libext2fs.so.2": "libext2fs",
 	} {
 		entry, ok := entries[name]
 		if !ok {
@@ -105,6 +110,39 @@ func TestBuildInitramfsIsValidCpioGzip(t *testing.T) {
 	}
 	if entries["init"].mode != 0100755 {
 		t.Fatalf("init mode = %#o", entries["init"].mode)
+	}
+	if entries["sbin/mke2fs"].mode != 0100755 {
+		t.Fatalf("mke2fs mode = %#o", entries["sbin/mke2fs"].mode)
+	}
+}
+
+func TestFetchAPKFilesResolvesSymlink(t *testing.T) {
+	var apk bytes.Buffer
+	gz := gzip.NewWriter(&apk)
+	archive := tar.NewWriter(gz)
+	if err := archive.WriteHeader(&tar.Header{Name: "usr/lib/libblkid.so.1", Typeflag: tar.TypeSymlink, Linkname: "libblkid.so.1.1.0", Mode: 0o777}); err != nil {
+		t.Fatal(err)
+	}
+	body := "blkid-bytes"
+	if err := archive.WriteHeader(&tar.Header{Name: "usr/lib/libblkid.so.1.1.0", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body)), ModTime: time.Unix(1, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	client := newTestHTTPClient(t, map[string][]byte{"http://example.test/pkg.apk": apk.Bytes()})
+	result := map[string]apkFile{}
+	if err := fetchAPKFiles(t.Context(), client, "http://example.test/pkg.apk", []string{"usr/lib/libblkid.so.1"}, result); err != nil {
+		t.Fatal(err)
+	}
+	if string(result["usr/lib/libblkid.so.1"].data) != body {
+		t.Fatalf("resolved file = %+v", result["usr/lib/libblkid.so.1"])
 	}
 }
 

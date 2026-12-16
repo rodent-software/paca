@@ -223,6 +223,14 @@ func parsePoolFill(args []string) (runtime.CreateOptions, string, int, string, e
 				return options, image, slots, homePath, err
 			}
 			options.MemoryMiB = value
+		case args[i] == "--rootfs":
+			value, err := next("--rootfs")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.RootfsMode = value
+		case strings.HasPrefix(args[i], "--rootfs="):
+			options.RootfsMode = strings.TrimPrefix(args[i], "--rootfs=")
 		case args[i] == "--boot-timeout":
 			value, err := next("--boot-timeout")
 			if err != nil {

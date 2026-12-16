@@ -214,8 +214,15 @@ func TestPoolProfileForLinuxRootfsImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("poolProfileFor Linux image: %v", err)
 	}
-	if profile.Image != "alpine" || profile.Fingerprint == "" || profile.Network != "none" {
+	if profile.Image != "alpine" || profile.Fingerprint == "" || profile.Network != "none" || profile.RootfsMode != "" {
 		t.Fatalf("profile = %+v", profile)
+	}
+	diskProfile, err := poolProfileFor(homeDir, "alpine", CreateOptions{RootfsMode: "disk"})
+	if err != nil {
+		t.Fatalf("poolProfileFor disk: %v", err)
+	}
+	if diskProfile.RootfsMode != "disk" || diskProfile.matches(PoolSlot{Profile: profile}) || profile.matches(PoolSlot{Profile: diskProfile}) {
+		t.Fatalf("rootfs modes must not match: memory=%+v disk=%+v", profile, diskProfile)
 	}
 	layer := filepath.Join(home.ImageDir(homeDir, "alpine"), image.RootfsLayersDirectory, "0000.tar.gz")
 	if err := os.WriteFile(layer, []byte("changed-layer"), 0o644); err != nil {

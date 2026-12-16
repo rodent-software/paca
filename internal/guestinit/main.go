@@ -403,24 +403,56 @@ func mountOverlay(lower string, scratch bool) (string, error) {
 }
 
 // mountScratchDisk mounts the per-run sparse ext4 disk that backs the overlay
-// upper layer. The device is created by devtmpfs after the virtio-blk driver
-// loads, so wait briefly for it.
+// upper layer. KVM exposes the disk as virtio-blk (/dev/vda); HCS attaches it
+// over Hyper-V SCSI (/dev/sda). The device is created by devtmpfs after the
+// driver loads, so wait briefly for it. A fresh HCS dynamic VHDX is unformatted,
+// so format it with the initramfs mke2fs when no ext4 superblock is present.
 func mountScratchDisk(target string) error {
-	const device = "/dev/vda"
+	var device string
 	deadline := time.Now().Add(10 * time.Second)
+	candidates := []string{"/dev/vda", "/dev/sda"}
 	for {
-		if _, err := os.Stat(device); err == nil {
+		for _, candidate := range candidates {
+			if _, err := os.Stat(candidate); err == nil {
+				device = candidate
+				break
+			}
+		}
+		if device != "" {
 			break
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("scratch disk %s did not appear", device)
+			return fmt.Errorf("scratch disk %s did not appear", strings.Join(candidates, " or "))
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if !hasExt4Superblock(device) {
+		cmd := exec.Command("/sbin/mke2fs", "-t", "ext4", "-F", "-q", "-O", "^has_journal", "-E", "lazy_itable_init=1", device)
+		cmd.Stdout = os.Stderr
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("format scratch disk %s: %w", device, err)
+		}
 	}
 	if err := unix.Mount(device, target, "ext4", unix.MS_NOATIME, ""); err != nil {
 		return fmt.Errorf("mount scratch disk %s: %w", device, err)
 	}
 	return nil
+}
+
+func hasExt4Superblock(device string) bool {
+	file, err := os.Open(device)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	// The ext4 superblock starts at byte 1024; its s_magic field at offset 56
+	// is 0xEF53.
+	var magic [2]byte
+	if _, err := file.ReadAt(magic[:], 1024+56); err != nil {
+		return false
+	}
+	return magic[0] == 0x53 && magic[1] == 0xEF
 }
 
 // bindPseudoFilesystems makes /dev, /proc and /sys available under a chroot.

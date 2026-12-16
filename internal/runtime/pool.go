@@ -40,6 +40,7 @@ type poolProfile struct {
 	Network     string `json:"network"`
 	CPU         int    `json:"cpu"`
 	MemoryMiB   int    `json:"memoryMiB"`
+	RootfsMode  string `json:"rootfsMode,omitempty"`
 }
 
 // PoolSlot is the durable record of one pre-booted guest.
@@ -183,9 +184,13 @@ func poolProfileFor(homeDir, imageName string, options CreateOptions) (poolProfi
 		memory = int(img.Config.MemorySize >> 20)
 	}
 	host := poolHostIdentity()
+	rootfsMode := ""
+	if options.RootfsMode == "disk" {
+		rootfsMode = "disk"
+	}
 	return poolProfile{
 		Image: imageName, Fingerprint: fingerprint, Host: host,
-		Network: network, CPU: cpu, MemoryMiB: memory,
+		Network: network, CPU: cpu, MemoryMiB: memory, RootfsMode: rootfsMode,
 	}, nil
 }
 
@@ -201,7 +206,8 @@ func (p poolProfile) matches(slot PoolSlot) bool {
 		slot.Profile.Host == p.Host &&
 		slot.Profile.Network == p.Network &&
 		slot.Profile.CPU == p.CPU &&
-		slot.Profile.MemoryMiB == p.MemoryMiB
+		slot.Profile.MemoryMiB == p.MemoryMiB &&
+		slot.Profile.RootfsMode == p.RootfsMode
 }
 
 func poolEligible(options CreateOptions) bool {
@@ -649,6 +655,9 @@ func startPoolFill(homeDir, imageName string, options CreateOptions, target int)
 	}
 	if options.MemoryMiB > 0 {
 		args = append(args, "--memory", strconv.Itoa(options.MemoryMiB))
+	}
+	if options.RootfsMode != "" {
+		args = append(args, "--rootfs", options.RootfsMode)
 	}
 	_ = poolStartDetached(executable, args, logFile)
 }

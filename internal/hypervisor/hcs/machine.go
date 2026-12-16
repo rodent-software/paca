@@ -152,6 +152,15 @@ func (m *machine) Start(ctx context.Context) error {
 				return fmt.Errorf("hcs: Plan9 share %s is not a directory", share.HostPath)
 			}
 		}
+		if m.spec.ScratchDiskPath != "" {
+			info, err := os.Stat(m.spec.ScratchDiskPath)
+			if err != nil {
+				return fmt.Errorf("hcs: scratch disk: %w", err)
+			}
+			if info.IsDir() {
+				return fmt.Errorf("hcs: scratch disk %s is a directory", m.spec.ScratchDiskPath)
+			}
+		}
 	} else if _, err := os.Stat(m.spec.DiskPath); err != nil {
 		return fmt.Errorf("hcs: disk: %w", err)
 	}
@@ -180,6 +189,7 @@ func (m *machine) Start(ctx context.Context) error {
 		InitramfsPath:    m.spec.InitramfsPath,
 		KernelCmdline:    m.spec.KernelCmdline,
 		SerialPipe:       serialPipe,
+		ScratchDiskPath:  m.spec.ScratchDiskPath,
 	}
 	opts.setDefaults()
 	if err := opts.validate(); err != nil {
@@ -276,14 +286,12 @@ func (m *machine) AgentConn(ctx context.Context, port uint32, timeout time.Durat
 	}
 	deadline := time.Now().Add(timeout)
 	if linux && !startedAt.IsZero() {
-		// The Linux hv_sock endpoint needs about a second after HCS start before
-		// a host dial succeeds; early dials stall and short retries do not help.
-		if wait := time.Second - time.Since(startedAt); wait > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(wait):
-			}
+		// Early hv_sock dials before the guest agent has bound its AF_VSOCK
+		// listener stall for ~30 s and do not recover cleanly with short
+		// retries. Wait for the agent's serial console "listening" line when
+		// available, with a bounded fallback when serial capture is absent.
+		if err := m.waitLinuxAgentListen(ctx, startedAt, 2*time.Second); err != nil {
+			return nil, err
 		}
 	}
 	var lastErr error
@@ -318,6 +326,33 @@ func (m *machine) AgentConn(ctx context.Context, port uint32, timeout time.Durat
 		case <-ctx.Done():
 			return nil, fmt.Errorf("guest agent did not answer: %w", lastErr)
 		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+func (m *machine) waitLinuxAgentListen(ctx context.Context, startedAt time.Time, fallback time.Duration) error {
+	deadline := startedAt.Add(fallback)
+	if m.spec.SerialLog == "" {
+		if wait := time.Until(deadline); wait > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+			}
+		}
+		return nil
+	}
+	for {
+		if data, err := os.ReadFile(m.spec.SerialLog); err == nil && strings.Contains(string(data), "paca-agent: listening on") {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }

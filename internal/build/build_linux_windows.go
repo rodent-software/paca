@@ -9,16 +9,20 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows"
 
 	"rodent.software/paca/artifact"
+	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/run"
 	pacaRuntime "rodent.software/paca/internal/runtime"
 	"rodent.software/paca/pacafile"
 )
@@ -49,9 +53,6 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
-	}
-	if cacheEnabled {
-		fmt.Fprintln(log, "paca: step caching is disabled for Linux builds on Windows")
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	baseName, err := ensureLinuxBaseImageWindows(ctx, store, baseManifest, homeDir, log)
@@ -84,6 +85,32 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	if network == "" {
 		network = "none"
 	}
+	cacheShares := make([]run.Share, 0, len(plan.File.Build.Caches))
+	for _, item := range plan.File.Build.Caches {
+		cacheDir := filepath.Join(homeDir, "cache", "build", item.ID)
+		if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+			return err
+		}
+		cacheShares = append(cacheShares, run.Share{
+			HostPath:   cacheDir,
+			Tag:        "paca-cache-" + item.ID,
+			MountPoint: item.Target,
+		})
+	}
+
+	var index cache.Store
+	var stepCache cache.StepCache
+	var snapshotter linuxWindowsRootfsSnapshotter
+	if cacheEnabled {
+		storeIndex, err := cache.NewLocalStore(filepath.Join(homeDir, "cache", "build", "index"))
+		if err != nil {
+			return err
+		}
+		index = storeIndex
+		snapshotter = linuxWindowsRootfsSnapshotter{homeDir: homeDir, store: store, log: log}
+		stepCache = cache.StepCache{Store: index, Snapshots: snapshotter}
+	}
+
 	runName := "build-" + suffix
 	committedName := "build-committed-" + suffix
 	finished := make(chan struct{})
@@ -96,20 +123,98 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		}
 	}()
 	defer close(finished)
-	if _, err := pacaRuntime.Create(homeDir, baseName, pacaRuntime.CreateOptions{
-		Name:       runName,
-		Network:    network,
-		RootfsMode: "copy",
-		CPUCount:   plan.File.Resources.CPU,
-		MemoryMiB:  memory,
-	}); err != nil {
-		return err
-	}
 	defer func() { _ = pacaRuntime.Remove(homeDir, runName, true) }()
 
+	startRun := func(imageName string) error {
+		_, err := pacaRuntime.Create(homeDir, imageName, pacaRuntime.CreateOptions{
+			Name:       runName,
+			Network:    network,
+			RootfsMode: "copy",
+			CPUCount:   plan.File.Resources.CPU,
+			MemoryMiB:  memory,
+			Shares:     cacheShares,
+		})
+		return err
+	}
+	activeRun := false
+	discardRun := func() error {
+		if !activeRun {
+			return nil
+		}
+		if err := pacaRuntime.Remove(homeDir, runName, true); err != nil {
+			return err
+		}
+		activeRun = false
+		return nil
+	}
+	imageForNextRun := baseName
+	tempImages := []string{}
+	materializeSnapshot := func(digest artifact.Digest) (string, error) {
+		name := fmt.Sprintf(".paca-cache-restore-%s-%d", suffix, len(tempImages))
+		dir := home.ImageDir(homeDir, name)
+		if err := snapshotter.Restore(ctx, digest, dir); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", err
+		}
+		tempImages = append(tempImages, name)
+		return name, nil
+	}
+	defer func() {
+		for _, name := range tempImages {
+			_ = os.RemoveAll(home.ImageDir(homeDir, name))
+		}
+	}()
+
+	parent := baseManifest.Digest
+	dirty := false
 	for index, step := range plan.File.Build.Steps {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("build cancelled: %w", err)
+		}
+		cacheable := cacheEnabled && step.Cache && len(step.Secrets) == 0 && len(step.Caches) == 0
+		if cacheEnabled && step.Cache && !cacheable {
+			fmt.Fprintf(log, "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
+		}
+		if cacheable && dirty {
+			if !activeRun {
+				dirty = false
+			} else if digest, err := snapshotter.Snapshot(ctx, home.RunDir(homeDir, runName)); err != nil {
+				fmt.Fprintf(log, "paca: step %d: cannot snapshot before cache lookup: %v\n", index, err)
+			} else {
+				parent = digest
+				dirty = false
+			}
+		}
+		key, keyErr := linuxWindowsStepKey(parent, step, plan, secretSources)
+		if keyErr != nil {
+			cacheable = false
+			fmt.Fprintf(log, "paca: step %d: cache key: %v\n", index, keyErr)
+		}
+		if cacheable {
+			entry, hit, err := stepCache.Lookup(ctx, key)
+			if err != nil {
+				fmt.Fprintf(log, "paca: step %d: cache lookup: %v\n", index, err)
+			} else if hit {
+				name, restoreErr := materializeSnapshot(entry.Snapshot)
+				if restoreErr != nil {
+					fmt.Fprintf(log, "paca: step %d: cache restore: %v\n", index, restoreErr)
+				} else {
+					if err := discardRun(); err != nil {
+						return err
+					}
+					imageForNextRun = name
+					parent = entry.Snapshot
+					dirty = false
+					fmt.Fprintf(log, "paca: step %d: cache hit %s\n", index, entry.Snapshot)
+					continue
+				}
+			}
+		}
+		if !activeRun {
+			if err := startRun(imageForNextRun); err != nil {
+				return err
+			}
+			activeRun = true
 		}
 		cleanup, err := stageSecrets(homeDir, runName, step.Secrets, secretTargets, secretSources, log)
 		if err != nil {
@@ -124,17 +229,54 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		if stepErr != nil {
 			return stepErr
 		}
+		if cacheable {
+			if err := execInBuild(homeDir, runName, []string{"/bin/sync"}, 30*time.Second, log); err != nil {
+				fmt.Fprintf(log, "paca: step %d: sync before cache save: %v\n", index, err)
+				dirty = true
+			} else if entry, err := stepCache.Save(ctx, key, home.RunDir(homeDir, runName), nil); err != nil {
+				fmt.Fprintf(log, "paca: step %d: cache save: %v\n", index, err)
+				dirty = true
+			} else {
+				parent = entry.Snapshot
+				dirty = false
+				fmt.Fprintf(log, "paca: step %d: cached %s\n", index, entry.Snapshot)
+			}
+		} else {
+			dirty = true
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("build cancelled: %w", err)
 	}
-	if err := pacaRuntime.Commit(homeDir, runName, committedName, true); err != nil {
-		return err
-	}
-	defer os.RemoveAll(home.ImageDir(homeDir, committedName))
-	built, err := image.Load(home.ImageDir(homeDir, committedName))
-	if err != nil {
-		return fmt.Errorf("load committed image: %w", err)
+
+	var built image.Image
+	if activeRun {
+		if err := pacaRuntime.Commit(homeDir, runName, committedName, true); err != nil {
+			return err
+		}
+		defer os.RemoveAll(home.ImageDir(homeDir, committedName))
+		built, err = image.Load(home.ImageDir(homeDir, committedName))
+		if err != nil {
+			return fmt.Errorf("load committed image: %w", err)
+		}
+	} else if imageForNextRun != baseName {
+		built, err = image.Load(home.ImageDir(homeDir, imageForNextRun))
+		if err != nil {
+			return fmt.Errorf("load cached image: %w", err)
+		}
+	} else {
+		if err := startRun(imageForNextRun); err != nil {
+			return err
+		}
+		activeRun = true
+		if err := pacaRuntime.Commit(homeDir, runName, committedName, true); err != nil {
+			return err
+		}
+		defer os.RemoveAll(home.ImageDir(homeDir, committedName))
+		built, err = image.Load(home.ImageDir(homeDir, committedName))
+		if err != nil {
+			return fmt.Errorf("load committed image: %w", err)
+		}
 	}
 	out, err := artifact.ParseReference(plan.Target)
 	if err != nil {
@@ -193,8 +335,44 @@ func validateLinuxBuildWindows(plan pacafile.Plan, secretSources map[string]stri
 	if plan.File.Build.VTPM {
 		return errors.New("build.vtpm is only supported for Windows guests")
 	}
-	if len(plan.File.Build.Caches) > 0 {
-		return errors.New("build.caches are not supported by the Linux builder on Windows yet")
+	seenCaches := map[string]bool{}
+	seenTargets := map[string]bool{}
+	for _, declared := range plan.File.Build.Caches {
+		if declared.ID == "" {
+			return errors.New("build.caches entries need an id")
+		}
+		for _, r := range declared.ID {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-') {
+				return fmt.Errorf("cache id %q must contain only letters, digits, '.', '_' or '-'", declared.ID)
+			}
+		}
+		idKey := strings.ToLower(declared.ID)
+		if seenCaches[idKey] {
+			return fmt.Errorf("duplicate cache id %q", declared.ID)
+		}
+		seenCaches[idKey] = true
+		target := declared.Target
+		if !strings.HasPrefix(target, "/") {
+			return fmt.Errorf("cache %q target must be an absolute Linux path: %s", declared.ID, target)
+		}
+		for _, segment := range strings.Split(target, "/") {
+			if segment == ".." {
+				return fmt.Errorf("cache %q target must not contain '..': %s", declared.ID, target)
+			}
+		}
+		cleaned := path.Clean(target)
+		if cleaned == "/" || cleaned == "." || cleaned == ".." {
+			return fmt.Errorf("cache %q target is not allowed: %s", declared.ID, target)
+		}
+		for _, reserved := range []string{"/proc", "/sys", "/dev", "/run"} {
+			if cleaned == reserved || strings.HasPrefix(cleaned, reserved+"/") {
+				return fmt.Errorf("cache %q target %s is reserved", declared.ID, cleaned)
+			}
+		}
+		if seenTargets[cleaned] {
+			return fmt.Errorf("duplicate cache target %s", cleaned)
+		}
+		seenTargets[cleaned] = true
 	}
 	targets := map[string]string{}
 	for _, secret := range plan.File.Build.Secrets {
@@ -226,6 +404,105 @@ func validateLinuxBuildWindows(plan pacafile.Plan, secretSources map[string]stri
 		}
 	}
 	return nil
+}
+
+type linuxWindowsRootfsSnapshotter struct {
+	homeDir string
+	store   artifact.Store
+	log     io.Writer
+}
+
+// Snapshot exports the running guest rootfs as a normalized streamed rootfs
+// image and stores it in the local artifact store. The run keeps running so a
+// cache save does not interrupt the build.
+func (s linuxWindowsRootfsSnapshotter) Snapshot(ctx context.Context, runDir string) (artifact.Digest, error) {
+	runName := filepath.Base(runDir)
+	runImage, err := image.Load(runDir)
+	if err != nil {
+		return "", fmt.Errorf("load run image: %w", err)
+	}
+	rawDir, err := os.MkdirTemp(s.homeDir, ".cache-snapshot-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(rawDir)
+	rawPath := filepath.Join(rawDir, "rootfs.tar")
+	if err := pacaRuntime.ExportLinuxRootfsTar(s.homeDir, runName, rawPath); err != nil {
+		return "", err
+	}
+	tempName := fmt.Sprintf(".paca-cache-snap-%d", time.Now().UnixNano())
+	imported, err := image.Import(s.homeDir, image.ImportOptions{
+		Name:      tempName,
+		OS:        runImage.Config.OS,
+		Arch:      runImage.Config.Arch,
+		Boot:      "rootfs",
+		CPUCount:  runImage.Config.CPUCount,
+		MemoryMiB: int(runImage.Config.MemorySize >> 20),
+		RootfsTar: rawPath,
+		Force:     true,
+	})
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(imported.Dir)
+	for _, name := range []string{"config.json", "agent.json"} {
+		data, readErr := os.ReadFile(filepath.Join(runDir, name))
+		if readErr != nil {
+			continue
+		}
+		if writeErr := os.WriteFile(filepath.Join(imported.Dir, name), data, 0o644); writeErr != nil {
+			return "", writeErr
+		}
+	}
+	snapshotImage, err := image.Load(imported.Dir)
+	if err != nil {
+		return "", err
+	}
+	digest, err := image.SaveWithOptions(ctx, snapshotImage, artifact.Reference{Scheme: "paca", Name: "cache/rootfs"}, s.store, image.SaveOptions{
+		Annotations: map[string]string{"org.paca.cache.kind": "rootfs-full"},
+		Log:         func(message string) { fmt.Fprintln(s.log, message) },
+	})
+	if err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
+// Restore materializes a cached rootfs snapshot as a streamed local image
+// directory that a new HCS Linux run can boot from.
+func (s linuxWindowsRootfsSnapshotter) Restore(ctx context.Context, snapshot artifact.Digest, directory string) error {
+	manifest, err := s.store.GetManifest(ctx, snapshot)
+	if err != nil {
+		return err
+	}
+	_, err = image.MaterializeStreamed(ctx, manifest, filepath.Base(directory), directory, true, s.store, nil)
+	return err
+}
+
+func linuxWindowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan, secretSources map[string]string) (cache.Key, error) {
+	normalized, err := normalizeBuildStep(plan, step)
+	if err != nil {
+		return cache.Key{}, err
+	}
+	stepDigest, err := cache.DigestJSON(normalized)
+	if err != nil {
+		return cache.Key{}, err
+	}
+	inputs, err := stepInputs(plan, step, secretSources)
+	if err != nil {
+		return cache.Key{}, err
+	}
+	arch := plan.Platform.Arch
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	return cache.Key{
+		Parent:   parent,
+		Step:     stepDigest,
+		Platform: "linux/" + arch,
+		Builder:  windowsHCSLinuxBuilderVersion,
+		Inputs:   inputs,
+	}, nil
 }
 
 func ensureLinuxBaseImageWindows(ctx context.Context, store artifact.Store, manifest artifact.Manifest, homeDir string, log io.Writer) (string, error) {

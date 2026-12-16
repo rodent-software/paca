@@ -108,9 +108,9 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
   rootfs layers; macOS stores host-local APFS clones of the guest disk and
   NVRAM; Windows stores host-local paused HCS saved state plus a differencing
   VHDX chain. Steps with secrets or cache mounts are not cached. On Windows,
-  Linux builds disable step caching and log that clearly; `build.caches` are
-  not supported for Linux guests on Windows yet, and `build.network` must be
-  `none`. It is not valid on `reboot`.
+  Linux builds store normalized streamed rootfs layer snapshots in the local
+  artifact store and support `build.caches` directories as Plan9 shares;
+  `build.network` must be `none`. It is not valid on `reboot`.
 - `build.vtpm: true` is Windows-only. It boots the Windows builder guest with
   an ephemeral HCS vTPM and Secure Boot and records `"vtpm": true` in the
   output image config. Step caching is disabled and logged for vTPM builds.
@@ -166,8 +166,11 @@ runs the steps through the HvSocket agent, flattens the committed disk, and
 saves the Paca VHDX artifact. On Windows, a Linux plan runs in an HCS Linux
 guest: rootfs layers stay as gzip tar files on the host, are extracted into
 guest tmpfs, steps run through the product AF_VSOCK agent, and the committed
-rootfs is normalized and streamed back as a normal Paca rootfs-layer artifact;
-see [windows.md](windows.md) for Linux asset installation, base-image
+rootfs is normalized and streamed back as a normal Paca rootfs-layer artifact.
+`cache: true` snapshots are exported from the running guest as normalized
+streamed rootfs layers in the local artifact store; `build.caches` host
+directories are mounted into the guest as Plan9 shares and excluded from the
+output. See [windows.md](windows.md) for Linux asset installation, base-image
 preparation, supported step semantics and current limits.
 
 Build secrets use `--secret id=env:VAR` or `--secret id=file:/path`. They are
@@ -183,10 +186,12 @@ the paused HCS saved state (`state.vmrs`) and differencing `disk.vhdx` under
 the builder restores the saved state instead of booting Windows on a hit.
 Declared caches are copied in/out of the Windows guest through the agent. Linux
 rootfs output layers normalize file timestamps, so an unchanged build produces
-a stable artifact digest. For Linux guests on Windows, caching is disabled
-(logged), `build.caches` is rejected, and only `build.network: none` is
-accepted; runtime networking for Linux guests on Windows now supports
-`--network nat` and `--share`, but `build.network` remains `none`.
+a stable artifact digest. For Linux guests on Windows, step cache snapshots are
+stored as streamed rootfs layer artifacts in the local artifact store, commit
+and cache exports sort paths so restored snapshots stay deterministic,
+`build.caches` is supported as Plan9 shares, and `build.network` must still be
+`none`; runtime networking for Linux guests on Windows supports `--network
+nat` and `--share`.
 
 ## Publishing
 
@@ -231,18 +236,23 @@ to an explicit file copy and logs it. The guest is shut down cleanly before
 cloning and booted again afterwards, so a cached step cannot preserve
 in-memory guest processes.
 
-On Windows a snapshot is a host-local directory containing `state.vmrs` (HCS
-`SaveType: ToFile` saved memory/device state), `disk.vhdx` (the differencing
-VHDX at save time) and `build-snapshot.json`. Snapshot IDs are synthetic local
-IDs; the record also stores the parent key, base digest, host/image
-fingerprint, CPU/memory profile and the ordered VHDX chain. A restore creates a
-fresh child VHDX parented to the saved snapshot disk and starts HCS with
-`RestoreState.SaveStateFilePath`. Windows cache snapshots require
-`build.network: none` and have no network adapters, shares or vTPM; vTPM builds
-(`build.vtpm: true` or a vTPM-default base image) disable step caching and log
-`paca: step caching is disabled for vTPM builds`. Corrupt, missing or
-mismatched snapshot records/files/ancestors are treated as cache misses;
-`paca gc` cleans dead staging, stale index entries and unreferenced snapshots.
+On Windows a snapshot for a Windows guest is a host-local directory containing
+`state.vmrs` (HCS `SaveType: ToFile` saved memory/device state), `disk.vhdx`
+(the differencing VHDX at save time) and `build-snapshot.json`. Snapshot IDs
+are synthetic local IDs; the record also stores the parent key, base digest,
+host/image fingerprint, CPU/memory profile and the ordered VHDX chain. A
+restore creates a fresh child VHDX parented to the saved snapshot disk and
+starts HCS with `RestoreState.SaveStateFilePath`. Windows cache snapshots
+require `build.network: none` and have no network adapters, shares or vTPM;
+vTPM builds (`build.vtpm: true` or a vTPM-default base image) disable step
+caching and log `paca: step caching is disabled for vTPM builds`. Corrupt,
+missing or mismatched snapshot records/files/ancestors are treated as cache
+misses; `paca gc` cleans dead staging, stale index entries and unreferenced
+snapshots. For Linux guests on Windows a snapshot is a normalized streamed
+rootfs layer artifact (`org.paca.cache.kind: rootfs-full`) stored in the local
+artifact store, with the same cache index under `<home>/cache/build/index`;
+restores materialize the layer into a hidden local image for the next HCS
+Linux run, and missing or corrupt manifests are treated as cache misses.
 
 The key covers:
 
