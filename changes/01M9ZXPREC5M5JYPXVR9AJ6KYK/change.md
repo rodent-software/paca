@@ -1,6 +1,6 @@
 ---
 title: "image: chunk Linux rootfs layers with content-defined chunking"
-state: open
+state: merged
 author: keenan
 base: main
 head: 08aaca0d5fa499369f23f8cae6d5c6f45f484793
@@ -8,6 +8,10 @@ head_ref: rootfs-cdc-chunks
 closes:
   - 01M9ZXP843YZN9VQDF5ANRC8Z4
 created: 2026-12-16T17:16:53Z
+merged_base: cd8487b995b615e8569c40bdcb132f2a65cbfb93
+merged_head: 08aaca0d5fa499369f23f8cae6d5c6f45f484793
+merged_by: keenan
+merged_at: 2026-12-16T17:49:00Z
 ---
 ## Summary
 

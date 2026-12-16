@@ -1,6 +1,6 @@
 ---
 title: "Content-defined chunking for Linux rootfs artifacts"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T17:16:36Z
 ---
