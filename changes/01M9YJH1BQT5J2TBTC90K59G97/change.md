@@ -2,7 +2,7 @@
 title: "agent: share process and vsock implementations"
 state: open
 author: keenan
-base: linux-guest-shared
+base: main
 head: 35aa59c2d6634464b7b8e0b21bb5672fdffc7501
 head_ref: agent-dedup
 created: 2026-12-16T04:42:17Z
