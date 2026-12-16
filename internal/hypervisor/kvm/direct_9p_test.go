@@ -6,7 +6,10 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func p9TestRequest(typ uint8, tag uint16, payload []byte) []byte {
@@ -283,5 +286,155 @@ func TestP9ServerConfinesSymlinks(t *testing.T) {
 		if typ != p9Rlerror {
 			t.Fatalf("symlink %s opened: type %d body %x", name, typ, body)
 		}
+	}
+}
+
+func TestP9ServerXattrs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Skip only when the host filesystem cannot store user xattrs (for
+	// example a minimal tmpfs without CONFIG_TMPFS_XATTR).
+	if err := unix.Lsetxattr(path, "user.paca.probe", []byte("x"), 0); err != nil {
+		if err == unix.ENOTSUP || err == unix.EOPNOTSUPP {
+			t.Skipf("host filesystem does not support user xattrs: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if err := unix.Lremovexattr(path, "user.paca.probe"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newP9Server(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ver := append(p9Put32(nil, 64<<10), p9TestStr("9P2000.L")...)
+	p9TestOK(t, s, p9Tversion, p9NoTag, ver, p9Rversion)
+	attach := p9Put32(nil, 1)
+	attach = p9Put32(attach, p9NoFID)
+	attach = append(attach, p9TestStr("")...)
+	attach = append(attach, p9TestStr("")...)
+	attach = p9Put32(attach, 0)
+	p9TestOK(t, s, p9Tattach, 1, attach, p9Rattach)
+	walkFile := func(tag uint16, newID uint32) {
+		t.Helper()
+		walk := p9Put32(nil, 1)
+		walk = p9Put32(walk, newID)
+		walk = p9Put16(walk, 1)
+		walk = append(walk, p9TestStr("file")...)
+		p9TestOK(t, s, p9Twalk, tag, walk, p9Rwalk)
+	}
+	// Create an xattr via Txattrcreate + Twrite + Tclunk.
+	walkFile(2, 2)
+	create := p9Put32(nil, 2)
+	create = append(create, p9TestStr("user.paca")...)
+	create = p9Put64(create, uint64(len("value")))
+	create = p9Put32(create, 0)
+	p9TestOK(t, s, p9Txattrcreat, 3, create, p9Rxattrcreat)
+	write := p9Put32(nil, 2)
+	write = p9Put64(write, 0)
+	write = p9Put32(write, uint32(len("value")))
+	write = append(write, []byte("value")...)
+	body := p9TestOK(t, s, p9Twrite, 4, write, p9Rwrite)
+	if got := binary.LittleEndian.Uint32(body); got != uint32(len("value")) {
+		t.Fatalf("xattr write count = %d", got)
+	}
+	p9TestOK(t, s, p9Tclunk, 5, p9Put32(nil, 2), p9Rclunk)
+	got, err := unix.Lgetxattr(path, "user.paca", nil)
+	if err != nil || got != len("value") {
+		t.Fatalf("host xattr size = %d, %v", got, err)
+	}
+
+	// Read it back through Txattrwalk/Tread.
+	walkFile(6, 3)
+	xwalk := p9Put32(nil, 3)
+	xwalk = p9Put32(xwalk, 4)
+	xwalk = append(xwalk, p9TestStr("user.paca")...)
+	body = p9TestOK(t, s, p9Txattrwalk, 7, xwalk, p9Rxattrwalk)
+	if got := binary.LittleEndian.Uint64(body); got != uint64(len("value")) {
+		t.Fatalf("xattrwalk size = %d", got)
+	}
+	read := p9Put32(nil, 4)
+	read = p9Put64(read, 0)
+	read = p9Put32(read, 64)
+	body = p9TestOK(t, s, p9Tread, 8, read, p9Rread)
+	if n := binary.LittleEndian.Uint32(body[:4]); string(body[4:4+n]) != "value" {
+		t.Fatalf("xattr read = %q", body[4:4+n])
+	}
+	p9TestOK(t, s, p9Tclunk, 9, p9Put32(nil, 4), p9Rclunk)
+
+	// List xattrs.
+	walkFile(10, 5)
+	xwalk = p9Put32(nil, 5)
+	xwalk = p9Put32(xwalk, 6)
+	xwalk = append(xwalk, p9TestStr("")...)
+	body = p9TestOK(t, s, p9Txattrwalk, 11, xwalk, p9Rxattrwalk)
+	listSize := binary.LittleEndian.Uint64(body)
+	read = p9Put32(nil, 6)
+	read = p9Put64(read, 0)
+	read = p9Put32(read, uint32(listSize))
+	body = p9TestOK(t, s, p9Tread, 12, read, p9Rread)
+	if n := binary.LittleEndian.Uint32(body[:4]); !strings.Contains(string(body[4:4+n]), "user.paca\x00") {
+		t.Fatalf("xattr list = %q", body[4:4+n])
+	}
+	p9TestOK(t, s, p9Tclunk, 13, p9Put32(nil, 6), p9Rclunk)
+	p9TestOK(t, s, p9Tclunk, 14, p9Put32(nil, 5), p9Rclunk)
+
+	// XATTR_CREATE on an existing attribute reports EEXIST on clunk.
+	walkFile(15, 7)
+	create = p9Put32(nil, 7)
+	create = append(create, p9TestStr("user.paca")...)
+	create = p9Put64(create, 1)
+	create = p9Put32(create, unix.XATTR_CREATE)
+	p9TestOK(t, s, p9Txattrcreat, 16, create, p9Rxattrcreat)
+	write = p9Put32(nil, 7)
+	write = p9Put64(write, 0)
+	write = p9Put32(write, 1)
+	write = append(write, 'x')
+	p9TestOK(t, s, p9Twrite, 17, write, p9Rwrite)
+	typ, rbody := p9TestCall(t, s, p9Tclunk, 18, p9Put32(nil, 7))
+	if typ != p9Rlerror || binary.LittleEndian.Uint32(rbody) != uint32(unix.EEXIST) {
+		t.Fatalf("XATTR_CREATE existing = type %d body %x", typ, rbody)
+	}
+
+	// A zero-sized xattrcreate removes the attribute.
+	walkFile(19, 8)
+	create = p9Put32(nil, 8)
+	create = append(create, p9TestStr("user.paca")...)
+	create = p9Put64(create, 0)
+	create = p9Put32(create, 0)
+	p9TestOK(t, s, p9Txattrcreat, 20, create, p9Rxattrcreat)
+	p9TestOK(t, s, p9Tclunk, 21, p9Put32(nil, 8), p9Rclunk)
+	if sz, err := unix.Lgetxattr(path, "user.paca", nil); err != unix.ENODATA {
+		t.Fatalf("xattr after remove = size %d, err %v", sz, err)
+	}
+
+	// Read-only servers reject xattr creation.
+	roDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(roDir, "file"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := newP9Server(roDir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	p9TestOK(t, ro, p9Tversion, p9NoTag, ver, p9Rversion)
+	p9TestOK(t, ro, p9Tattach, 1, attach, p9Rattach)
+	walk := p9Put32(nil, 1)
+	walk = p9Put32(walk, 2)
+	walk = p9Put16(walk, 1)
+	walk = append(walk, p9TestStr("file")...)
+	p9TestOK(t, ro, p9Twalk, 2, walk, p9Rwalk)
+	create = p9Put32(nil, 2)
+	create = append(create, p9TestStr("user.paca")...)
+	create = p9Put64(create, 1)
+	create = p9Put32(create, 0)
+	typ, rbody = p9TestCall(t, ro, p9Txattrcreat, 3, create)
+	if typ != p9Rlerror || binary.LittleEndian.Uint32(rbody) != uint32(unix.EROFS) {
+		t.Fatalf("read-only xattr create = type %d body %x", typ, rbody)
 	}
 }

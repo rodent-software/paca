@@ -148,13 +148,21 @@ type p9QID struct {
 	Path    uint64
 }
 
+type p9XattrCreate struct {
+	name  string
+	size  uint64
+	flags uint32
+	data  []byte
+}
+
 type p9Fid struct {
 	path   string // slash-separated path relative to the share root, "" = root
 	fd     int
 	opened bool
 	flags  uint32
 
-	xattrData []byte // set for a fid produced by Txattrwalk
+	xattrData   []byte         // set for a fid produced by Txattrwalk
+	xattrCreate *p9XattrCreate // set for a fid produced by Txattrcreate
 }
 
 type p9Server struct {
@@ -470,6 +478,125 @@ func (s *p9Server) isDirPath(path string) (bool, error) {
 	return p9IsDir(st), nil
 }
 
+// xattrProcPath returns a /proc/self/fd path rooted at an already-confined
+// parent directory so L*xattr calls operate on the final component without
+// allowing path resolution to escape the share.
+func (s *p9Server) xattrProcPath(path string) (string, func(), error) {
+	if path == "" {
+		return fmt.Sprintf("/proc/self/fd/%d/.", s.rootFD), func() {}, nil
+	}
+	parent, name, err := s.openParent(path)
+	if err != nil {
+		return "", nil, err
+	}
+	return fmt.Sprintf("/proc/self/fd/%d/%s", parent, name), func() { _ = unix.Close(parent) }, nil
+}
+
+func (s *p9Server) xattrwalk(d *p9Decoder) ([]byte, uint8, error) {
+	id := d.u32()
+	newID := d.u32()
+	name := d.str()
+	if d.bad || newID == p9NoFID || strings.ContainsRune(name, 0) {
+		return nil, 0, unix.EINVAL
+	}
+	old, err := s.fid(id)
+	if err != nil {
+		return nil, 0, err
+	}
+	if old.opened || len(old.xattrData) > 0 || old.xattrCreate != nil {
+		return nil, 0, unix.EINVAL
+	}
+	if _, exists := s.fids[newID]; exists {
+		return nil, 0, unix.EBUSY
+	}
+	path, cleanup, err := s.xattrProcPath(old.path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer cleanup()
+	var data []byte
+	if name == "" {
+		size, err := unix.Llistxattr(path, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		data = []byte{}
+		if size > 0 {
+			data = make([]byte, size)
+			n, err := unix.Llistxattr(path, data)
+			if err != nil {
+				return nil, 0, err
+			}
+			data = data[:n]
+		}
+	} else {
+		size, err := unix.Lgetxattr(path, name, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		data = []byte{}
+		if size > 0 {
+			data = make([]byte, size)
+			n, err := unix.Lgetxattr(path, name, data)
+			if err != nil {
+				return nil, 0, err
+			}
+			data = data[:n]
+		}
+	}
+	s.fids[newID] = &p9Fid{path: old.path, fd: -1, xattrData: data}
+	return p9Put64(nil, uint64(len(data))), p9Rxattrwalk, nil
+}
+
+func (s *p9Server) xattrcreat(d *p9Decoder) ([]byte, uint8, error) {
+	id := d.u32()
+	name := d.str()
+	size := d.u64()
+	flags := d.u32()
+	if d.bad || name == "" || strings.ContainsRune(name, 0) {
+		return nil, 0, unix.EINVAL
+	}
+	if s.readOnly {
+		return nil, 0, unix.EROFS
+	}
+	if size > 1<<20 {
+		return nil, 0, unix.E2BIG
+	}
+	if flags&^uint32(unix.XATTR_CREATE|unix.XATTR_REPLACE) != 0 {
+		return nil, 0, unix.EINVAL
+	}
+	fid, err := s.fid(id)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(fid.xattrData) > 0 || fid.xattrCreate != nil {
+		return nil, 0, unix.EINVAL
+	}
+	fid.xattrCreate = &p9XattrCreate{
+		name:  name,
+		size:  size,
+		flags: flags,
+		data:  make([]byte, size),
+	}
+	return nil, p9Rxattrcreat, nil
+}
+
+func (s *p9Server) commitXattr(fid *p9Fid) error {
+	x := fid.xattrCreate
+	if x == nil {
+		return nil
+	}
+	path, cleanup, err := s.xattrProcPath(fid.path)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if x.size == 0 {
+		return unix.Lremovexattr(path, x.name)
+	}
+	return unix.Lsetxattr(path, x.name, x.data, int(x.flags))
+}
+
 // Handle processes one complete 9P request message and returns a complete
 // response message. maxReply is the number of bytes available in the guest's
 // reply buffer.
@@ -590,8 +717,10 @@ func (s *p9Server) dispatchLocked(typ uint8, d *p9Decoder, maxReply int) ([]byte
 		payload = p9Put32(payload, 0)
 		payload = p9PutString(payload, "")
 		return payload, p9Rgetlock, nil
-	case p9Txattrwalk, p9Txattrcreat:
-		return nil, 0, unix.EOPNOTSUPP
+	case p9Txattrwalk:
+		return s.xattrwalk(d)
+	case p9Txattrcreat:
+		return s.xattrcreat(d)
 	case p9Tcreate, p9Topen, p9Tstat, p9Twstat, p9Terror:
 		return nil, 0, unix.ENOSYS
 	default:
@@ -666,7 +795,7 @@ func (s *p9Server) walk(d *p9Decoder) ([]byte, uint8, error) {
 	if _, exists := s.fids[newID]; exists {
 		return nil, 0, unix.EBUSY
 	}
-	if old.opened || len(old.xattrData) > 0 {
+	if old.opened || len(old.xattrData) > 0 || old.xattrCreate != nil {
 		return nil, 0, unix.EINVAL
 	}
 	path := old.path
@@ -777,7 +906,7 @@ func (s *p9Server) lopen(d *p9Decoder) ([]byte, uint8, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	if fid.opened {
+	if fid.opened || len(fid.xattrData) > 0 || fid.xattrCreate != nil {
 		return nil, 0, unix.EINVAL
 	}
 	hostFlags, err := s.openFlags(flags)
@@ -830,7 +959,7 @@ func (s *p9Server) lcreate(d *p9Decoder) ([]byte, uint8, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	if fid.opened {
+	if fid.opened || len(fid.xattrData) > 0 || fid.xattrCreate != nil {
 		return nil, 0, unix.EINVAL
 	}
 	isDir, err := s.isDirPath(fid.path)
@@ -954,6 +1083,15 @@ func (s *p9Server) write(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
+	if fid.xattrCreate != nil {
+		x := fid.xattrCreate
+		end := offset + uint64(len(data))
+		if end < offset || end > x.size || end > uint64(len(x.data)) {
+			return nil, 0, unix.EINVAL
+		}
+		copy(x.data[offset:end], data)
+		return p9Put32(nil, uint32(len(data))), p9Rwrite, nil
+	}
 	if !fid.opened {
 		return nil, 0, unix.EBADF
 	}
@@ -975,8 +1113,16 @@ func (s *p9Server) clunk(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
+	fid, err := s.fid(id)
+	if err != nil {
+		return nil, 0, err
+	}
+	commitErr := s.commitXattr(fid)
 	if err := s.dropFid(id); err != nil {
 		return nil, 0, err
+	}
+	if commitErr != nil {
+		return nil, 0, commitErr
 	}
 	return nil, p9Rclunk, nil
 }

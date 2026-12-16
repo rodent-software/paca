@@ -599,7 +599,7 @@ func (d *vsockDevice) writeSlotLocked(slot *rxSlot, packet []byte) bool {
 	return len(remaining) == 0
 }
 
-func (d *vsockDevice) waitRxSlot(ctx context.Context) (*rxSlot, error) {
+func (d *vsockDevice) waitRxSlot(ctx context.Context, done <-chan struct{}) (*rxSlot, error) {
 	for {
 		d.mu.Lock()
 		if d.closed {
@@ -632,6 +632,8 @@ func (d *vsockDevice) waitRxSlot(ctx context.Context) (*rxSlot, error) {
 			return nil, ctx.Err()
 		case <-d.closeCh:
 			return nil, net.ErrClosed
+		case <-done:
+			return nil, net.ErrClosed
 		}
 	}
 }
@@ -645,6 +647,9 @@ func (d *vsockDevice) completeRx(slot *rxSlot, hdr vsockHeader, payload []byte) 
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closed {
+		return net.ErrClosed
+	}
 	if !d.writeSlotLocked(slot, packet) {
 		d.addUsedLocked(virtioQueueRx, slot.head, 0)
 		return errors.New("RX descriptor outside guest RAM")
@@ -662,7 +667,7 @@ func (d *vsockDevice) discardRxSlot(slot *rxSlot) {
 func (d *vsockDevice) sendControl(ctx context.Context, hdr vsockHeader, payload []byte) error {
 	want := int(hdr.Len) + vsockHeaderSz
 	for {
-		slot, err := d.waitRxSlot(ctx)
+		slot, err := d.waitRxSlot(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -698,10 +703,13 @@ type vsockConn struct {
 	guestCID      uint64
 	localBufAlloc uint32
 
+	writeMu sync.Mutex
+
 	mu              sync.Mutex
 	recvBuf         bytes.Buffer
 	recvWait        chan struct{}
 	writeWait       chan struct{}
+	closeCh         chan struct{}
 	closed          bool
 	remoteClosed    bool
 	localSendClosed bool
@@ -729,6 +737,17 @@ func newVsockConn(d *vsockDevice, localPort, remotePort uint32) *vsockConn {
 		guestCID:      d.cid,
 		localBufAlloc: 256 * 1024,
 		connectCh:     make(chan struct{}),
+		closeCh:       make(chan struct{}),
+	}
+}
+
+func (c *vsockConn) markClosedLocked() {
+	if c.closed {
+		return
+	}
+	c.closed = true
+	if c.closeCh != nil {
+		close(c.closeCh)
 	}
 }
 
@@ -789,51 +808,55 @@ func (d *vsockDevice) DialGuest(ctx context.Context, guestPort uint32) (net.Conn
 		BufAlloc: c.localBufAlloc,
 	}, nil)
 	if err != nil {
-		d.removeConn(c.key)
+		d.removeConn(c)
 		return nil, fmt.Errorf("send vsock request: %w", err)
 	}
 
 	select {
 	case <-c.connectCh:
 	case <-ctx.Done():
-		d.removeConn(c.key)
+		d.removeConn(c)
 		return nil, ctx.Err()
 	case <-d.closeCh:
-		d.removeConn(c.key)
+		d.removeConn(c)
 		return nil, net.ErrClosed
 	}
 	c.mu.Lock()
 	connectErr := c.connectErr
 	connected := c.connected
+	closed := c.closed
 	c.mu.Unlock()
 	if connectErr != nil {
-		d.removeConn(c.key)
+		d.removeConn(c)
 		return nil, connectErr
 	}
+	if closed {
+		d.removeConn(c)
+		return nil, net.ErrClosed
+	}
 	if !connected {
-		d.removeConn(c.key)
+		d.removeConn(c)
 		return nil, errors.New("vsock connection not established")
 	}
 	return c, nil
 }
 
-func (d *vsockDevice) removeConn(key vsockKey) {
+func (d *vsockDevice) removeConn(c *vsockConn) {
 	d.mu.Lock()
-	c := d.conns[key]
-	delete(d.conns, key)
+	if d.conns[c.key] == c {
+		delete(d.conns, c.key)
+	}
 	d.mu.Unlock()
-	if c != nil {
-		c.mu.Lock()
-		alreadyClosed := c.closed
-		remoteClosed := c.remoteClosed
-		c.closed = true
-		c.signalRecvLocked()
-		c.signalWriteLocked()
-		c.closeConnectLocked(net.ErrClosed)
-		c.mu.Unlock()
-		if !alreadyClosed && !remoteClosed && !d.isClosed() {
-			go d.sendConnReset(c.localPort, c.remotePort, c.guestCID)
-		}
+	c.mu.Lock()
+	alreadyClosed := c.closed
+	remoteClosed := c.remoteClosed
+	c.markClosedLocked()
+	c.signalRecvLocked()
+	c.signalWriteLocked()
+	c.closeConnectLocked(net.ErrClosed)
+	c.mu.Unlock()
+	if !alreadyClosed && !remoteClosed && !d.isClosed() {
+		go d.sendConnReset(c.localPort, c.remotePort, c.guestCID)
 	}
 }
 
@@ -863,17 +886,19 @@ func (d *vsockDevice) dispatchPacket(pkt vsockPacket) {
 	}
 	key := vsockKey{localPort: hdr.DstPort, remotePort: hdr.SrcPort}
 	d.mu.Lock()
-	c := d.conns[key]
-	var listener *guestListener
-	if c == nil && hdr.Op == vsockOpRequest {
-		listener = d.listeners[hdr.DstPort]
+	if d.closed {
+		d.mu.Unlock()
+		return
 	}
-	d.mu.Unlock()
+	c := d.conns[key]
 	if c == nil {
 		if hdr.Op != vsockOpRequest {
+			d.mu.Unlock()
 			return
 		}
+		listener := d.listeners[hdr.DstPort]
 		if listener == nil {
+			d.mu.Unlock()
 			go d.sendRst(hdr)
 			return
 		}
@@ -884,12 +909,12 @@ func (d *vsockDevice) dispatchPacket(pkt vsockPacket) {
 		conn.peerFwdCnt = hdr.FwdCnt
 		conn.closeConnectLocked(nil)
 		conn.mu.Unlock()
-		d.mu.Lock()
 		d.conns[conn.key] = conn
 		d.mu.Unlock()
 		go d.acceptGuestRequest(listener, conn, hdr)
 		return
 	}
+	d.mu.Unlock()
 	c.handlePacket(pkt)
 }
 
@@ -907,13 +932,19 @@ func (d *vsockDevice) acceptGuestRequest(l *guestListener, c *vsockConn, req vso
 		FwdCnt:   c.fwdCnt,
 	}, nil)
 	if err != nil {
-		d.removeConn(c.key)
+		d.removeConn(c)
 		return
+	}
+	select {
+	case <-l.closed:
+		d.removeConn(c)
+		return
+	default:
 	}
 	select {
 	case l.ch <- c:
 	case <-l.closed:
-		d.removeConn(c.key)
+		d.removeConn(c)
 	}
 }
 
@@ -949,6 +980,7 @@ func (c *vsockConn) handlePacket(pkt vsockPacket) {
 		c.signalRecvLocked()
 	case vsockOpRst:
 		c.remoteClosed = true
+		c.localSendClosed = true
 		if !c.connected {
 			c.closeConnectLocked(errors.New("vsock connection reset by guest"))
 		}
@@ -1036,6 +1068,8 @@ func (c *vsockConn) Read(p []byte) (int, error) {
 			case <-wait:
 			case <-c.dev.closeCh:
 				return 0, net.ErrClosed
+			case <-c.closeCh:
+				return 0, net.ErrClosed
 			}
 		} else {
 			remaining := time.Until(deadline)
@@ -1051,20 +1085,22 @@ func (c *vsockConn) Read(p []byte) (int, error) {
 			case <-c.dev.closeCh:
 				timer.Stop()
 				return 0, net.ErrClosed
+			case <-c.closeCh:
+				timer.Stop()
+				return 0, net.ErrClosed
 			}
 		}
 	}
 }
 
 func (c *vsockConn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	total := 0
 	for len(p) > 0 {
 		chunk, err := c.writeChunk(p)
 		if err != nil {
-			if total > 0 {
-				return total, nil
-			}
-			return 0, err
+			return total, err
 		}
 		total += chunk
 		p = p[chunk:]
@@ -1094,10 +1130,29 @@ func (c *vsockConn) writeChunk(p []byte) (int, error) {
 			} else {
 				ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
 			}
-			defer cancel()
-			slot, err := c.dev.waitRxSlot(ctx)
+			slot, err := c.dev.waitRxSlot(ctx, c.closeCh)
+			cancel()
 			if err != nil {
 				return 0, err
+			}
+			c.mu.Lock()
+			if c.closed || c.localSendClosed {
+				c.mu.Unlock()
+				c.dev.discardRxSlot(slot)
+				return 0, net.ErrClosed
+			}
+			if !c.connected {
+				c.mu.Unlock()
+				c.dev.discardRxSlot(slot)
+				return 0, errors.New("vsock connection not established")
+			}
+			// Recheck peer credit after waiting for an RX buffer; a guest
+			// shutdown or credit update may have arrived in the meantime.
+			allowed = int64(c.peerBufAlloc) - (int64(c.txCnt) - int64(c.peerFwdCnt))
+			if allowed <= 0 {
+				c.mu.Unlock()
+				c.dev.discardRxSlot(slot)
+				continue
 			}
 			limit := int(slot.capacity) - vsockHeaderSz
 			if limit > vsockMaxPacket-vsockHeaderSz {
@@ -1110,14 +1165,17 @@ func (c *vsockConn) writeChunk(p []byte) (int, error) {
 				limit = int(allowed)
 			}
 			if limit <= 0 {
+				c.mu.Unlock()
 				c.dev.discardRxSlot(slot)
 				continue
 			}
-			c.mu.Lock()
 			hdr := c.headerLocked(vsockOpRW, 0, uint32(limit))
 			c.txCnt += uint32(limit)
 			c.mu.Unlock()
 			if err := c.dev.completeRx(slot, hdr, p[:limit]); err != nil {
+				c.mu.Lock()
+				c.txCnt -= uint32(limit)
+				c.mu.Unlock()
 				return 0, err
 			}
 			return limit, nil
@@ -1129,6 +1187,8 @@ func (c *vsockConn) writeChunk(p []byte) (int, error) {
 			select {
 			case <-wait:
 			case <-c.dev.closeCh:
+				return 0, net.ErrClosed
+			case <-c.closeCh:
 				return 0, net.ErrClosed
 			}
 		} else {
@@ -1145,13 +1205,16 @@ func (c *vsockConn) writeChunk(p []byte) (int, error) {
 			case <-c.dev.closeCh:
 				timer.Stop()
 				return 0, net.ErrClosed
+			case <-c.closeCh:
+				timer.Stop()
+				return 0, net.ErrClosed
 			}
 		}
 	}
 }
 
 func (c *vsockConn) Close() error {
-	c.dev.removeConn(c.key)
+	c.dev.removeConn(c)
 	return nil
 }
 
@@ -1236,6 +1299,11 @@ func (d *vsockDevice) ListenGuest(ctx context.Context, port uint32) (net.Listene
 
 func (l *guestListener) Accept() (net.Conn, error) {
 	select {
+	case <-l.closed:
+		return nil, net.ErrClosed
+	default:
+	}
+	select {
 	case c := <-l.ch:
 		return c, nil
 	case <-l.closed:
@@ -1281,7 +1349,7 @@ func (d *vsockDevice) Close() error {
 		}
 		for _, c := range conns {
 			c.mu.Lock()
-			c.closed = true
+			c.markClosedLocked()
 			c.signalRecvLocked()
 			c.signalWriteLocked()
 			c.closeConnectLocked(net.ErrClosed)

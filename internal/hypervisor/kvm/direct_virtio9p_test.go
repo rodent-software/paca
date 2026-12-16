@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -95,5 +96,162 @@ func TestVirtio9PRequestResponse(t *testing.T) {
 	// Close is idempotent.
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestVirtio9PQueueHelpersAndMalformedRequests(t *testing.T) {
+	dir := t.TempDir()
+	mem := make([]byte, 1<<20)
+	d, err := newVirtio9PDevice(mem, 0, -1, 0, 0, "paca-test", dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	writeDesc := func(index int, addr uint64, length uint32, flags, next uint16) {
+		raw := mem[testP9DescBase+index*16 : testP9DescBase+index*16+16]
+		binary.LittleEndian.PutUint64(raw[0:8], addr)
+		binary.LittleEndian.PutUint32(raw[8:12], length)
+		binary.LittleEndian.PutUint16(raw[12:14], flags)
+		binary.LittleEndian.PutUint16(raw[14:16], next)
+	}
+
+	// Direct chain validation errors.
+	d.mu.Lock()
+	d.queue = p9Queue{num: 8, desc: testP9DescBase, avail: testP9AvailBase, used: testP9UsedBase}
+	writeDesc(0, testP9ReqBase, 16, virtioDescIndirect, 0)
+	if _, err := d.chainLocked(0); err == nil {
+		t.Fatal("indirect 9P descriptor was accepted")
+	}
+	writeDesc(0, testP9ReqBase, 16, virtioDescNext, 1)
+	writeDesc(1, testP9ReqBase, 16, virtioDescNext, 0)
+	if _, err := d.chainLocked(0); err == nil {
+		t.Fatal("9P descriptor loop was accepted")
+	}
+	if _, err := d.chainLocked(uint16(9)); err == nil {
+		t.Fatal("out-of-range 9P descriptor index was accepted")
+	}
+	d.queue.desc = 0xffff00
+	writeDesc(0, testP9ReqBase, 16, 0, 0)
+	if _, err := d.chainLocked(0); err == nil {
+		t.Fatal("descriptor table outside RAM was accepted")
+	}
+	d.queue.desc = testP9DescBase
+	d.mu.Unlock()
+
+	// Build one valid Tversion request and five queue heads: a readable-only
+	// chain, an indirect chain, a loop, a valid request, and a too-small reply
+	// buffer. All malformed entries must complete with written=0.
+	verPayload := append(p9Put32(nil, 64<<10), p9TestStr("9P2000.L")...)
+	req := p9Message(p9Tversion, p9NoTag, verPayload)
+	copy(mem[testP9ReqBase:], req)
+	writeDesc(0, testP9ReqBase, uint32(len(req)), 0, 0)
+	writeDesc(1, testP9ReqBase, uint32(len(req)), virtioDescIndirect, 0)
+	writeDesc(2, testP9ReqBase, uint32(len(req)), virtioDescNext, 3)
+	writeDesc(3, testP9ReqBase, uint32(len(req)), virtioDescNext, 2)
+	// Valid chain: indices 4 (request) -> 5 (response).
+	writeDesc(4, testP9ReqBase, uint32(len(req)), virtioDescNext, 5)
+	writeDesc(5, testP9RespBase, 1024, virtioDescWrite, 0)
+	// Valid request with only a 4-byte reply descriptor (indices 6 -> 7).
+	writeDesc(6, testP9ReqBase, uint32(len(req)), virtioDescNext, 7)
+	writeDesc(7, testP9RespBase+2048, 4, virtioDescWrite, 0)
+	heads := []uint16{0, 1, 2, 4, 6}
+	for i, head := range heads {
+		binary.LittleEndian.PutUint16(mem[testP9AvailBase+4+i*2:], head)
+	}
+	binary.LittleEndian.PutUint16(mem[testP9AvailBase+2:], uint16(len(heads)))
+	d.mu.Lock()
+	d.queue.ready = true
+	d.queue.lastAvail = 0
+	d.queue.usedIdx = 0
+	d.notifyLocked()
+	d.mu.Unlock()
+	waitP9Used(t, d, uint16(len(heads)))
+
+	used := func(i int) (head uint16, written uint32) {
+		raw := mem[testP9UsedBase+4+i*8 : testP9UsedBase+4+i*8+8]
+		return binary.LittleEndian.Uint16(raw[0:2]), binary.LittleEndian.Uint32(raw[4:8])
+	}
+	for i := 0; i < len(heads); i++ {
+		head, written := used(i)
+		if head != heads[i] {
+			t.Fatalf("used[%d] head = %d, want %d", i, head, heads[i])
+		}
+		if i == 3 {
+			if written < 7 || mem[testP9RespBase+4] != p9Rversion {
+				t.Fatalf("valid response written=%d type=%d", written, mem[testP9RespBase+4])
+			}
+		} else if written != 0 {
+			t.Fatalf("malformed/short reply %d written = %d, want 0", i, written)
+		}
+	}
+
+	// Concurrent repeated Close is safe and idempotent.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := d.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestVirtio9PConfigAndReset(t *testing.T) {
+	dir := t.TempDir()
+	mem := make([]byte, 1<<20)
+	d, err := newVirtio9PDevice(mem, 0, -1, 0, 0, "paca-test", dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	// Device ID and mount tag config space.
+	read32 := func(off uint64) uint32 {
+		raw := make([]byte, 4)
+		d.handleMMIO(off, raw, false)
+		return getUintLE(raw)
+	}
+	if got := read32(0x000); got != virtioMMIOMagic {
+		t.Fatalf("magic = %#x", got)
+	}
+	if got := read32(0x008); got != virtioID9P {
+		t.Fatalf("device id = %#x", got)
+	}
+	if got := read32(0x010); got != 1<<virtio9PFeatureTag {
+		t.Fatalf("tag feature = %#x", got)
+	}
+	cfg := make([]byte, 64)
+	d.handleMMIO(virtio9PConfigSpace, cfg, false)
+	n := binary.LittleEndian.Uint16(cfg[:2])
+	if got := string(cfg[2 : 2+n]); got != "paca-test" {
+		t.Fatalf("mount tag = %q", got)
+	}
+	// Invalid queue sizes do not change the configured size.
+	d.mu.Lock()
+	d.queue.num = 8
+	d.mu.Unlock()
+	write32 := func(off uint64, v uint32) {
+		var raw [4]byte
+		putUintLE(raw[:], v)
+		d.handleMMIO(off, raw[:], true)
+	}
+	write32(0x030, 0)
+	write32(0x038, 3)
+	if got := read32(0x034); got == 3 {
+		t.Fatal("invalid 9P queue size was accepted")
+	}
+	write32(0x038, 8)
+	write32(0x044, 1)
+	before := d.queueEpoch
+	write32(0x070, 0) // device status reset
+	d.mu.Lock()
+	epoch, queue := d.queueEpoch, d.queue
+	d.mu.Unlock()
+	if epoch != before+1 || queue.ready || queue.num != 0 {
+		t.Fatalf("after reset epoch=%d (was %d) queue=%+v", epoch, before, queue)
 	}
 }

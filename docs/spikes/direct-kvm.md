@@ -297,10 +297,12 @@ until that run is done.
 2. ~~Remove the leftover Cloud Hypervisor runtime plumbing and fallback.~~
    Completed: Cloud Hypervisor and `virtiofsd` support are removed; other Linux
    architectures return an unsupported-architecture error.
-3. Harden the direct backend and 9P server further: xattrs/locking, concurrent
-   request handling/performance if large shared-rootfs writes matter, full
-   vsock shutdown/credit edge cases, and tests for the remaining ring/device
-   helpers.
+3. Harden the direct backend and 9P server further: host-enforced file
+   locking (9P locks are accepted as advisory today), concurrent request
+   handling/per-share worker serialization, and large shared-rootfs write
+   performance if those workloads matter. VSOCK credit/shutdown/concurrency
+   handling, 9P xattrs, ring/device helper tests, and start/stop/close
+   fault-injection coverage are in place.
 4. Decide whether snapshots/vTPM/UEFI are in scope for Linux guests; the
    removed Cloud Hypervisor fallback is no longer an option for them.
 
@@ -336,6 +338,8 @@ Validated through the real CLI on this amd64 host after the migration:
   validation is still tracked in issue #134.
 
 The `--rootfs copy` path now writes directly through the rw rootfs 9P share;
-`memory` and `disk` keep the overlay/scratch model. Xattrs are currently
-reported as unsupported (`EOPNOTSUPP`); the checked rootfs and share workloads
-do not require them, but that is a known gap for future parity work.
+`memory` and `disk` keep the overlay/scratch model. `Txattrwalk` and
+`Txattrcreate` are supported (list/get/set/remove through parent-fd-confined
+`/proc/self/fd` lookups), with read-only shares rejecting xattr changes. The
+9P worker remains serialized per share; concurrent request handling and
+large-write performance are follow-up work.
