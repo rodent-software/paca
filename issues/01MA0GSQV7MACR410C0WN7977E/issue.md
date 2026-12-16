@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: --rootfs disk attach fails with Access is denied on scratch.vhdx"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T22:50:34Z
 labels:
