@@ -42,6 +42,9 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 	if err != nil {
 		return err
 	}
+	if img.Config.OS == "windows" {
+		return commitKVMWindows(homeDir, state, img, imageName, force)
+	}
 	if !img.IsRootfs() {
 		return fmt.Errorf("%s is not a Linux rootfs run", runName)
 	}

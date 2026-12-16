@@ -809,9 +809,9 @@ Host and guest requirements:
   Install it in the guest as the automatic `LocalSystem` service
   `paca-agent` (port 8080 by default). The same Windows agent listens on
   HvSocket when available and otherwise falls back to AF_VSOCK through the
-  viosock driver, so one image works for the HCS path and the VZ path.
-- The guest disk must be a raw disk, not VHDX: VHDX is only supported by
-  Windows Hyper-V/HCS. Import the raw disk and its EFI variable store as one
+  viosock driver, so one image works for the HCS path and the VZ/Linux KVM paths.
+- The guest disk must be a raw disk, not VHDX: VHDX is for Windows Hyper-V/HCS and Linux
+  KVM. Import the raw disk and its EFI variable store as one
   portable Paca artifact:
 
   ```sh
@@ -866,6 +866,97 @@ Refusals and limitations:
   refusal, one-shot run and exit status, create/exec, NAT addressing, `cp`
   in/out and cleanup. The script was added with the runtime and must be run on
   Apple silicon to record the cold-boot measurement before publishing numbers.
+
+## Windows guests on Linux KVM (amd64)
+
+Paca can run Windows 11 amd64 disk guests on a Linux x86_64 host with KVM.
+Linux rootfs guests continue to use Paca's in-process direct KVM VMM; Windows
+disk guests use the host-provided QEMU compatibility backend under KVM with
+UEFI/OVMF firmware and `vhost-vsock` for the guest agent.
+
+Host requirements:
+
+- Linux x86_64 with `/dev/kvm` and `/dev/vhost-vsock` readable and writable by
+  the invoking user. QEMU's `vhost-vsock` device opens `/dev/vhost-vsock`; if it
+  is root-only on the host, add the user to the `kvm` group and re-login or
+  grant a persistent udev ACL (for example
+  `sudo setfacl -m u:$USER:rw /dev/vhost-vsock`).
+- A host-provided QEMU and OVMF installation: `qemu-system-x86_64`, `qemu-img`,
+  and split OVMF code/variable firmware (the `ovmf` or `edk2-ovmf` package;
+  `/usr/share/OVMF/OVMF_CODE_4M.secboot.fd` and `OVMF_VARS_4M.ms.fd` are
+  preferred for Secure Boot, with non-Secure-Boot OVMF as fallback). Override
+  paths with `PACA_QEMU`, `PACA_QEMU_IMG`, `PACA_KVM_FIRMWARE_CODE` and
+  `PACA_KVM_FIRMWARE_VARS` when they live elsewhere.
+- Optional vTPM: install `swtpm` (or set `PACA_SWTPM`). Without it, `--vtpm`
+  and Windows images marked `"vtpm": true` are refused before boot.
+- QEMU is GPL-2.0 and is not bundled; see [licensing.md](licensing.md).
+
+Guest image requirements:
+
+- A Windows 11 amd64 disk in `raw` or `vhdx` format. The guest must have
+  `paca-agent.exe` installed as the automatic `LocalSystem` service
+  `paca-agent`, plus the virtio-win drivers for the QEMU devices: `viostor`
+  (virtio-blk), `viosock` (virtio-vsock) and NetKVM (virtio-net). The Windows
+  agent binary in this tree listens on HvSocket for HCS and falls back to
+  AF_VSOCK through `viosock`, so one prepared image works for HCS and Linux
+  KVM. `paca-agent.exe` is embedded in the host binary and extractable with
+  `paca agent extract windows/amd64 paca-agent.exe`.
+- Paca creates a per-run qcow2 overlay backed by the sealed image disk and a
+  per-run writable OVMF variable store. If the Windows installation needs its
+  own Boot Manager NVRAM entry, import a matching OVMF variable store with
+  `--nvram efivars.bin`; otherwise Paca starts each run from the host OVMF
+  variable template. Secure Boot firmware is used when the selected OVMF code
+  is a `secboot` image. vTPM is opt-in (`--vtpm`, or `--vtpm` on `image import`
+  or `image prepare`).
+
+Import and prepare a base image (VHDX works the same way with
+`--disk-format vhdx`):
+
+```sh
+paca image import win-amd64 --os windows --arch amd64 \
+  --disk windows.raw --disk-format raw [--nvram efivars.bin]
+paca image prepare win-amd64
+paca image save win-amd64 --to paca://local/win-amd64:latest
+```
+
+Runtime commands:
+
+```sh
+paca run win-amd64 --network none -- cmd.exe /c echo hello
+paca create win-amd64 --name win --network nat --publish 8080:80
+paca exec win -- cmd.exe /c ver
+paca cp ./payload.txt 'win:C:\Windows\Temp\payload.txt'
+paca cp 'win:C:\Windows\Temp\payload.txt' ./payload.txt
+paca ip win
+paca run win-amd64 --vtpm -- powershell.exe -NoProfile -Command Get-Tpm
+paca image commit win committed-win
+paca stop win
+paca rm win
+```
+
+`--network none` (default) attaches no NIC; the agent still works over
+virtio-vsock. `--network nat` uses QEMU user-mode networking with the same
+guest address `192.168.127.2` and gateway `192.168.127.1` as the Linux KVM
+path, configured through the agent before the run is ready. `--publish` uses
+the agent-tunnelled loopback forwarder and works without a guest NIC.
+`paca image commit` flushes the guest filesystem, stops the guest, converts the
+per-run overlay to the base format (`raw` or `vhdx`), and captures the per-run
+EFI variables as `nvram.bin`.
+
+Refusals and limits:
+
+- Windows disks must be `windows/amd64` on `linux/amd64`; `windows/arm64`,
+  other host architectures, non-disk images and Linux-only options are refused
+  before a run directory or VM is created.
+- `--share`, `--snapshot`, warm pools and the Windows Pacafile builder are not
+  implemented on Linux KVM yet; snapshots and pools use Hyper-V/HCS.
+- `--vtpm` requires `swtpm` on the host and cannot be combined with options
+  that have no vTPM state (none are implemented on this cell yet).
+- The runnable proof is `scripts/linux-kvm-windows-proof.sh`. It checks
+  refusals, one-shot run/exit status, create/exec, NAT addressing, `cp`
+  in/out and cleanup. It has not yet been run against a licensed Windows image
+  in this tree, so record the cold-boot measurement before treating this cell
+  as performance-validated; the vTPM check also needs a host with `swtpm`.
 
 ## Measurements on the test host
 

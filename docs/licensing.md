@@ -23,8 +23,11 @@ supported.
 | QEMU | GPL-2.0 (some LGPL/BSD parts) | host-provided fallback only; do not bundle without GPL compliance |
 | Firecracker | Apache-2.0 | permissive; excluded on technical grounds |
 
-Paca no longer invokes or links Cloud Hypervisor. The audit below is kept as
-historical context for the S0 spike artifacts only.
+Paca no longer invokes or links Cloud Hypervisor. Linux rootfs guests use the
+in-process direct KVM VMM. Windows amd64 disk guests on Linux KVM invoke a
+host-provided `qemu-system-x86_64` (and `qemu-img`/`swtpm`) only when that
+compatibility cell is used; QEMU remains host-provided and is not bundled. The
+audit below is kept as historical context for the S0 spike artifacts only.
 
 ## Cloud Hypervisor dependency audit (historical)
 

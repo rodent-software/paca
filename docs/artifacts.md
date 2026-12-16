@@ -87,13 +87,15 @@ are not valid output image media types:
   uncompressed media type.
 - The manifest records the full disk size in `org.paca.disk-size`.
 - A macOS image also has an `application/vnd.paca.nvram.v1` blob.
-- A Windows VHDX image (Hyper-V/HCS) uses `application/vnd.paca.vhdx.chunk.v1`
-  or `application/vnd.paca.vhdx.chunk.v1+gzip` chunks; a Windows arm64 raw disk
-  image (macOS VZ) uses disk chunks plus an `application/vnd.paca.nvram.v1` EFI
-  variable store blob.
+- A Windows VHDX image (Hyper-V/HCS or Linux KVM for amd64) uses
+  `application/vnd.paca.vhdx.chunk.v1` or
+  `application/vnd.paca.vhdx.chunk.v1+gzip` chunks; a Windows raw disk (macOS
+  VZ arm64 or Linux KVM amd64) uses ordinary disk chunks plus an optional
+  `application/vnd.paca.nvram.v1` EFI variable store blob.
 - The envelope, config and digests are host-neutral. The backend accepts only
-  its matching payload: VHDX on Hyper-V/HCS, raw disk + EFI variables on macOS
-  VZ, and platform/backend mismatches are refused before boot.
+  its matching payload: VHDX on Hyper-V/HCS or Linux KVM windows/amd64, raw
+  disk + EFI variables on macOS VZ windows/arm64, raw or VHDX on Linux KVM
+  windows/amd64; platform/backend mismatches are refused before boot.
 
 ## Rootfs layout
 

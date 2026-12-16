@@ -22,6 +22,7 @@ func HostCapabilities() Capabilities {
 		backend = "unsupported"
 		limits = false
 	}
+	windows, vtpm := capabilitiesWindowsKVM()
 	return Capabilities{
 		Backend:     backend,
 		OS:          "linux",
@@ -33,5 +34,7 @@ func HostCapabilities() Capabilities {
 		Services:    false,
 		Root:        false,
 		Pool:        false,
+		VTPM:        vtpm,
+		Windows:     windows,
 	}
 }

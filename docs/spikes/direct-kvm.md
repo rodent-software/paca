@@ -303,7 +303,10 @@ until that run is done.
    handling, larger 256 KiB 9P messages, 9P xattrs, ring/device helper tests,
    and start/stop/close fault-injection coverage are in place.
 4. Decide whether snapshots/vTPM/UEFI are in scope for Linux guests; the
-   removed Cloud Hypervisor fallback is no longer an option for them.
+   removed Cloud Hypervisor fallback is no longer an option for them. Windows
+   amd64 disk guests on Linux KVM use a host-provided QEMU compatibility
+   backend (see [windows.md](../windows.md#windows-guests-on-linux-kvm-amd64));
+   the direct VMM remains Linux-rootfs only.
 
 ## virtio-9p migration (current)
 

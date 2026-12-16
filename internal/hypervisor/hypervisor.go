@@ -45,9 +45,27 @@ type LinuxConfig struct {
 	ScratchDiskPath string
 }
 
-// KVMConfig holds direct-KVM backend options.
+// KVMConfig holds KVM backend options. Linux rootfs guests use the in-process
+// direct KVM VMM; Windows disk guests on Linux use the host-provided QEMU
+// compatibility backend described by Windows.
 type KVMConfig struct {
 	GuestCID uint32
+	Windows  *KVMWindowsConfig
+}
+
+// KVMWindowsConfig describes a Windows disk guest booted through the KVM
+// backend. The per-run disk is a qcow2 overlay (or raw image) and the EFI
+// variable store is a writable per-run copy of the image or firmware template.
+type KVMWindowsConfig struct {
+	DiskPath         string
+	DiskFormat       string // qcow2 or raw
+	EFIVarsPath      string
+	FirmwareCodePath string
+	SecureBoot       bool
+	VTPM             bool
+	TPMStateDir      string
+	QEMUPath         string
+	SwtpmPath        string
 }
 
 // VZConfig holds Virtualization.framework disk guest options.

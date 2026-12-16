@@ -171,7 +171,11 @@ not part of the package because their licenses still need the review recorded
 in [licensing.md](licensing.md). On Linux amd64 and arm64 the direct KVM VMM
 and its in-process virtio-9p file server are built into Paca and need only
 `/dev/kvm`; no Cloud Hypervisor or virtiofsd binary is required. Other Linux
-architectures are not supported. From a checkout, build and install them with:
+architectures are not supported. Windows amd64 disk guests on Linux KVM are an
+additional compatibility cell: they also need a host-provided QEMU
+(`qemu-system-x86_64`, `qemu-img`), OVMF firmware, `/dev/vhost-vsock` access and
+optionally `swtpm`; see [windows.md](windows.md#windows-guests-on-linux-kvm-amd64).
+From a checkout, build and install them with:
 
 ```sh
 scripts/build-agents.sh
