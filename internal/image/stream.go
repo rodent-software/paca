@@ -50,8 +50,9 @@ func (i Image) RootfsLayers() ([]string, error) {
 }
 
 // MaterializeStreamed turns a manifest into a local image without extracting
-// Linux rootfs layers. Each rootfs layer blob is written verbatim under
-// rootfs-layers/ and is applied inside the guest at boot.
+// Linux rootfs layers. Each logical rootfs layer is reassembled from its
+// monolithic or chunked blobs under rootfs-layers/ and is applied inside the
+// guest at boot.
 func MaterializeStreamed(
 	ctx context.Context,
 	manifest artifact.Manifest,
@@ -135,15 +136,19 @@ func MaterializeStreamed(
 	if err := os.MkdirAll(layerDir, 0o755); err != nil {
 		return Source{}, err
 	}
-	layerCount := 0
-	for index, descriptor := range manifest.Blobs {
+	layers, others, err := CollectRootfsLayers(manifest, artifact.MediaTypeRootfsLayer, artifact.MediaTypeRootfsChunk)
+	if err != nil {
+		return Source{}, err
+	}
+	for _, descriptor := range others {
 		if descriptor.MediaType == artifact.MediaTypeAgent {
 			continue
 		}
-		if descriptor.MediaType != artifact.MediaTypeRootfsLayer {
-			return Source{}, fmt.Errorf("blob %d: unsupported rootfs media type %s", index, descriptor.MediaType)
-		}
-		reader, err := store.Open(ctx, descriptor.Digest, 0, -1)
+		return Source{}, fmt.Errorf("unsupported rootfs media type %s", descriptor.MediaType)
+	}
+	layerCount := 0
+	for index, layer := range layers {
+		reader, err := layer.Open(ctx, store)
 		if err != nil {
 			return Source{}, fmt.Errorf("rootfs layer %d: %w", index, err)
 		}
@@ -162,8 +167,8 @@ func MaterializeStreamed(
 		if closeErr != nil {
 			return Source{}, closeErr
 		}
-		if descriptor.Size >= 0 && written != descriptor.Size {
-			return Source{}, fmt.Errorf("rootfs layer %d: read %d bytes, expected %d", index, written, descriptor.Size)
+		if expected := layer.CompressedSize(); expected >= 0 && written != expected {
+			return Source{}, fmt.Errorf("rootfs layer %d: read %d bytes, expected %d", index, written, expected)
 		}
 		layerCount++
 		log(fmt.Sprintf("rootfs layer %d streamed (%d bytes)", layerCount, written))

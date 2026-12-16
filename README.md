@@ -24,7 +24,7 @@ blobs:
 ```text
 manifest
 ├── config: os, arch, CPU, memory, boot mode
-├── rootfs layer or disk chunks
+├── rootfs chunks or disk chunks
 ├── NVRAM
 └── agent marker
 ```

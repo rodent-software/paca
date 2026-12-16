@@ -2,10 +2,7 @@ package image
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -104,31 +101,31 @@ func SaveWithOptions(ctx context.Context, img Image, ref artifact.Reference, sto
 			return "", err
 		}
 		if len(layers) > 0 {
-			for _, layerPath := range layers {
-				info, err := os.Stat(layerPath)
+			for layerIndex, layerPath := range layers {
+				reader, err := openRootfsTarStream(layerPath)
 				if err != nil {
 					return "", err
 				}
-				layer, err := putFile(ctx, store, artifact.MediaTypeRootfsLayer, layerPath, info.Size())
-				if err != nil {
-					return "", err
+				chunks, chunkErr := WriteRootfsChunks(ctx, store, reader, artifact.MediaTypeRootfsChunk, layerIndex, log)
+				closeErr := reader.Close()
+				if chunkErr != nil {
+					return "", chunkErr
 				}
-				manifest.Blobs = append(manifest.Blobs, layer)
-				log(fmt.Sprintf("rootfs layer %s (%d bytes)", layer.Digest, layer.Size))
+				if closeErr != nil {
+					return "", closeErr
+				}
+				manifest.Blobs = append(manifest.Blobs, chunks...)
 			}
 		} else {
-			layerPath, size, err := archiveRootfs(img.RootfsPath())
+			chunks, err := writeRootfsChunks(ctx, store, artifact.MediaTypeRootfsChunk, 0, log, func(writer io.Writer) error {
+				return writeRootfsTar(img.RootfsPath(), writer)
+			})
 			if err != nil {
 				return "", err
 			}
-			defer os.Remove(layerPath)
-			layer, err := putFile(ctx, store, artifact.MediaTypeRootfsLayer, layerPath, size)
-			if err != nil {
-				return "", err
-			}
-			manifest.Blobs = append(manifest.Blobs, layer)
-			log(fmt.Sprintf("rootfs layer %s (%d bytes)", layer.Digest, layer.Size))
+			manifest.Blobs = append(manifest.Blobs, chunks...)
 		}
+		manifest.Annotations[artifact.AnnotationChunking] = RootfsChunkingAlgorithm
 	} else {
 		diskPath := img.DiskPath()
 		info, err := os.Stat(diskPath)
@@ -169,25 +166,6 @@ func putBytes(ctx context.Context, store artifact.Store, mediaType artifact.Medi
 		return artifact.Descriptor{}, err
 	}
 	return artifact.Descriptor{MediaType: mediaType, Digest: digest, Size: int64(len(data))}, nil
-}
-
-func putFile(ctx context.Context, store artifact.Store, mediaType artifact.MediaType, path string, size int64) (artifact.Descriptor, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return artifact.Descriptor{}, err
-	}
-	defer file.Close()
-	digest, err := digestFile(file)
-	if err != nil {
-		return artifact.Descriptor{}, err
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return artifact.Descriptor{}, err
-	}
-	if _, err := store.Put(ctx, digest, size, file); err != nil {
-		return artifact.Descriptor{}, err
-	}
-	return artifact.Descriptor{MediaType: mediaType, Digest: digest, Size: size}, nil
 }
 
 func putDiskChunks(ctx context.Context, store artifact.Store, path string, size int64, mediaType artifact.MediaType, log func(string)) ([]artifact.Descriptor, error) {
@@ -232,17 +210,9 @@ func putDiskChunks(ctx context.Context, store artifact.Store, path string, size 
 // unchanged input produce an unchanged artifact digest.
 var reproducibleMtime = time.Unix(0, 0).UTC()
 
-func archiveRootfs(root string) (string, int64, error) {
-	tmp, err := os.CreateTemp("", "paca-rootfs-*.tar.gz")
-	if err != nil {
-		return "", 0, err
-	}
-	path := tmp.Name()
-	gz := gzip.NewWriter(tmp)
-	gz.Header.ModTime = time.Time{}
-	gz.Header.OS = 255
-	tw := tar.NewWriter(gz)
-	err = filepath.Walk(root, func(current string, info os.FileInfo, walkErr error) error {
+func writeRootfsTar(root string, output io.Writer) error {
+	tw := tar.NewWriter(output)
+	err := filepath.Walk(root, func(current string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -289,49 +259,10 @@ func archiveRootfs(root string) (string, int64, error) {
 		return closeErr
 	})
 	if err != nil {
-		tw.Close()
-		gz.Close()
-		tmp.Close()
-		os.Remove(path)
-		return "", 0, err
+		_ = tw.Close()
+		return err
 	}
-	if err := tw.Close(); err != nil {
-		gz.Close()
-		tmp.Close()
-		os.Remove(path)
-		return "", 0, err
-	}
-	if err := gz.Close(); err != nil {
-		tmp.Close()
-		os.Remove(path)
-		return "", 0, err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		os.Remove(path)
-		return "", 0, err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(path)
-		return "", 0, err
-	}
-	stat, err := os.Stat(path)
-	if err != nil {
-		os.Remove(path)
-		return "", 0, err
-	}
-	return path, stat.Size(), nil
-}
-
-func digestFile(file *os.File) (artifact.Digest, error) {
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return "", err
-	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
-	}
-	return artifact.Digest("sha256:" + hex.EncodeToString(hash.Sum(nil))), nil
+	return tw.Close()
 }
 
 func bytesReader(data []byte) io.Reader {

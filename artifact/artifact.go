@@ -72,21 +72,25 @@ func (e MismatchError) Error() string {
 type MediaType string
 
 const (
-	MediaTypeManifest          MediaType = "application/vnd.paca.image.v1+json"
-	MediaTypeConfig            MediaType = "application/vnd.paca.config.v1+json"
-	MediaTypeRootfsLayer       MediaType = "application/vnd.paca.rootfs.layer.v1.tar+gzip"
-	MediaTypeRootfsIncremental MediaType = "application/vnd.paca.rootfs.incremental.v1.tar+gzip"
-	MediaTypeCacheSnar         MediaType = "application/vnd.paca.cache.snar"
-	MediaTypeDiskChunk         MediaType = "application/vnd.paca.disk.chunk.v1"
-	MediaTypeNVRAM             MediaType = "application/vnd.paca.nvram.v1"
-	MediaTypeAgent             MediaType = "application/vnd.paca.agent.v1+json"
-	MediaTypeVHDXChunk         MediaType = "application/vnd.paca.vhdx.chunk.v1"
+	MediaTypeManifest               MediaType = "application/vnd.paca.image.v1+json"
+	MediaTypeConfig                 MediaType = "application/vnd.paca.config.v1+json"
+	MediaTypeRootfsLayer            MediaType = "application/vnd.paca.rootfs.layer.v1.tar+gzip"
+	MediaTypeRootfsChunk            MediaType = "application/vnd.paca.rootfs.chunk.v1+gzip"
+	MediaTypeRootfsIncremental      MediaType = "application/vnd.paca.rootfs.incremental.v1.tar+gzip"
+	MediaTypeRootfsIncrementalChunk MediaType = "application/vnd.paca.rootfs.incremental.chunk.v1+gzip"
+	MediaTypeCacheSnar              MediaType = "application/vnd.paca.cache.snar"
+	MediaTypeDiskChunk              MediaType = "application/vnd.paca.disk.chunk.v1"
+	MediaTypeNVRAM                  MediaType = "application/vnd.paca.nvram.v1"
+	MediaTypeAgent                  MediaType = "application/vnd.paca.agent.v1+json"
+	MediaTypeVHDXChunk              MediaType = "application/vnd.paca.vhdx.chunk.v1"
 )
 
 const (
 	AnnotationRole               = "org.paca.role"
 	AnnotationDisk               = "org.paca.disk"
 	AnnotationOffset             = "org.paca.offset"
+	AnnotationLayer              = "org.paca.layer"
+	AnnotationChunking           = "org.paca.chunking"
 	AnnotationDiskSize           = "org.paca.disk-size"
 	AnnotationUncompressedSize   = "org.paca.uncompressed-size"
 	AnnotationUncompressedDigest = "org.paca.uncompressed-digest"

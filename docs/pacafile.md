@@ -223,9 +223,9 @@ file, so writing the lock cannot change the next build's digest.
 snapshot blobs live in the artifact store, while macOS and Windows snapshots
 live under `<home>/cache/build/snapshots`.
 
-On Linux a snapshot is a content-addressed Paca artifact containing a rootfs
-layer. The first layer is full and later layers use GNU tar listed-incremental
-state with deletion records.
+On Linux a snapshot is a content-addressed Paca artifact containing chunked
+rootfs blobs. The first layer is full and later layers use GNU tar
+listed-incremental state with deletion records.
 
 On macOS a snapshot is a host-local directory containing an APFS clone of
 `disk.img` and `nvram.bin`. The cache entry stores a synthetic local snapshot

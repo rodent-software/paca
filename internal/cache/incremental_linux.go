@@ -89,33 +89,31 @@ func (s IncrementalRootfsSnapshotter) SnapshotChild(ctx context.Context, directo
 		return "", err
 	}
 
-	layerFile, err := os.CreateTemp("", "paca-rootfs-layer-*.tar.gz")
-	if err != nil {
-		return "", err
-	}
-	layerPath := layerFile.Name()
-	if err := layerFile.Close(); err != nil {
-		os.Remove(layerPath)
-		return "", err
-	}
-	defer os.Remove(layerPath)
-
 	cmd := exec.Command("tar",
 		"--listed-incremental="+snarPath,
-		"-czf", layerPath,
+		"-cf", "-",
 		"-C", img.RootfsPath(),
 		".",
 	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("tar incremental snapshot: %w: %s", err, stderr.String())
-	}
-	layerDescriptor, err := putFileBlob(ctx, s.Store, artifact.MediaTypeRootfsIncremental, layerPath)
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err
 	}
-	blobs = append(blobs, layerDescriptor)
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	layerChunks, chunkErr := image.WriteRootfsChunks(ctx, s.Store, stdout, artifact.MediaTypeRootfsIncrementalChunk, 0, nil)
+	if chunkErr != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return "", chunkErr
+	}
+	if err := cmd.Wait(); err != nil {
+		return "", fmt.Errorf("tar incremental snapshot: %w: %s", err, stderr.String())
+	}
+	blobs = append(blobs, layerChunks...)
 
 	snarData, err := os.ReadFile(snarPath)
 	if err != nil {
@@ -130,6 +128,7 @@ func (s IncrementalRootfsSnapshotter) SnapshotChild(ctx context.Context, directo
 	annotations := map[string]string{
 		artifact.AnnotationSnapshotKind: "rootfs-incremental",
 		artifact.AnnotationSnapshotSnar: snarDescriptor.Digest.String(),
+		artifact.AnnotationChunking:     image.RootfsChunkingAlgorithm,
 		"org.paca.guest.os":             img.Config.OS,
 		"org.paca.guest.arch":           img.Config.Arch,
 	}
@@ -201,29 +200,42 @@ func (s IncrementalRootfsSnapshotter) restore(ctx context.Context, snapshot arti
 	} else if err := os.MkdirAll(filepath.Join(directory, "rootfs"), 0o755); err != nil {
 		return err
 	}
-	var layer *artifact.Descriptor
-	for index := range manifest.Blobs {
-		if manifest.Blobs[index].MediaType == artifact.MediaTypeRootfsIncremental {
-			layer = &manifest.Blobs[index]
-			break
-		}
-	}
-	if layer == nil {
-		return fmt.Errorf("snapshot %s has no incremental rootfs layer", snapshot)
-	}
-	data, err := artifact.ReadAll(ctx, s.Store, layer.Digest, layer.Size)
+	layers, _, err := image.CollectRootfsLayers(manifest, artifact.MediaTypeRootfsIncremental, artifact.MediaTypeRootfsIncrementalChunk)
 	if err != nil {
 		return err
 	}
+	if len(layers) == 0 {
+		return fmt.Errorf("snapshot %s has no incremental rootfs layer", snapshot)
+	}
+	layer := layers[0]
 	tmp, err := os.CreateTemp("", "paca-restore-*.tar.gz")
 	if err != nil {
 		return err
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
+	if layer.Descriptor != nil {
+		data, err := artifact.ReadAll(ctx, s.Store, layer.Descriptor.Digest, layer.Descriptor.Size)
+		if err != nil {
+			tmp.Close()
+			return err
+		}
+		if _, err := tmp.Write(data); err != nil {
+			tmp.Close()
+			return err
+		}
+	} else {
+		reader, err := layer.Open(ctx, s.Store)
+		if err != nil {
+			tmp.Close()
+			return err
+		}
+		_, copyErr := io.Copy(tmp, reader)
+		reader.Close()
+		if copyErr != nil {
+			tmp.Close()
+			return copyErr
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		return err
@@ -269,31 +281,4 @@ func putBlob(ctx context.Context, store artifact.Store, mediaType artifact.Media
 		return artifact.Descriptor{}, err
 	}
 	return artifact.Descriptor{MediaType: mediaType, Digest: digest, Size: int64(len(data))}, nil
-}
-
-func putFileBlob(ctx context.Context, store artifact.Store, mediaType artifact.MediaType, path string) (artifact.Descriptor, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return artifact.Descriptor{}, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return artifact.Descriptor{}, err
-	}
-	// Hash first so the store sees the declared digest.
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return artifact.Descriptor{}, err
-	}
-	hash, err := artifact.FromReader(file)
-	if err != nil {
-		return artifact.Descriptor{}, err
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return artifact.Descriptor{}, err
-	}
-	if _, err := store.Put(ctx, hash, info.Size(), file); err != nil {
-		return artifact.Descriptor{}, err
-	}
-	return artifact.Descriptor{MediaType: mediaType, Digest: hash, Size: info.Size()}, nil
 }

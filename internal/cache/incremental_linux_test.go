@@ -65,6 +65,25 @@ func TestIncrementalRootfsSnapshotter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	twoManifest, err := store.GetManifest(ctx, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunkCount := 0
+	for _, descriptor := range twoManifest.Blobs {
+		if descriptor.MediaType == artifact.MediaTypeRootfsIncrementalChunk {
+			chunkCount++
+		}
+		if descriptor.MediaType == artifact.MediaTypeRootfsIncremental {
+			t.Fatal("new incremental snapshot wrote a monolithic layer")
+		}
+	}
+	if chunkCount == 0 {
+		t.Fatal("incremental snapshot has no chunked rootfs blobs")
+	}
+	if got := twoManifest.Annotations[artifact.AnnotationChunking]; got != image.RootfsChunkingAlgorithm {
+		t.Fatalf("chunking annotation = %q, want %q", got, image.RootfsChunkingAlgorithm)
+	}
 
 	restored := filepath.Join(t.TempDir(), "restored")
 	if err := snapshotter.Restore(ctx, two, restored); err != nil {

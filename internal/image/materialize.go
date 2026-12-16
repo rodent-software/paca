@@ -2,6 +2,7 @@ package image
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -107,21 +108,40 @@ func Materialize(
 		if err := os.MkdirAll(rootfsDir, 0o755); err != nil {
 			return Source{}, err
 		}
-		for index, descriptor := range manifest.Blobs {
+		layers, others, err := CollectRootfsLayers(manifest, artifact.MediaTypeRootfsLayer, artifact.MediaTypeRootfsChunk)
+		if err != nil {
+			return Source{}, err
+		}
+		for _, descriptor := range others {
 			if descriptor.MediaType == artifact.MediaTypeAgent {
 				continue
 			}
-			if descriptor.MediaType != artifact.MediaTypeRootfsLayer {
-				return Source{}, fmt.Errorf("blob %d: unsupported rootfs media type %s", index, descriptor.MediaType)
+			return Source{}, fmt.Errorf("unsupported rootfs media type %s", descriptor.MediaType)
+		}
+		for index, layer := range layers {
+			if layer.Descriptor != nil {
+				data, err := readBlob(ctx, store, *layer.Descriptor)
+				if err != nil {
+					return Source{}, fmt.Errorf("rootfs layer %d: %w", index, err)
+				}
+				if err := extractLayer(data, rootfsDir); err != nil {
+					return Source{}, fmt.Errorf("rootfs layer %d: %w", index, err)
+				}
+			} else {
+				reader, err := layer.Open(ctx, store)
+				if err != nil {
+					return Source{}, fmt.Errorf("rootfs layer %d: %w", index, err)
+				}
+				extractErr := extractLayerStream(reader, rootfsDir)
+				closeErr := reader.Close()
+				if extractErr != nil {
+					return Source{}, fmt.Errorf("rootfs layer %d: %w", index, extractErr)
+				}
+				if closeErr != nil {
+					return Source{}, fmt.Errorf("rootfs layer %d: %w", index, closeErr)
+				}
 			}
-			data, err := readBlob(ctx, store, descriptor)
-			if err != nil {
-				return Source{}, fmt.Errorf("rootfs layer %d: %w", index, err)
-			}
-			if err := extractLayer(data, rootfsDir); err != nil {
-				return Source{}, fmt.Errorf("rootfs layer %d: %w", index, err)
-			}
-			log(fmt.Sprintf("rootfs layer %d/%d extracted", index+1, len(manifest.Blobs)))
+			log(fmt.Sprintf("rootfs layer %d/%d extracted", index+1, len(layers)))
 			chunkCount++
 		}
 	} else {
@@ -234,6 +254,22 @@ func readBlob(ctx context.Context, store artifact.BlobStore, descriptor artifact
 }
 
 func extractLayer(data []byte, rootDir string) error {
+	return extractLayerStream(bytes.NewReader(data), rootDir)
+}
+
+func extractLayerStream(source io.Reader, rootDir string) error {
+	buffered := bufio.NewReader(source)
+	magic, _ := buffered.Peek(2)
+	var reader io.Reader = buffered
+	if len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
+		gz, err := gzip.NewReader(buffered)
+		if err != nil {
+			return err
+		}
+		defer gz.Close()
+		reader = gz
+	}
+
 	tmp, err := os.CreateTemp("", "paca-layer-*")
 	if err != nil {
 		return err
@@ -241,8 +277,7 @@ func extractLayer(data []byte, rootDir string) error {
 	name := tmp.Name()
 	defer os.Remove(name)
 	defer tmp.Close()
-
-	if err := decompressLayer(tmp, data); err != nil {
+	if _, err := io.Copy(tmp, reader); err != nil {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
@@ -252,20 +287,6 @@ func extractLayer(data []byte, rootDir string) error {
 		return err
 	}
 	return extractFiles(name, rootDir)
-}
-
-func decompressLayer(dst io.Writer, data []byte) error {
-	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
-		reader, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return err
-		}
-		defer reader.Close()
-		_, err = io.Copy(dst, reader)
-		return err
-	}
-	_, err := dst.Write(data)
-	return err
 }
 
 func applyWhiteouts(tarPath, rootDir string) error {

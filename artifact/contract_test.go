@@ -4,15 +4,17 @@ import "testing"
 
 func TestMediaTypeContract(t *testing.T) {
 	want := map[MediaType]string{
-		MediaTypeManifest:          "application/vnd.paca.image.v1+json",
-		MediaTypeConfig:            "application/vnd.paca.config.v1+json",
-		MediaTypeRootfsLayer:       "application/vnd.paca.rootfs.layer.v1.tar+gzip",
-		MediaTypeRootfsIncremental: "application/vnd.paca.rootfs.incremental.v1.tar+gzip",
-		MediaTypeCacheSnar:         "application/vnd.paca.cache.snar",
-		MediaTypeDiskChunk:         "application/vnd.paca.disk.chunk.v1",
-		MediaTypeNVRAM:             "application/vnd.paca.nvram.v1",
-		MediaTypeAgent:             "application/vnd.paca.agent.v1+json",
-		MediaTypeVHDXChunk:         "application/vnd.paca.vhdx.chunk.v1",
+		MediaTypeManifest:               "application/vnd.paca.image.v1+json",
+		MediaTypeConfig:                 "application/vnd.paca.config.v1+json",
+		MediaTypeRootfsLayer:            "application/vnd.paca.rootfs.layer.v1.tar+gzip",
+		MediaTypeRootfsChunk:            "application/vnd.paca.rootfs.chunk.v1+gzip",
+		MediaTypeRootfsIncremental:      "application/vnd.paca.rootfs.incremental.v1.tar+gzip",
+		MediaTypeRootfsIncrementalChunk: "application/vnd.paca.rootfs.incremental.chunk.v1+gzip",
+		MediaTypeCacheSnar:              "application/vnd.paca.cache.snar",
+		MediaTypeDiskChunk:              "application/vnd.paca.disk.chunk.v1",
+		MediaTypeNVRAM:                  "application/vnd.paca.nvram.v1",
+		MediaTypeAgent:                  "application/vnd.paca.agent.v1+json",
+		MediaTypeVHDXChunk:              "application/vnd.paca.vhdx.chunk.v1",
 	}
 	for mediaType, expected := range want {
 		if string(mediaType) != expected {
@@ -26,6 +28,8 @@ func TestAnnotationContract(t *testing.T) {
 		AnnotationRole:               "org.paca.role",
 		AnnotationDisk:               "org.paca.disk",
 		AnnotationOffset:             "org.paca.offset",
+		AnnotationLayer:              "org.paca.layer",
+		AnnotationChunking:           "org.paca.chunking",
 		AnnotationDiskSize:           "org.paca.disk-size",
 		AnnotationUncompressedSize:   "org.paca.uncompressed-size",
 		AnnotationUncompressedDigest: "org.paca.uncompressed-digest",

@@ -18,15 +18,22 @@ A Paca image is a JSON manifest plus content-addressed blobs:
   },
   "blobs": [
     {
-      "mediaType": "application/vnd.paca.rootfs.layer.v1.tar+gzip",
+      "mediaType": "application/vnd.paca.rootfs.chunk.v1+gzip",
       "digest": "sha256:...",
-      "size": 12345678
+      "size": 1048576,
+      "annotations": {
+        "org.paca.layer": "0",
+        "org.paca.offset": "0",
+        "org.paca.uncompressed-size": 1048512,
+        "org.paca.uncompressed-digest": "sha256:..."
+      }
     }
   ],
   "annotations": {
     "org.paca.guest.os": "linux",
     "org.paca.guest.arch": "amd64",
-    "org.paca.boot": "rootfs"
+    "org.paca.boot": "rootfs",
+    "org.paca.chunking": "fastcdc-v1(min=262144,avg=1048576,max=4194304)"
   }
 }
 ```
@@ -41,15 +48,19 @@ an OCI config.
 |---|---|
 | `application/vnd.paca.image.v1+json` | Image manifest |
 | `application/vnd.paca.config.v1+json` | Guest/config blob |
-| `application/vnd.paca.rootfs.layer.v1.tar+gzip` | Linux rootfs tar, gzip-compressed |
+| `application/vnd.paca.rootfs.layer.v1.tar+gzip` | Legacy monolithic Linux rootfs tar, gzip-compressed |
+| `application/vnd.paca.rootfs.chunk.v1+gzip` | Content-defined chunk of a Linux rootfs tar stream, gzip member |
 | `application/vnd.paca.disk.chunk.v1` | Raw disk chunk (macOS and Windows VZ) |
 | `application/vnd.paca.nvram.v1` | macOS NVRAM or Windows EFI variable store |
 | `application/vnd.paca.vhdx.chunk.v1` | Windows VHDX disk chunk (Hyper-V/HCS) |
 | `application/vnd.paca.agent.v1+json` | Paca guest-agent marker |
 
-The compression suffix is part of the media type. The current writer emits the
-gzip rootfs layer above. A future zstd writer must use a distinct media type;
-it must not reuse the gzip name.
+The compression suffix is part of the media type. The current writer splits the
+uncompressed rootfs tar stream with content-defined chunking and gzip-compresses
+each chunk as a separate member; concatenating those members in logical order
+is a valid gzip stream that decompresses to the original tar. Readers still
+accept the legacy monolithic `rootfs.layer.v1.tar+gzip` blob. A future zstd
+writer must use a distinct media type; it must not reuse the gzip name.
 
 ## Cache media types
 
@@ -58,7 +69,8 @@ are not valid output image media types:
 
 | Media type | Meaning |
 |---|---|
-| `application/vnd.paca.rootfs.incremental.v1.tar+gzip` | Incremental Linux rootfs snapshot |
+| `application/vnd.paca.rootfs.incremental.v1.tar+gzip` | Legacy monolithic incremental Linux rootfs snapshot |
+| `application/vnd.paca.rootfs.incremental.chunk.v1+gzip` | Content-defined chunk of an incremental Linux rootfs snapshot |
 | `application/vnd.paca.cache.snar` | GNU tar listed-incremental state |
 
 ## Disk layout
@@ -75,6 +87,23 @@ are not valid output image media types:
   its matching payload: VHDX on Hyper-V/HCS, raw disk + EFI variables on macOS
   VZ, and platform/backend mismatches are refused before boot.
 
+## Rootfs layout
+
+- A Linux rootfs layer is a sequential tar stream; new writers chunk the
+  uncompressed stream with a versioned, deterministic Gear-hash content-defined
+  chunker (`fastcdc-v1` with min 256 KiB, average 1 MiB, max 4 MiB).
+- Each chunk is stored as one gzip member under
+  `application/vnd.paca.rootfs.chunk.v1+gzip`. Concatenating the chunks for a
+  layer in offset order yields a valid multi-member gzip tar stream.
+- Every chunk records its layer in `org.paca.layer`, its uncompressed byte
+  offset in `org.paca.offset`, and its uncompressed size and digest in
+  `org.paca.uncompressed-size` / `org.paca.uncompressed-digest`.
+- The manifest records the chunking algorithm in `org.paca.chunking`.
+- Incremental cache snapshots use the same layout with
+  `application/vnd.paca.rootfs.incremental.chunk.v1+gzip`.
+- Legacy monolithic rootfs layers remain readable. Config, agent marker, NVRAM,
+  and cache `snar` blobs are small and stay unchunked.
+
 ## Annotations
 
 Manifest annotations currently used:
@@ -90,10 +119,12 @@ Manifest annotations currently used:
 - `org.paca.builder`
 - `org.paca.builder-version`
 - `org.paca.context`
+- `org.paca.chunking`
 
 Blob annotations currently used:
 
 - `org.paca.offset`
+- `org.paca.layer`
 - `org.paca.role`
 - `org.paca.disk`
 - `org.paca.uncompressed-size`
@@ -157,7 +188,7 @@ for the LFS API while continuing to use SSH for metadata commits.
 Metadata commits are ordinary Git pushes to the `paca` branch, so the token or
 Git credentials need write access and branch protection must allow the branch.
 Forge storage, bandwidth, and per-object limits also apply; Linux rootfs layers
-are currently one blob, while disk images are split into 64 MiB chunks.
+are content-defined chunks, while disk images are split into 64 MiB chunks.
 
 `paca image push` writes to a configured remote, `paca build --push` pushes its
 output, and `paca image pull` uses the local store for `paca://local/`

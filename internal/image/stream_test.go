@@ -220,14 +220,39 @@ func TestMaterializeStreamedAndSaveRootfsLayers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var savedLayer *artifact.Descriptor
+	chunkCount := 0
 	for index := range saved.Blobs {
-		if saved.Blobs[index].MediaType == artifact.MediaTypeRootfsLayer {
-			savedLayer = &saved.Blobs[index]
+		switch saved.Blobs[index].MediaType {
+		case artifact.MediaTypeRootfsChunk:
+			chunkCount++
+		case artifact.MediaTypeRootfsLayer:
+			t.Fatalf("saved manifest kept a monolithic rootfs layer: %+v", saved.Blobs[index])
 		}
 	}
-	if savedLayer == nil || savedLayer.Digest != layer.Digest || savedLayer.Size != layer.Size {
-		t.Fatalf("saved layer = %+v, want %+v", savedLayer, layer)
+	if chunkCount == 0 {
+		t.Fatal("saved manifest has no rootfs chunks")
+	}
+	if got := saved.Annotations[artifact.AnnotationChunking]; got != RootfsChunkingAlgorithm {
+		t.Fatalf("chunking annotation = %q, want %q", got, RootfsChunkingAlgorithm)
+	}
+	savedDir := filepath.Join(t.TempDir(), "saved")
+	if _, err := MaterializeStreamed(ctx, saved, "saved", savedDir, false, targetStore, nil); err != nil {
+		t.Fatal(err)
+	}
+	savedImage, err := Load(savedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedPaths, err := savedImage.RootfsLayers()
+	if err != nil || len(savedPaths) != 1 {
+		t.Fatalf("saved layers = %v, %v", savedPaths, err)
+	}
+	savedBytes, err := os.ReadFile(savedPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gunzipTest(t, savedBytes), gunzipTest(t, normalized.Bytes())) {
+		t.Fatal("chunked save did not round-trip the normalized rootfs tar")
 	}
 }
 
