@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS Linux guest default memory rootfs runs out of space on larger images"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T22:50:45Z
 labels:

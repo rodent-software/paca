@@ -1,6 +1,6 @@
 ---
 title: "runtime: choose disk rootfs when Linux HCS layers exceed memory"
-state: open
+state: merged
 author: keenan
 base: main
 head: a218855e3da2ff6fb842e1c083601c97ffaa0d76
@@ -8,6 +8,10 @@ head_ref: fix/linux-hcs-rootfs-budget
 closes:
   - 01MA0GT2SVTM0P7V11T9QPCEWN
 created: 2026-12-16T23:26:40Z
+merged_base: 207358adcd36b84efc10938c0b4028293f210e6d
+merged_head: e21c0bca720d14e809abd777d804849e137d62b3
+merged_by: keenan
+merged_at: 2026-12-16T23:56:15Z
 ---
 Fixes #173.
 
