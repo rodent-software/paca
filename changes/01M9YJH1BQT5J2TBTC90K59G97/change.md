@@ -1,0 +1,17 @@
+---
+title: "agent: share process and vsock implementations"
+state: open
+author: keenan
+base: linux-guest-shared
+head: 35aa59c2d6634464b7b8e0b21bb5672fdffc7501
+head_ref: agent-dedup
+created: 2026-12-16T04:42:17Z
+---
+Stacks on #147.
+
+- extract `internal/agent/process.go` with the shared pipe setup, PID/stdout/stderr/stdin accessors, Wait, and Close logic; add small Unux/Windows `signalProcess` and `processExitStatus` hooks
+- share the Unix adapter (`adapter_unix.go`) between Linux and Darwin; platform files now only provide `prepareUnixCommand` and user lookup (`resolveLinuxUser`/`resolveDarwinUser`)
+- simplify the Windows adapter to use the shared process wrapper
+- extract the shared AF_VSOCK listener/address/connection implementation (`listen_vsock.go`); Linux and Darwin platform files now only supply socket creation and deadline behavior
+
+Validation: `go test ./...`, `go test -race ./internal/agent`, Windows amd64 build/vet.
