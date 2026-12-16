@@ -1,20 +1,18 @@
 # Licensing
 
-Status: audit of the S0 engine choice, updated when the x86_64/arm64 direct KVM
-VMM replaced Cloud Hypervisor. This is an engineering summary, not legal
-advice; have counsel review the release bundle and EULA before a commercial
-ship.
+Status: audit of the S0 engine choice, updated when the x86_64 direct KVM VMM
+replaced Cloud Hypervisor. This is an engineering summary, not legal advice;
+have counsel review the release bundle and EULA before a commercial ship.
 
-## Direct KVM VMM (x86_64 and arm64)
+## Direct KVM VMM (x86_64)
 
-On `linux/amd64` and `linux/arm64` Paca now boots guests with its own in-process
-VMM in `internal/hypervisor/kvm` using only `/dev/kvm` and
-`golang.org/x/sys/unix` (BSD-3-Clause, already in Paca's permissive Go module
-graph). No Cloud Hypervisor binary is required or shipped for those paths, so
-the CH notices and MPL-2.0 source-offer obligations below no longer apply to a
-pure x86_64/arm64 Linux bundle. Other Linux architectures still compile the
-Cloud Hypervisor fallback (`machine_ch.go`) and need the CH audit if that
-fallback is distributed.
+On `linux/amd64` Paca now boots guests with its own in-process VMM in
+`internal/hypervisor/kvm` using only `/dev/kvm` and `golang.org/x/sys/unix`
+(BSD-3-Clause, already in Paca's permissive Go module graph). No Cloud
+Hypervisor binary is required or shipped for that path, so the CH notices and
+MPL-2.0 source-offer obligations below no longer apply to a pure x86_64 Linux
+bundle. Older/non-amd64 Linux hosts still compile the Cloud Hypervisor fallback
+(`machine_ch.go`) and need the CH audit if that fallback is distributed.
 
 ## Engines
 

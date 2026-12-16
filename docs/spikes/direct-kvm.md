@@ -1,12 +1,10 @@
 # Direct KVM spike (S0 follow-up)
 
-Status: **done in the spike and integrated as the `linux/amd64` and `linux/arm64`
-Paca backends**, 2026-12-15. `internal/hypervisor/kvm` boots the product Linux
-guest directly on `/dev/kvm`; the original harness remains in `spike/kvm` for
-experiments. Cloud Hypervisor is still compiled as the fallback for other Linux
-architectures (`machine_ch.go`). The arm64 KVM path is built and its generated
-DTB/guest assets were boot-tested under QEMU TCG, but it still needs a run on
-real arm64 KVM hardware.
+Status: **proven in the spike and now integrated as the `linux/amd64` Paca
+backend**, 2026-12-15. `internal/hypervisor/kvm` boots the product Linux guest
+directly on `/dev/kvm`; the original harness remains in `spike/kvm` for
+experiments. Cloud Hypervisor is still compiled as the non-amd64 Linux fallback
+(`machine_ch.go`).
 
 This spike started from the replacement question: how much of Paca's Linux
 guest path is KVM, and how much is Cloud Hypervisor's device model? A small Go
@@ -18,9 +16,9 @@ Firecracker or a host kernel module.
 
 The spike itself remains deliberately small and x86_64-only; it also grew the
 minimal MP table used for x86 SMP. The production implementation adds multiple
-shares, the `hypervisor.Machine` / `GuestNetworkAcceptor` lifecycle, and an
-arm64 backend using a generated flattened device tree, GICv3, PSCI and a PL011
-console. It still has no ACPI/PCI.
+shares and the `hypervisor.Machine` / `GuestNetworkAcceptor` lifecycle. It is
+still x86_64-only and uses virtio-mmio discovered through the kernel command
+line (no ACPI/PCI).
 
 ## What the spike implements
 
@@ -210,48 +208,6 @@ the guest basename returned 0 without creating the file; the shared
 `copyOutDirectory` helper now tracks the extracted name so both Linux and
 macOS-Linux-guest copy paths rename it to the requested destination.
 
-## arm64 direct backend
-
-`internal/hypervisor/kvm/direct_vmm_arm64.go` adds the arm64 path using the
-same shared virtio devices (now with a guest-physical memory base) and
-`hypervisor.Machine` implementation:
-
-- uncompressed arm64 `Image` loading at RAM base `0x40000000` + 2 MiB, initrd
-  after the kernel, DTB after the initrd (QEMU `virt`-style layout), plus a
-  generated FDT v17 with `/chosen`, `/memory`, `/cpus`, `/psci` (`hvc`,
-  PSCI 0.2), `/intc` (GICv3), `/timer`, `/pl011` and `/virtio_mmio` nodes;
-- KVM ARM vCPU initialization with PSCI 0.2, power-off secondary CPUs for
-  `PSCI CPU_ON`, core-register setup (`x0` = DTB, PC = Image entry, EL1h
-  PSTATE), `KVM_ARM_PREFERRED_TARGET`, and `KVM_SET_ONE_REG` core register IDs;
-- in-kernel VGICv3 setup (`KVM_CREATE_DEVICE`, distributor and redistributor
-  regions, `NR_IRQS`, `CTRL_INIT`) and GIC SPI injection through `KVM_IRQ_LINE`
-  with edge-triggered virtio-mmio SPIs;
-- a polled PL011 MMIO console feeding the existing serial sink;
-- `Image` preferred over `vmlinuz` for arm64 assets, `console=ttyAMA0`, and
-  `scripts/build-linux-guest.sh` now downloads the target Alpine repository
-  packages directly, so `PACA_ARCH=arm64` builds arm64 `Image` plus arm64
-  `paca-init`/`paca-agent`/initramfs on an amd64 host.
-
-Validation done from the amd64 host:
-
-- `GOOS=linux GOARCH=arm64` builds `paca`, the `kvm` package tests and the
-  runtime tests; `go test ./internal/hypervisor/kvm ./internal/runtime` covers
-  the shared device/Dtb/PL011 helpers on amd64;
-- generated DTB validated with `dtc`, then used to boot the Alpine 6.12.122
-  arm64 `Image` + initramfs under QEMU TCG (`gic-version=3`, `-cpu cortex-a57`,
-  2 vCPUs): Linux detected both GICv3 redistributors, the PL011 console and
-  timer, ran the initramfs init, and printed `PACA ARM64 TCG BOOT OK`;
-- the product arm64 initramfs also booted under QEMU TCG to `paca-init` and
-  loaded `fuse` via its modules;
-- `PACA_ARCH=arm64 PACA_LINUX_GUEST_DIR=/tmp/arm64-guest-assets
-  scripts/build-linux-guest.sh` produced a valid arm64 `Image`, arm64 Go
-  initramfs binaries, module set and scratch disk on this x86_64 host.
-
-Still unverified: the actual arm64 `/dev/kvm` VMM path on arm64 hardware
-(KVM_ARM_VCPU_INIT/VGIC ioctls, PSCI CPU_ON, and the PL011 MMIO model against
-the kernel driver). The arm64 path should not be treated as hardware-proven
-until that run is done.
-
 ## Findings for the product implementation
 
 - `KVM_RUN` requires its ioctl argument to be **0**; the `kvm_run` structure is
@@ -286,14 +242,10 @@ until that run is done.
 
 ## Next steps
 
-1. Run the arm64 direct backend on real arm64 KVM hardware and exercise
-   run/create/exec/cp, SMP, NAT, virtio-fs and virtio-blk; fix anything the
-   KVM ioctl/VGIC/PL011 hardware path exposes. The arm64 layout currently caps
-   vCPUs at 123 (single GICR region in the QEMU-virt-style memory map); raise
-   that if arm64 hosts with more CPUs need larger `--cpu` values.
-2. Remove the leftover Cloud Hypervisor runtime plumbing from the amd64/arm64
-   build path/CLI help and decide whether the remaining non-arm64/non-amd64
-   Linux fallback stays in the product.
+1. Decide whether the non-amd64 Linux fallback stays in the product or gets
+   replaced by a direct arm64 boot path (Image, DTB, GIC, PSCI).
+2. Remove the leftover Cloud Hypervisor runtime plumbing from the amd64 build
+   path/CLI help once that decision is made.
 3. Harden the direct backend further: full vsock shutdown and credit edge
    cases, vhost-user error/reconnect handling after device setup, and tests for
    the remaining ring/device helpers.

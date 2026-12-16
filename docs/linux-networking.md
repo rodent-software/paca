@@ -11,10 +11,10 @@ network over virtio-vsock both work; `none` remains the default.
 - The host may block unprivileged user namespaces. This Ubuntu host does:
   `kernel.apparmor_restrict_unprivileged_userns=1`, and `unshare -Ur` fails on
   `/proc/self/uid_map`.
-- Cloud Hypervisor is the historical Linux engine and remains the fallback on
-  other Linux architectures; the amd64/arm64 direct KVM VMM provides the same
-  guest-initiated vsock transport in-process. Neither engine has a built-in
-  user-mode network backend.
+- Cloud Hypervisor is the historical Linux engine and remains the non-amd64
+  fallback; the x86_64 direct KVM VMM provides the same guest-initiated vsock
+  transport in-process. Neither engine has a built-in user-mode network
+  backend.
 - Guest services should be reachable from the host, and normal workloads
   should get outbound DNS/TCP/UDP without a host network setup.
 

@@ -92,9 +92,9 @@ for one job and 185 ms for two concurrent jobs.
   of paying a cold boot for every job.
 
 The normal install needs no daemon and no root. Linux needs KVM and virtiofsd;
-on x86_64 and arm64 the direct KVM VMM is built into Paca, while other Linux
-architectures also need Cloud Hypervisor. macOS uses the
-Virtualization.framework that ships with the OS.
+on x86_64 the direct KVM VMM is built into Paca, while other Linux architectures
+also need Cloud Hypervisor. macOS uses the Virtualization.framework that ships
+with the OS.
 
 ## Start here
 
