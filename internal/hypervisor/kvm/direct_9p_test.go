@@ -4,9 +4,11 @@ package kvm
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -437,4 +439,107 @@ func TestP9ServerXattrs(t *testing.T) {
 	if typ != p9Rlerror || binary.LittleEndian.Uint32(rbody) != uint32(unix.EROFS) {
 		t.Fatalf("read-only xattr create = type %d body %x", typ, rbody)
 	}
+}
+
+func TestP9ServerConcurrentRequests(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 8; i++ {
+		name := fmt.Sprintf("file-%d", i)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(fmt.Sprintf("payload-%d", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := newP9Server(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ver := append(p9Put32(nil, 64<<10), p9TestStr("9P2000.L")...)
+	p9TestOK(t, s, p9Tversion, p9NoTag, ver, p9Rversion)
+	attach := p9Put32(nil, 1)
+	attach = p9Put32(attach, p9NoFID)
+	attach = append(attach, p9TestStr("")...)
+	attach = append(attach, p9TestStr("")...)
+	attach = p9Put32(attach, 0)
+	p9TestOK(t, s, p9Tattach, 1, attach, p9Rattach)
+	for i := 0; i < 8; i++ {
+		fid := uint32(100 + i)
+		walk := p9Put32(nil, 1)
+		walk = p9Put32(walk, fid)
+		walk = p9Put16(walk, 1)
+		walk = append(walk, p9TestStr(fmt.Sprintf("file-%d", i))...)
+		p9TestOK(t, s, p9Twalk, uint16(2+i), walk, p9Rwalk)
+		p9TestOK(t, s, p9Tlopen, uint16(20+i), p9Put32(p9Put32(nil, fid), 0), p9Rlopen)
+	}
+	readPayload := func(fid uint32) []byte {
+		p := p9Put32(nil, fid)
+		p = p9Put64(p, 0)
+		return p9Put32(p, 64)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 40)
+	for i := 0; i < 8; i++ {
+		fid := uint32(100 + i)
+		want := fmt.Sprintf("payload-%d", i)
+		for j := 0; j < 4; j++ {
+			wg.Add(1)
+			go func(fid uint32, want string, tag uint16) {
+				defer wg.Done()
+				resp := s.Handle(p9Message(p9Tread, tag, readPayload(fid)), 64<<10)
+				if len(resp) < 11 || resp[4] != p9Rread {
+					errs <- fmt.Errorf("fid %d response = %x", fid, resp)
+					return
+				}
+				body := resp[7:]
+				n := binary.LittleEndian.Uint32(body[:4])
+				if int(n)+4 > len(body) || string(body[4:4+n]) != want {
+					errs <- fmt.Errorf("fid %d read = %q, want %q", fid, body[4:4+n], want)
+				}
+			}(fid, want, uint16(100+i*4+j))
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	// Concurrent read/clunk on the same fid: reads must either return data or
+	// EBADF, never race or corrupt state.
+	clunkFid := uint32(200)
+	walk := p9Put32(nil, 1)
+	walk = p9Put32(walk, clunkFid)
+	walk = p9Put16(walk, 1)
+	walk = append(walk, p9TestStr("file-0")...)
+	p9TestOK(t, s, p9Twalk, 200, walk, p9Rwalk)
+	p9TestOK(t, s, p9Tlopen, 201, p9Put32(p9Put32(nil, clunkFid), 0), p9Rlopen)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 32; i++ {
+			resp := s.Handle(p9Message(p9Tread, uint16(300+i), readPayload(clunkFid)), 64<<10)
+			if len(resp) < 11 {
+				t.Errorf("short response while clunking: %x", resp)
+				return
+			}
+			if resp[4] != p9Rread && resp[4] != p9Rlerror {
+				t.Errorf("unexpected response type %d while clunking", resp[4])
+				return
+			}
+		}
+	}()
+	p9TestOK(t, s, p9Tclunk, 202, p9Put32(nil, clunkFid), p9Rclunk)
+	<-done
+	// All handles can still be clunked concurrently after reads complete.
+	var clunkWG sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		clunkWG.Add(1)
+		go func(fid uint32, tag uint16) {
+			defer clunkWG.Done()
+			resp := s.Handle(p9Message(p9Tclunk, tag, p9Put32(nil, fid)), 64<<10)
+			if len(resp) < 7 || resp[4] != p9Rclunk {
+				t.Errorf("clunk fid %d response = %x", fid, resp)
+			}
+		}(uint32(100+i), uint16(400+i))
+	}
+	clunkWG.Wait()
 }

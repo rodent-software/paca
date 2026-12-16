@@ -156,6 +156,11 @@ type p9XattrCreate struct {
 }
 
 type p9Fid struct {
+	id uint32
+
+	mu      sync.Mutex
+	dropped bool
+
 	path   string // slash-separated path relative to the share root, "" = root
 	fd     int
 	opened bool
@@ -170,7 +175,9 @@ type p9Server struct {
 	readOnly bool
 	msize    uint32
 
-	mu   sync.Mutex
+	lifecycle sync.RWMutex // Held shared by Handle and exclusively by Close.
+
+	mu   sync.Mutex // Protects fids and msize.
 	fids map[uint32]*p9Fid
 }
 
@@ -188,20 +195,37 @@ func newP9Server(dir string, readOnly bool) (*p9Server, error) {
 }
 
 func (s *p9Server) Close() error {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	fids := make([]*p9Fid, 0, len(s.fids))
 	for id, fid := range s.fids {
-		if fid.fd >= 0 {
-			_ = unix.Close(fid.fd)
-		}
 		delete(s.fids, id)
+		fids = append(fids, fid)
 	}
-	if s.rootFD >= 0 {
-		err := unix.Close(s.rootFD)
-		s.rootFD = -1
-		return err
+	rootFD := s.rootFD
+	s.rootFD = -1
+	s.mu.Unlock()
+	var firstErr error
+	for _, fid := range fids {
+		fid.mu.Lock()
+		if !fid.dropped {
+			fid.dropped = true
+			if fid.fd >= 0 {
+				if err := unix.Close(fid.fd); err != nil && firstErr == nil {
+					firstErr = err
+				}
+				fid.fd = -1
+			}
+		}
+		fid.mu.Unlock()
 	}
-	return nil
+	if rootFD >= 0 {
+		if err := unix.Close(rootFD); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func p9Put16(b []byte, v uint16) []byte { return append(b, byte(v), byte(v>>8)) }
@@ -441,32 +465,105 @@ func p9DTFromMode(mode uint32) uint8 {
 
 func p9IsDir(st unix.Stat_t) bool { return st.Mode&unix.S_IFMT == unix.S_IFDIR }
 
-func (s *p9Server) fid(id uint32) (*p9Fid, error) {
-	fid, ok := s.fids[id]
-	if !ok {
-		return nil, unix.EBADF
-	}
-	return fid, nil
+func (s *p9Server) fidExists(id uint32) bool {
+	s.mu.Lock()
+	_, ok := s.fids[id]
+	s.mu.Unlock()
+	return ok
 }
 
-func (s *p9Server) dropFid(id uint32) error {
+func (s *p9Server) lockFid(id uint32) (*p9Fid, func(), error) {
+	s.mu.Lock()
 	fid, ok := s.fids[id]
+	s.mu.Unlock()
 	if !ok {
-		return unix.EBADF
+		return nil, nil, unix.EBADF
 	}
-	delete(s.fids, id)
+	fid.mu.Lock()
+	if fid.dropped {
+		fid.mu.Unlock()
+		return nil, nil, unix.EBADF
+	}
+	return fid, fid.mu.Unlock, nil
+}
+
+func (s *p9Server) lockFidPair(aID, bID uint32) (*p9Fid, *p9Fid, func(), error) {
+	if aID == bID {
+		fid, unlock, err := s.lockFid(aID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return fid, fid, unlock, nil
+	}
+	if aID < bID {
+		a, unlockA, err := s.lockFid(aID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		b, unlockB, err := s.lockFid(bID)
+		if err != nil {
+			unlockA()
+			return nil, nil, nil, err
+		}
+		return a, b, func() { unlockB(); unlockA() }, nil
+	}
+	b, unlockB, err := s.lockFid(bID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	a, unlockA, err := s.lockFid(aID)
+	if err != nil {
+		unlockB()
+		return nil, nil, nil, err
+	}
+	return a, b, func() { unlockA(); unlockB() }, nil
+}
+
+func (s *p9Server) addFid(fid *p9Fid) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.fids[fid.id]; exists {
+		return unix.EBUSY
+	}
+	s.fids[fid.id] = fid
+	return nil
+}
+
+// dropFidLocked detaches fid from the table and closes it. The caller holds
+// fid.mu.
+func (s *p9Server) dropFidLocked(fid *p9Fid) error {
+	s.mu.Lock()
+	if s.fids[fid.id] == fid {
+		delete(s.fids, fid.id)
+	}
+	s.mu.Unlock()
+	fid.dropped = true
 	if fid.fd >= 0 {
-		return unix.Close(fid.fd)
+		fd := fid.fd
+		fid.fd = -1
+		return unix.Close(fd)
 	}
 	return nil
 }
 
-func (s *p9Server) closeAllFidsLocked() {
+func (s *p9Server) closeAllFids() {
+	s.mu.Lock()
+	fids := make([]*p9Fid, 0, len(s.fids))
 	for id, fid := range s.fids {
-		if fid.fd >= 0 {
-			_ = unix.Close(fid.fd)
-		}
 		delete(s.fids, id)
+		fids = append(fids, fid)
+	}
+	s.mu.Unlock()
+	for _, fid := range fids {
+		fid.mu.Lock()
+		if !fid.dropped {
+			fid.dropped = true
+			if fid.fd >= 0 {
+				_ = unix.Close(fid.fd)
+				fid.fd = -1
+			}
+		}
+		fid.mu.Unlock()
 	}
 }
 
@@ -499,14 +596,15 @@ func (s *p9Server) xattrwalk(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad || newID == p9NoFID || strings.ContainsRune(name, 0) {
 		return nil, 0, unix.EINVAL
 	}
-	old, err := s.fid(id)
+	old, unlockOld, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockOld()
 	if old.opened || len(old.xattrData) > 0 || old.xattrCreate != nil {
 		return nil, 0, unix.EINVAL
 	}
-	if _, exists := s.fids[newID]; exists {
+	if newID == id || s.fidExists(newID) {
 		return nil, 0, unix.EBUSY
 	}
 	path, cleanup, err := s.xattrProcPath(old.path)
@@ -544,7 +642,9 @@ func (s *p9Server) xattrwalk(d *p9Decoder) ([]byte, uint8, error) {
 			data = data[:n]
 		}
 	}
-	s.fids[newID] = &p9Fid{path: old.path, fd: -1, xattrData: data}
+	if err := s.addFid(&p9Fid{id: newID, path: old.path, fd: -1, xattrData: data}); err != nil {
+		return nil, 0, err
+	}
 	return p9Put64(nil, uint64(len(data))), p9Rxattrwalk, nil
 }
 
@@ -565,10 +665,11 @@ func (s *p9Server) xattrcreat(d *p9Decoder) ([]byte, uint8, error) {
 	if flags&^uint32(unix.XATTR_CREATE|unix.XATTR_REPLACE) != 0 {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if len(fid.xattrData) > 0 || fid.xattrCreate != nil {
 		return nil, 0, unix.EINVAL
 	}
@@ -601,6 +702,8 @@ func (s *p9Server) commitXattr(fid *p9Fid) error {
 // response message. maxReply is the number of bytes available in the guest's
 // reply buffer.
 func (s *p9Server) Handle(req []byte, maxReply int) []byte {
+	s.lifecycle.RLock()
+	defer s.lifecycle.RUnlock()
 	if len(req) < 7 {
 		return nil
 	}
@@ -615,10 +718,7 @@ func (s *p9Server) Handle(req []byte, maxReply int) []byte {
 		maxReply = 11
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	payload, rtyp, err := s.dispatchLocked(typ, dec, maxReply)
+	payload, rtyp, err := s.dispatch(typ, dec, maxReply)
 	if dec.bad && err == nil {
 		err = unix.EINVAL
 	}
@@ -637,7 +737,7 @@ func (s *p9Server) Handle(req []byte, maxReply int) []byte {
 	return resp
 }
 
-func (s *p9Server) dispatchLocked(typ uint8, d *p9Decoder, maxReply int) ([]byte, uint8, error) {
+func (s *p9Server) dispatch(typ uint8, d *p9Decoder, maxReply int) ([]byte, uint8, error) {
 	switch typ {
 	case p9Tversion:
 		return s.version(d)
@@ -690,8 +790,8 @@ func (s *p9Server) dispatchLocked(typ uint8, d *p9Decoder, maxReply int) ([]byte
 	case p9Tlock:
 		// A guest is one 9P client; the kernel already enforces local locks.
 		// Accept advisory lock requests so guest applications do not fail.
-		if _, err := s.fid(d.u32()); err != nil {
-			return nil, 0, err
+		if !s.fidExists(d.u32()) {
+			return nil, 0, unix.EBADF
 		}
 		d.u8()
 		d.u32()
@@ -701,11 +801,9 @@ func (s *p9Server) dispatchLocked(typ uint8, d *p9Decoder, maxReply int) ([]byte
 		d.str()
 		return []byte{0}, p9Rlock, nil
 	case p9Tgetlock:
-		fid, err := s.fid(d.u32())
-		if err != nil {
-			return nil, 0, err
+		if !s.fidExists(d.u32()) {
+			return nil, 0, unix.EBADF
 		}
-		_ = fid
 		d.u8()
 		d.u64()
 		d.u64()
@@ -743,8 +841,10 @@ func (s *p9Server) version(d *p9Decoder) ([]byte, uint8, error) {
 	if msize < 1024 {
 		msize = 1024
 	}
+	s.closeAllFids()
+	s.mu.Lock()
 	s.msize = msize
-	s.closeAllFidsLocked()
+	s.mu.Unlock()
 	payload := p9Put32(nil, msize)
 	payload = p9PutString(payload, "9P2000.L")
 	return payload, p9Rversion, nil
@@ -767,7 +867,9 @@ func (s *p9Server) attach(d *p9Decoder) ([]byte, uint8, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	s.fids[id] = &p9Fid{path: "", fd: -1}
+	if err := s.addFid(&p9Fid{id: id, path: "", fd: -1}); err != nil {
+		return nil, 0, err
+	}
 	return p9PutQID(nil, p9QIDFromStat(st)), p9Rattach, nil
 }
 
@@ -785,14 +887,15 @@ func (s *p9Server) walk(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
-	old, err := s.fid(id)
-	if err != nil {
-		return nil, 0, err
-	}
 	if newID == p9NoFID {
 		return nil, 0, unix.EINVAL
 	}
-	if _, exists := s.fids[newID]; exists {
+	old, unlockOld, err := s.lockFid(id)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer unlockOld()
+	if newID == id || s.fidExists(newID) {
 		return nil, 0, unix.EBUSY
 	}
 	if old.opened || len(old.xattrData) > 0 || old.xattrCreate != nil {
@@ -800,12 +903,12 @@ func (s *p9Server) walk(d *p9Decoder) ([]byte, uint8, error) {
 	}
 	path := old.path
 	if n == 0 {
-		st, err := s.statPath(path)
-		if err != nil {
+		if _, err := s.statPath(path); err != nil {
 			return nil, 0, err
 		}
-		_ = st
-		s.fids[newID] = &p9Fid{path: path, fd: -1}
+		if err := s.addFid(&p9Fid{id: newID, path: path, fd: -1}); err != nil {
+			return nil, 0, err
+		}
 		return p9Put16(nil, 0), p9Rwalk, nil
 	}
 	var qids []p9QID
@@ -838,8 +941,9 @@ func (s *p9Server) walk(d *p9Decoder) ([]byte, uint8, error) {
 		payload = p9PutQID(payload, q)
 	}
 	if len(qids) == len(names) {
-		s.fids[newID] = &p9Fid{path: path, fd: -1}
-		// n == 0 is handled above; qids has the final qid for n > 0.
+		if err := s.addFid(&p9Fid{id: newID, path: path, fd: -1}); err != nil {
+			return nil, 0, err
+		}
 	}
 	return payload, p9Rwalk, nil
 }
@@ -902,10 +1006,11 @@ func (s *p9Server) lopen(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if fid.opened || len(fid.xattrData) > 0 || fid.xattrCreate != nil {
 		return nil, 0, unix.EINVAL
 	}
@@ -955,10 +1060,11 @@ func (s *p9Server) lcreate(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if fid.opened || len(fid.xattrData) > 0 || fid.xattrCreate != nil {
 		return nil, 0, unix.EINVAL
 	}
@@ -1006,10 +1112,11 @@ func (s *p9Server) read(d *p9Decoder, maxReply int) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if count < 0 {
 		return nil, 0, unix.EINVAL
 	}
@@ -1076,10 +1183,11 @@ func (s *p9Server) write(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
@@ -1113,13 +1221,15 @@ func (s *p9Server) clunk(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	commitErr := s.commitXattr(fid)
-	if err := s.dropFid(id); err != nil {
-		return nil, 0, err
+	dropErr := s.dropFidLocked(fid)
+	if dropErr != nil {
+		return nil, 0, dropErr
 	}
 	if commitErr != nil {
 		return nil, 0, commitErr
@@ -1135,10 +1245,11 @@ func (s *p9Server) remove(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if fid.path == "" {
 		return nil, 0, unix.EPERM
 	}
@@ -1153,7 +1264,7 @@ func (s *p9Server) remove(d *p9Decoder) ([]byte, uint8, error) {
 		flags = unix.AT_REMOVEDIR
 	}
 	err = unix.Unlinkat(parent, name, flags)
-	_ = s.dropFid(id)
+	_ = s.dropFidLocked(fid)
 	return nil, p9Rremove, err
 }
 
@@ -1172,10 +1283,11 @@ func (s *p9Server) getattr(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	st, err := s.statFid(fid)
 	if err != nil {
 		return nil, 0, err
@@ -1224,10 +1336,11 @@ func (s *p9Server) setattr(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if valid&p9SetSize != 0 {
 		fd := fid.fd
 		owned := false
@@ -1336,10 +1449,11 @@ func (s *p9Server) readlink(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if fid.path == "" {
 		return nil, 0, unix.EINVAL
 	}
@@ -1375,10 +1489,11 @@ func (s *p9Server) symlink(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	isDir, err := s.isDirPath(fid.path)
 	if err != nil {
 		return nil, 0, err
@@ -1417,10 +1532,11 @@ func (s *p9Server) mkdir(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	dirFD, err := s.openDir(fid.path)
 	if err != nil {
 		return nil, 0, err
@@ -1457,10 +1573,11 @@ func (s *p9Server) mknod(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	dirFD, err := s.openDir(fid.path)
 	if err != nil {
 		return nil, 0, err
@@ -1496,14 +1613,11 @@ func (s *p9Server) renameat(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	oldFid, err := s.fid(oldID)
+	oldFid, newFid, unlockFids, err := s.lockFidPair(oldID, newID)
 	if err != nil {
 		return nil, 0, err
 	}
-	newFid, err := s.fid(newID)
-	if err != nil {
-		return nil, 0, err
-	}
+	defer unlockFids()
 	oldDir, err := s.openDir(oldFid.path)
 	if err != nil {
 		return nil, 0, err
@@ -1531,14 +1645,11 @@ func (s *p9Server) rename(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	oldFid, err := s.fid(id)
+	oldFid, newFid, unlockFids, err := s.lockFidPair(id, newID)
 	if err != nil {
 		return nil, 0, err
 	}
-	newFid, err := s.fid(newID)
-	if err != nil {
-		return nil, 0, err
-	}
+	defer unlockFids()
 	if oldFid.path == "" {
 		return nil, 0, unix.EPERM
 	}
@@ -1570,10 +1681,11 @@ func (s *p9Server) unlinkat(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	dirFD, err := s.openDir(fid.path)
 	if err != nil {
 		return nil, 0, err
@@ -1596,14 +1708,11 @@ func (s *p9Server) link(d *p9Decoder) ([]byte, uint8, error) {
 	if s.readOnly {
 		return nil, 0, unix.EROFS
 	}
-	dirFid, err := s.fid(dirID)
+	dirFid, oldFid, unlockFids, err := s.lockFidPair(dirID, oldID)
 	if err != nil {
 		return nil, 0, err
 	}
-	oldFid, err := s.fid(oldID)
-	if err != nil {
-		return nil, 0, err
-	}
+	defer unlockFids()
 	if oldFid.path == "" {
 		return nil, 0, unix.EPERM
 	}
@@ -1623,9 +1732,12 @@ func (s *p9Server) link(d *p9Decoder) ([]byte, uint8, error) {
 }
 
 func (s *p9Server) statfs(d *p9Decoder) ([]byte, uint8, error) {
-	if _, err := s.fid(d.u32()); err != nil {
+	fid, unlockFid, err := s.lockFid(d.u32())
+	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
+	_ = fid
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
@@ -1655,10 +1767,11 @@ func (s *p9Server) fsync(d *p9Decoder) ([]byte, uint8, error) {
 	if d.bad {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if !fid.opened {
 		return nil, 0, unix.EINVAL
 	}
@@ -1679,10 +1792,11 @@ func (s *p9Server) readdir(d *p9Decoder, maxReply int) ([]byte, uint8, error) {
 	if d.bad || count < 0 {
 		return nil, 0, unix.EINVAL
 	}
-	fid, err := s.fid(id)
+	fid, unlockFid, err := s.lockFid(id)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlockFid()
 	if !fid.opened && fid.fd < 0 {
 		return nil, 0, unix.EBADF
 	}

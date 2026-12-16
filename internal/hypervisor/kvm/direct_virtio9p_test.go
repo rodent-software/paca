@@ -168,21 +168,24 @@ func TestVirtio9PQueueHelpersAndMalformedRequests(t *testing.T) {
 	d.mu.Unlock()
 	waitP9Used(t, d, uint16(len(heads)))
 
-	used := func(i int) (head uint16, written uint32) {
-		raw := mem[testP9UsedBase+4+i*8 : testP9UsedBase+4+i*8+8]
-		return binary.LittleEndian.Uint16(raw[0:2]), binary.LittleEndian.Uint32(raw[4:8])
-	}
+	usedByHead := map[uint16]uint32{}
 	for i := 0; i < len(heads); i++ {
-		head, written := used(i)
-		if head != heads[i] {
-			t.Fatalf("used[%d] head = %d, want %d", i, head, heads[i])
+		raw := mem[testP9UsedBase+4+i*8 : testP9UsedBase+4+i*8+8]
+		head := binary.LittleEndian.Uint16(raw[0:2])
+		written := binary.LittleEndian.Uint32(raw[4:8])
+		usedByHead[head] = written
+	}
+	for _, head := range heads {
+		written, ok := usedByHead[head]
+		if !ok {
+			t.Fatalf("missing used entry for head %d", head)
 		}
-		if i == 3 {
+		if head == 4 {
 			if written < 7 || mem[testP9RespBase+4] != p9Rversion {
 				t.Fatalf("valid response written=%d type=%d", written, mem[testP9RespBase+4])
 			}
 		} else if written != 0 {
-			t.Fatalf("malformed/short reply %d written = %d, want 0", i, written)
+			t.Fatalf("malformed/short reply head %d written = %d, want 0", head, written)
 		}
 	}
 
@@ -253,5 +256,62 @@ func TestVirtio9PConfigAndReset(t *testing.T) {
 	d.mu.Unlock()
 	if epoch != before+1 || queue.ready || queue.num != 0 {
 		t.Fatalf("after reset epoch=%d (was %d) queue=%+v", epoch, before, queue)
+	}
+}
+
+func TestVirtio9PConcurrentRequests(t *testing.T) {
+	dir := t.TempDir()
+	mem := make([]byte, 1<<20)
+	d, err := newVirtio9PDevice(mem, 0, -1, 0, 0, "paca-test", dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	const n = 8
+	for i := 0; i < n; i++ {
+		tag := uint16(100 + i)
+		verPayload := append(p9Put32(nil, 64<<10), p9TestStr("9P2000.L")...)
+		req := p9Message(p9Tversion, tag, verPayload)
+		reqAddr := uint64(testP9ReqBase + i*256)
+		respAddr := uint64(testP9RespBase + i*1024)
+		copy(mem[reqAddr:], req)
+		writeP9Desc(mem, i*2, reqAddr, uint32(len(req)), virtioDescNext, uint16(i*2+1))
+		writeP9Desc(mem, i*2+1, respAddr, 1024, virtioDescWrite, 0)
+		binary.LittleEndian.PutUint16(mem[testP9AvailBase+4+i*2:], uint16(i*2))
+	}
+	binary.LittleEndian.PutUint16(mem[testP9AvailBase+2:], n)
+	d.mu.Lock()
+	d.queue = p9Queue{
+		num:   16,
+		desc:  testP9DescBase,
+		avail: testP9AvailBase,
+		used:  testP9UsedBase,
+		ready: true,
+	}
+	d.notifyLocked()
+	d.mu.Unlock()
+	waitP9Used(t, d, n)
+	seen := map[uint16]bool{}
+	for i := 0; i < n; i++ {
+		raw := mem[testP9UsedBase+4+i*8 : testP9UsedBase+4+i*8+8]
+		head := int(binary.LittleEndian.Uint16(raw[0:2]))
+		written := int(binary.LittleEndian.Uint32(raw[4:8]))
+		if head%2 != 0 || head/2 >= n {
+			t.Fatalf("used[%d] head = %d", i, head)
+		}
+		idx := head / 2
+		respAddr := testP9RespBase + idx*1024
+		if written < 7 || mem[respAddr+4] != p9Rversion {
+			t.Fatalf("response %d written=%d type=%d", idx, written, mem[respAddr+4])
+		}
+		tag := binary.LittleEndian.Uint16(mem[respAddr+5 : respAddr+7])
+		if int(tag) != 100+idx || seen[tag] {
+			t.Fatalf("response tag = %d for request %d (seen=%v)", tag, idx, seen[tag])
+		}
+		seen[tag] = true
+	}
+	if len(seen) != n {
+		t.Fatalf("responses received = %d, want %d", len(seen), n)
 	}
 }

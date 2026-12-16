@@ -19,6 +19,7 @@ const (
 	virtio9PQueueMax    = 128
 	virtio9PFeatureTag  = 0
 	virtio9PConfigSpace = 0x100
+	virtio9PWorkers     = 8
 )
 
 type p9Config struct {
@@ -64,8 +65,7 @@ type virtio9PDevice struct {
 	closeOnce sync.Once
 	closeErr  error
 	wg        sync.WaitGroup
-	notifyCh  chan struct{}
-	stopCh    chan struct{}
+	cond      *sync.Cond
 }
 
 func newVirtio9PDevice(mem []byte, memBase uint64, vmFd int, base uint64, irq uint32, tag, sharedDir string, readOnly bool) (*virtio9PDevice, error) {
@@ -86,19 +86,20 @@ func newVirtio9PDevice(mem []byte, memBase uint64, vmFd int, base uint64, irq ui
 	binary.LittleEndian.PutUint16(config[0:2], uint16(len(tag)))
 	copy(config[2:], tag)
 	d := &virtio9PDevice{
-		mem:      mem,
-		memBase:  memBase,
-		vmFd:     vmFd,
-		base:     base,
-		irq:      irq,
-		tag:      tag,
-		server:   server,
-		config:   config,
-		notifyCh: make(chan struct{}, 1),
-		stopCh:   make(chan struct{}),
+		mem:     mem,
+		memBase: memBase,
+		vmFd:    vmFd,
+		base:    base,
+		irq:     irq,
+		tag:     tag,
+		server:  server,
+		config:  config,
 	}
-	d.wg.Add(1)
-	go d.worker()
+	d.cond = sync.NewCond(&d.mu)
+	for i := 0; i < virtio9PWorkers; i++ {
+		d.wg.Add(1)
+		go d.worker()
+	}
 	return d, nil
 }
 
@@ -106,8 +107,8 @@ func (d *virtio9PDevice) Close() error {
 	d.closeOnce.Do(func() {
 		d.mu.Lock()
 		d.closed = true
+		d.cond.Broadcast()
 		d.mu.Unlock()
-		close(d.stopCh)
 		d.wg.Wait()
 		if d.server != nil {
 			d.closeErr = d.server.Close()
@@ -117,12 +118,8 @@ func (d *virtio9PDevice) Close() error {
 }
 
 func (d *virtio9PDevice) notifyLocked() {
-	if d.closed {
-		return
-	}
-	select {
-	case d.notifyCh <- struct{}{}:
-	default:
+	if !d.closed {
+		d.cond.Broadcast()
 	}
 }
 
@@ -507,20 +504,11 @@ func (d *virtio9PDevice) replyLocked(req *p9Request, resp []byte) bool {
 
 func (d *virtio9PDevice) worker() {
 	defer d.wg.Done()
-	for {
-		d.mu.Lock()
-		if d.closed {
-			d.mu.Unlock()
-			return
-		}
+	d.mu.Lock()
+	for !d.closed {
 		req, ok := d.nextRequestLocked()
 		if !ok {
-			d.mu.Unlock()
-			select {
-			case <-d.notifyCh:
-			case <-d.stopCh:
-				return
-			}
+			d.cond.Wait()
 			continue
 		}
 		maxReply := 0
@@ -540,6 +528,6 @@ func (d *virtio9PDevice) worker() {
 				d.addUsedLocked(req.head, 0)
 			}
 		}
-		d.mu.Unlock()
 	}
+	d.mu.Unlock()
 }
