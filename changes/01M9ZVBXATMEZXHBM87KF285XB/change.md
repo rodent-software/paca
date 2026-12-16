@@ -3,7 +3,7 @@ title: "runtime: add Windows arm64 guests on macOS VZ"
 state: open
 author: keenan
 base: main
-head: d730e338e85b0bbea639d9c2759f2eaa81236b6e
+head: 013edc35f880f7e64c2b21d2c50f635d76ff0d74
 head_ref: issue/116-macos-vz-windows
 created: 2026-12-16T16:36:00Z
 ---
