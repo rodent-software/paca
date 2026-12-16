@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS Linux guest clock is behind when host RTC uses local time"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T22:50:45Z
 labels:
