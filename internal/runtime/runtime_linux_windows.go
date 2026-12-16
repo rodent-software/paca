@@ -380,18 +380,22 @@ func newLinuxHCSMachine(runDir string, state run.State, img image.Image, transpo
 		}
 	}
 	return hcs.NewMachine(hypervisor.Spec{
-		Directory:       runDir,
-		KernelPath:      kernel,
-		InitramfsPath:   initramfs,
-		KernelCmdline:   linuxHCSCmdline(layers, network, ip, gateway, prefix, state.ScratchDisk != ""),
-		CPUCount:        cpu,
-		MemoryBytes:     uint64(memory) << 20,
-		Network:         network,
-		EndpointID:      state.EndpointID,
-		MACAddress:      state.MACAddress,
-		Shares:          shares,
-		ScratchDiskPath: state.ScratchDisk,
-		SerialLog:       filepath.Join(runDir, "serial.log"),
+		Directory:   runDir,
+		CPUCount:    cpu,
+		MemoryBytes: uint64(memory) << 20,
+		Network:     network,
+		Shares:      shares,
+		SerialLog:   filepath.Join(runDir, "serial.log"),
+		Linux: &hypervisor.LinuxConfig{
+			KernelPath:      kernel,
+			InitramfsPath:   initramfs,
+			KernelCmdline:   linuxHCSCmdline(layers, network, ip, gateway, prefix, state.ScratchDisk != ""),
+			ScratchDiskPath: state.ScratchDisk,
+		},
+		HCS: &hypervisor.HCSConfig{
+			EndpointID: state.EndpointID,
+			MACAddress: state.MACAddress,
+		},
 	})
 }
 

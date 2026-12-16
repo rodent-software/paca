@@ -199,22 +199,25 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if snapshotRecord != nil {
 		restoreStatePath = state.SnapshotStatePath
 	}
-	spec := hypervisor.Spec{
-		Directory:        runDir,
+	hcsConfig := &hypervisor.HCSConfig{
 		DiskPath:         disk,
-		CPUCount:         cpu,
-		MemoryBytes:      uint64(memoryMiB) << 20,
-		Network:          network,
-		Shares:           windowsHypervisorShares(shares),
 		RestoreStatePath: restoreStatePath,
 		EnableTPM:        vtpm,
 		GuestStatePath:   guestStatePath,
 		RuntimeStatePath: runtimeStatePath,
 	}
 	if endpoint != nil {
-		spec.EndpointID = endpoint.ID
-		spec.MACAddress = endpoint.MACAddress
+		hcsConfig.EndpointID = endpoint.ID
+		hcsConfig.MACAddress = endpoint.MACAddress
 		options.Log(fmt.Sprintf("network nat %s (gateway %s)", endpoint.IP, endpoint.Gateway))
+	}
+	spec := hypervisor.Spec{
+		Directory:   runDir,
+		CPUCount:    cpu,
+		MemoryBytes: uint64(memoryMiB) << 20,
+		Network:     network,
+		Shares:      windowsHypervisorShares(shares),
+		HCS:         hcsConfig,
 	}
 	machine, err := hcs.NewMachine(spec)
 	if err != nil {
@@ -734,21 +737,24 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 			return err
 		}
 	}
-	spec := hypervisor.Spec{
-		Directory:        runDir,
+	hcsConfig := &hypervisor.HCSConfig{
 		DiskPath:         filepath.Join(runDir, "disk.vhdx"),
-		CPUCount:         cpu,
-		MemoryBytes:      uint64(memoryMiB) << 20,
-		Network:          network,
-		Shares:           windowsHypervisorShares(shares),
 		RestoreStatePath: restoreStatePath,
 		EnableTPM:        state.VTPM,
 		GuestStatePath:   guestStatePath,
 		RuntimeStatePath: runtimeStatePath,
 	}
 	if network == "nat" {
-		spec.EndpointID = state.EndpointID
-		spec.MACAddress = state.MACAddress
+		hcsConfig.EndpointID = state.EndpointID
+		hcsConfig.MACAddress = state.MACAddress
+	}
+	spec := hypervisor.Spec{
+		Directory:   runDir,
+		CPUCount:    cpu,
+		MemoryBytes: uint64(memoryMiB) << 20,
+		Network:     network,
+		Shares:      windowsHypervisorShares(shares),
+		HCS:         hcsConfig,
 	}
 	machine, err := hcs.NewMachine(spec)
 	if err != nil {

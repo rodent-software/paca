@@ -80,11 +80,13 @@ func TestOptionsValidateLinux(t *testing.T) {
 
 func TestNewMachineLinuxUsesGuidAndValidates(t *testing.T) {
 	spec := hypervisor.Spec{
-		Directory:     t.TempDir(),
-		KernelPath:    `C:\kernel`,
-		InitramfsPath: `C:\initrd`,
-		KernelCmdline: "console=ttyS0",
-		Shares:        []hypervisor.Share{{HostPath: t.TempDir(), Tag: "paca-root"}},
+		Directory: t.TempDir(),
+		Linux: &hypervisor.LinuxConfig{
+			KernelPath:    `C:\kernel`,
+			InitramfsPath: `C:\initrd`,
+			KernelCmdline: "console=ttyS0",
+		},
+		Shares: []hypervisor.Share{{HostPath: t.TempDir(), Tag: "paca-root"}},
 	}
 	if _, err := NewMachine(spec); err != nil {
 		t.Fatalf("Linux machine rejected: %v", err)
@@ -106,13 +108,12 @@ func TestNewMachineLinuxUsesGuidAndValidates(t *testing.T) {
 	if _, err := NewMachine(natSpec); err == nil || !strings.Contains(err.Error(), "endpoint") {
 		t.Fatalf("Linux nat without endpoint error = %v", err)
 	}
-	natSpec.EndpointID = "endpoint-id"
-	natSpec.MACAddress = "02-15-5D-00-00-01"
+	natSpec.HCS = &hypervisor.HCSConfig{EndpointID: "endpoint-id", MACAddress: "02-15-5D-00-00-01"}
 	if _, err := NewMachine(natSpec); err != nil {
 		t.Fatalf("Linux nat with endpoint rejected: %v", err)
 	}
 	diskSpec := spec
-	diskSpec.DiskPath = `C:\disk.vhdx`
+	diskSpec.HCS = &hypervisor.HCSConfig{DiskPath: `C:\disk.vhdx`}
 	if _, err := NewMachine(diskSpec); err == nil || !strings.Contains(err.Error(), "not a disk") {
 		t.Fatalf("Linux disk error = %v", err)
 	}

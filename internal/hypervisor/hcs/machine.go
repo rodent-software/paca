@@ -27,22 +27,27 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 	if spec.Directory == "" {
 		return nil, errors.New("hcs: run directory is required")
 	}
-	linux := spec.KernelPath != ""
+	hcsConfig := spec.HCS
+	if hcsConfig == nil {
+		hcsConfig = &hypervisor.HCSConfig{}
+	}
+	spec.HCS = hcsConfig
+	linux := spec.Linux != nil
 	if linux {
-		if spec.DiskPath != "" {
+		if hcsConfig.DiskPath != "" {
 			return nil, errors.New("hcs: Linux guests use a kernel and initramfs, not a disk")
 		}
-		if spec.EnableTPM {
+		if hcsConfig.EnableTPM {
 			return nil, errors.New("hcs: vTPM is not supported for Linux guests")
 		}
-	} else if spec.DiskPath == "" {
+	} else if hcsConfig.DiskPath == "" {
 		return nil, errors.New("hcs: disk path is required")
 	}
 	switch spec.Network {
 	case "", "none":
 		spec.Network = "none"
 	case "nat":
-		if spec.EndpointID == "" || spec.MACAddress == "" {
+		if hcsConfig.EndpointID == "" || hcsConfig.MACAddress == "" {
 			return nil, errors.New("hcs: nat network requires an endpoint ID and MAC address")
 		}
 	default:
@@ -134,12 +139,20 @@ func (m *machine) Start(ctx context.Context) error {
 	if m.started {
 		return errors.New("hcs: machine already started")
 	}
+	var linuxCfg hypervisor.LinuxConfig
+	if m.spec.Linux != nil {
+		linuxCfg = *m.spec.Linux
+	}
+	hcsCfg := hypervisor.HCSConfig{}
+	if m.spec.HCS != nil {
+		hcsCfg = *m.spec.HCS
+	}
 	if m.linux {
-		if _, err := os.Stat(m.spec.KernelPath); err != nil {
+		if _, err := os.Stat(linuxCfg.KernelPath); err != nil {
 			return fmt.Errorf("hcs: Linux kernel: %w", err)
 		}
-		if m.spec.InitramfsPath != "" {
-			if _, err := os.Stat(m.spec.InitramfsPath); err != nil {
+		if linuxCfg.InitramfsPath != "" {
+			if _, err := os.Stat(linuxCfg.InitramfsPath); err != nil {
 				return fmt.Errorf("hcs: Linux initramfs: %w", err)
 			}
 		}
@@ -152,16 +165,16 @@ func (m *machine) Start(ctx context.Context) error {
 				return fmt.Errorf("hcs: Plan9 share %s is not a directory", share.HostPath)
 			}
 		}
-		if m.spec.ScratchDiskPath != "" {
-			info, err := os.Stat(m.spec.ScratchDiskPath)
+		if linuxCfg.ScratchDiskPath != "" {
+			info, err := os.Stat(linuxCfg.ScratchDiskPath)
 			if err != nil {
 				return fmt.Errorf("hcs: scratch disk: %w", err)
 			}
 			if info.IsDir() {
-				return fmt.Errorf("hcs: scratch disk %s is a directory", m.spec.ScratchDiskPath)
+				return fmt.Errorf("hcs: scratch disk %s is a directory", linuxCfg.ScratchDiskPath)
 			}
 		}
-	} else if _, err := os.Stat(m.spec.DiskPath); err != nil {
+	} else if _, err := os.Stat(hcsCfg.DiskPath); err != nil {
 		return fmt.Errorf("hcs: disk: %w", err)
 	}
 	if err := os.MkdirAll(m.spec.Directory, 0o755); err != nil {
@@ -174,22 +187,22 @@ func (m *machine) Start(ctx context.Context) error {
 	opts := Options{
 		ID:               m.id,
 		Owner:            m.owner,
-		DiskPath:         m.spec.DiskPath,
+		DiskPath:         hcsCfg.DiskPath,
 		MemoryMiB:        m.spec.MemoryBytes >> 20,
 		CPUs:             uint32(m.spec.CPUCount),
-		EndpointID:       m.spec.EndpointID,
-		MACAddress:       m.spec.MACAddress,
+		EndpointID:       hcsCfg.EndpointID,
+		MACAddress:       hcsCfg.MACAddress,
 		Shares:           m.spec.Shares,
-		RestoreStatePath: m.spec.RestoreStatePath,
-		EnableTPM:        m.spec.EnableTPM,
-		GuestStatePath:   m.spec.GuestStatePath,
-		RuntimeStatePath: m.spec.RuntimeStatePath,
+		RestoreStatePath: hcsCfg.RestoreStatePath,
+		EnableTPM:        hcsCfg.EnableTPM,
+		GuestStatePath:   hcsCfg.GuestStatePath,
+		RuntimeStatePath: hcsCfg.RuntimeStatePath,
 		Linux:            m.linux,
-		KernelPath:       m.spec.KernelPath,
-		InitramfsPath:    m.spec.InitramfsPath,
-		KernelCmdline:    m.spec.KernelCmdline,
+		KernelPath:       linuxCfg.KernelPath,
+		InitramfsPath:    linuxCfg.InitramfsPath,
+		KernelCmdline:    linuxCfg.KernelCmdline,
 		SerialPipe:       serialPipe,
-		ScratchDiskPath:  m.spec.ScratchDiskPath,
+		ScratchDiskPath:  linuxCfg.ScratchDiskPath,
 	}
 	opts.setDefaults()
 	if err := opts.validate(); err != nil {

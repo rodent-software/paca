@@ -17,32 +17,57 @@ type Share struct {
 	ReadOnly bool
 }
 
-// Spec describes one machine to boot.
+// Spec describes one machine to boot. Common fields are shared by every
+// backend; backend-specific configuration lives in the relevant nested struct.
 type Spec struct {
-	Directory        string
-	DiskPath         string
-	NVRAMPath        string
-	HardwareModel    string
-	ECID             string
-	MACAddress       string
-	EndpointID       string
-	CPUCount         int
-	MemoryBytes      uint64
-	Network          string // "none" or "nat"
-	Shares           []Share
-	SerialLog        string
-	RestoreStatePath string
-	// EnableTPM enables the HCS vTPM with prepared guest/runtime state files.
-	EnableTPM        bool
-	GuestStatePath   string
-	RuntimeStatePath string
+	Directory   string
+	CPUCount    int
+	MemoryBytes uint64
+	Network     string // "none" or "nat"
+	Shares      []Share
+	SerialLog   string
 
-	// KVM fields. VZ ignores them.
+	// Linux configures a Linux kernel/initramfs guest (KVM, VZ Linux, HCS Linux).
+	Linux *LinuxConfig
+	// KVM configures direct-KVM-specific options.
+	KVM *KVMConfig
+	// VZ configures a macOS guest on Virtualization.framework.
+	VZ *VZConfig
+	// HCS configures a Windows or Linux guest on Hyper-V/HCS.
+	HCS *HCSConfig
+}
+
+// LinuxConfig describes a Linux kernel/initramfs boot.
+type LinuxConfig struct {
 	KernelPath      string
 	InitramfsPath   string
 	KernelCmdline   string
 	ScratchDiskPath string
-	GuestCID        uint32
+}
+
+// KVMConfig holds direct-KVM backend options.
+type KVMConfig struct {
+	GuestCID uint32
+}
+
+// VZConfig holds Virtualization.framework macOS guest options.
+type VZConfig struct {
+	DiskPath      string
+	NVRAMPath     string
+	HardwareModel string
+	ECID          string
+	MACAddress    string
+}
+
+// HCSConfig holds Hyper-V/HCS guest options.
+type HCSConfig struct {
+	DiskPath         string
+	EndpointID       string
+	MACAddress       string
+	RestoreStatePath string
+	EnableTPM        bool
+	GuestStatePath   string
+	RuntimeStatePath string
 }
 
 // Machine is one booted (or bootable) guest.

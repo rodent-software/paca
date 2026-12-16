@@ -423,10 +423,10 @@ func WindowsSnapshotCreate(ctx context.Context, homeDir, imageName string, optio
 	options.Log(fmt.Sprintf("booting %s for snapshot %s on HCS", img.Name, options.Name))
 	machine, err := hcs.NewMachine(hypervisor.Spec{
 		Directory:   staging,
-		DiskPath:    diskPath,
 		CPUCount:    cpu,
 		MemoryBytes: uint64(memoryMiB) << 20,
 		Network:     "none",
+		HCS:         &hypervisor.HCSConfig{DiskPath: diskPath},
 	})
 	if err != nil {
 		return WindowsSnapshotRecord{}, err

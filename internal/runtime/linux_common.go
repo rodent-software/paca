@@ -148,15 +148,17 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	_ = state.Save()
 
 	machine, err := newLinuxMachine(homeDir, hypervisor.Spec{
-		Directory:       runDir,
-		KernelPath:      kernel,
-		InitramfsPath:   initramfs,
-		KernelCmdline:   linuxCmdline(overlay, scratch != "", network),
-		ScratchDiskPath: scratch,
-		CPUCount:        options.CPUCount,
-		MemoryBytes:     uint64(options.MemoryMiB) << 20,
-		Shares:          []hypervisor.Share{{HostPath: rootfs, Tag: "paca-root", ReadOnly: readOnly}},
-		SerialLog:       filepath.Join(runDir, "serial.log"),
+		Directory:   runDir,
+		CPUCount:    options.CPUCount,
+		MemoryBytes: uint64(options.MemoryMiB) << 20,
+		Shares:      []hypervisor.Share{{HostPath: rootfs, Tag: "paca-root", ReadOnly: readOnly}},
+		SerialLog:   filepath.Join(runDir, "serial.log"),
+		Linux: &hypervisor.LinuxConfig{
+			KernelPath:      kernel,
+			InitramfsPath:   initramfs,
+			KernelCmdline:   linuxCmdline(overlay, scratch != "", network),
+			ScratchDiskPath: scratch,
+		},
 	})
 	if err != nil {
 		return 0, err

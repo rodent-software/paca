@@ -19,16 +19,15 @@ func TestRandomGuestCIDRange(t *testing.T) {
 
 func TestNewMachineAllocatesCID(t *testing.T) {
 	m, err := NewMachine(hypervisor.Spec{
-		Directory:     t.TempDir(),
-		KernelPath:    "/kernel",
-		InitramfsPath: "/initramfs",
+		Directory: t.TempDir(),
+		Linux:     &hypervisor.LinuxConfig{KernelPath: "/kernel", InitramfsPath: "/initramfs"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	machine := m.(*machine)
-	if machine.spec.GuestCID < 3 || machine.spec.GuestCID > maxGuestCID {
-		t.Fatalf("cid = %d", machine.spec.GuestCID)
+	if machine.spec.KVM.GuestCID < 3 || machine.spec.KVM.GuestCID > maxGuestCID {
+		t.Fatalf("cid = %d", machine.spec.KVM.GuestCID)
 	}
 }
 

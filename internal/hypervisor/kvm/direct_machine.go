@@ -33,8 +33,11 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 	if spec.Directory == "" {
 		return nil, errors.New("kvm: run directory is required")
 	}
-	if spec.KernelPath == "" || spec.InitramfsPath == "" {
+	if spec.Linux == nil || spec.Linux.KernelPath == "" || spec.Linux.InitramfsPath == "" {
 		return nil, errors.New("kvm: kernel and initramfs are required")
+	}
+	if spec.KVM == nil {
+		spec.KVM = &hypervisor.KVMConfig{}
 	}
 	if spec.CPUCount <= 0 {
 		spec.CPUCount = 2
@@ -48,20 +51,20 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 	if spec.MemoryBytes > maxGuestMemory {
 		return nil, fmt.Errorf("kvm: guest memory %d bytes exceeds the %d GiB direct-KVM limit", spec.MemoryBytes, maxGuestMemory>>30)
 	}
-	if spec.GuestCID == 0 {
+	if spec.KVM.GuestCID == 0 {
 		// Each `paca run` is a separate host process, so a process-local
 		// counter would give every concurrent guest CID 3. Pick a random CID
 		// instead, or honor PACA_GUEST_CID for deterministic tests.
 		if env := os.Getenv("PACA_GUEST_CID"); env != "" {
 			if value, err := strconv.ParseUint(env, 10, 32); err == nil && value >= 3 && value <= maxGuestCID {
-				spec.GuestCID = uint32(value)
+				spec.KVM.GuestCID = uint32(value)
 			}
 		}
-		if spec.GuestCID == 0 {
-			spec.GuestCID = randomGuestCID()
+		if spec.KVM.GuestCID == 0 {
+			spec.KVM.GuestCID = randomGuestCID()
 		}
 	}
-	if _, _, _, _, err := directDeviceLayout(len(spec.Shares), spec.ScratchDiskPath != ""); err != nil {
+	if _, _, _, _, err := directDeviceLayout(len(spec.Shares), spec.Linux.ScratchDiskPath != ""); err != nil {
 		return nil, err
 	}
 	for _, share := range spec.Shares {
@@ -129,10 +132,10 @@ func (m *machine) Start(ctx context.Context) error {
 	if m.started {
 		return errors.New("kvm: machine already started")
 	}
-	if _, err := os.Stat(m.spec.KernelPath); err != nil {
+	if _, err := os.Stat(m.spec.Linux.KernelPath); err != nil {
 		return fmt.Errorf("kvm: kernel: %w", err)
 	}
-	if _, err := os.Stat(m.spec.InitramfsPath); err != nil {
+	if _, err := os.Stat(m.spec.Linux.InitramfsPath); err != nil {
 		return fmt.Errorf("kvm: initramfs: %w", err)
 	}
 	if err := os.MkdirAll(m.spec.Directory, 0o755); err != nil {
@@ -161,7 +164,7 @@ func (m *machine) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p9Bases, p9IRQs, diskBase, diskIRQ, err := directDeviceLayout(len(p9Configs), m.spec.ScratchDiskPath != "")
+	p9Bases, p9IRQs, diskBase, diskIRQ, err := directDeviceLayout(len(p9Configs), m.spec.Linux.ScratchDiskPath != "")
 	if err != nil {
 		return err
 	}
@@ -170,14 +173,14 @@ func (m *machine) Start(ctx context.Context) error {
 		p9Configs[i].IRQ = p9IRQs[i]
 	}
 
-	cmdline := appendDeviceBootArgs(m.spec.KernelCmdline, p9Configs, diskBase, diskIRQ)
+	cmdline := appendDeviceBootArgs(m.spec.Linux.KernelCmdline, p9Configs, diskBase, diskIRQ)
 
 	m.readyCh = make(chan *vsockDevice, 1)
 	m.doneCh = make(chan struct{})
 	m.stopCh = make(chan struct{})
 	cfg := bootConfig{
-		KernelPath:   m.spec.KernelPath,
-		InitrdPath:   m.spec.InitramfsPath,
+		KernelPath:   m.spec.Linux.KernelPath,
+		InitrdPath:   m.spec.Linux.InitramfsPath,
 		Cmdline:      cmdline,
 		MemoryBytes:  m.spec.MemoryBytes,
 		CPUs:         m.spec.CPUCount,
@@ -185,11 +188,11 @@ func (m *machine) Start(ctx context.Context) error {
 		StopCh:       m.stopCh,
 		Ready:        m.readyCh,
 		VsockEnabled: true,
-		VsockCID:     uint64(m.spec.GuestCID),
+		VsockCID:     uint64(m.spec.KVM.GuestCID),
 		VsockBase:    directVsockBase,
 		VsockIRQ:     directVsockIRQ,
 		P9Configs:    p9Configs,
-		DiskPath:     m.spec.ScratchDiskPath,
+		DiskPath:     m.spec.Linux.ScratchDiskPath,
 		DiskBase:     diskBase,
 		DiskIRQ:      diskIRQ,
 	}

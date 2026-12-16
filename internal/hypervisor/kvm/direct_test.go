@@ -101,12 +101,11 @@ func TestWriteMPTable(t *testing.T) {
 
 func hypervisorSpecForTest(cpus int, memory uint64, shares []hypervisor.Share) hypervisor.Spec {
 	return hypervisor.Spec{
-		Directory:     "/tmp/paca-test",
-		KernelPath:    "/kernel",
-		InitramfsPath: "/initramfs",
-		CPUCount:      cpus,
-		MemoryBytes:   memory,
-		Shares:        shares,
+		Directory:   "/tmp/paca-test",
+		CPUCount:    cpus,
+		MemoryBytes: memory,
+		Shares:      shares,
+		Linux:       &hypervisor.LinuxConfig{KernelPath: "/kernel", InitramfsPath: "/initramfs"},
 	}
 }
 

@@ -120,10 +120,17 @@ func Prepare(homeDir, imageName string, options PrepareOptions) error {
 	cpu := config.CPUCount
 	memory := config.MemorySize
 	machine, err := vz.NewMachine(hypervisor.Spec{
-		Directory: runDir, DiskPath: filepath.Join(runDir, "disk.img"),
-		NVRAMPath:     filepath.Join(runDir, "nvram.bin"),
-		HardwareModel: config.HardwareModel, ECID: config.ECID,
-		MACAddress: mac, CPUCount: cpu, MemoryBytes: memory, Network: "nat",
+		Directory:   runDir,
+		CPUCount:    cpu,
+		MemoryBytes: memory,
+		Network:     "nat",
+		VZ: &hypervisor.VZConfig{
+			DiskPath:      filepath.Join(runDir, "disk.img"),
+			NVRAMPath:     filepath.Join(runDir, "nvram.bin"),
+			HardwareModel: config.HardwareModel,
+			ECID:          config.ECID,
+			MACAddress:    mac,
+		},
 	})
 	if err != nil {
 		return err

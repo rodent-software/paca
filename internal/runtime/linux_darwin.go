@@ -192,15 +192,17 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 		}
 	}
 	machine, err := newLinuxMachine(homeDir, hypervisor.Spec{
-		Directory:       runDir,
-		KernelPath:      kernel,
-		InitramfsPath:   initramfs,
-		KernelCmdline:   linuxCmdline(rootfsOverlay, state.ScratchDisk != "", network),
-		ScratchDiskPath: state.ScratchDisk,
-		CPUCount:        cpu,
-		MemoryBytes:     memory,
-		Shares:          shares,
-		SerialLog:       filepath.Join(runDir, "serial.log"),
+		Directory:   runDir,
+		CPUCount:    cpu,
+		MemoryBytes: memory,
+		Shares:      shares,
+		SerialLog:   filepath.Join(runDir, "serial.log"),
+		Linux: &hypervisor.LinuxConfig{
+			KernelPath:      kernel,
+			InitramfsPath:   initramfs,
+			KernelCmdline:   linuxCmdline(rootfsOverlay, state.ScratchDisk != "", network),
+			ScratchDiskPath: state.ScratchDisk,
+		},
 	})
 	if err != nil {
 		return err

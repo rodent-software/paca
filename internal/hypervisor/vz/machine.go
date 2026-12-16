@@ -21,21 +21,29 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 			ReadOnly: share.ReadOnly,
 		})
 	}
-	machine, err := New(Config{
-		DiskPath:      spec.DiskPath,
-		NVRAMPath:     spec.NVRAMPath,
-		HardwareModel: spec.HardwareModel,
-		ECID:          spec.ECID,
-		CPUCount:      uint(spec.CPUCount),
-		MemoryBytes:   spec.MemoryBytes,
-		Network:       spec.Network,
-		MACAddress:    spec.MACAddress,
-		Shares:        shares,
-		KernelPath:    spec.KernelPath,
-		InitramfsPath: spec.InitramfsPath,
-		KernelCmdline: spec.KernelCmdline,
-		SerialLog:     spec.SerialLog,
-	})
+	config := Config{
+		CPUCount:    uint(spec.CPUCount),
+		MemoryBytes: spec.MemoryBytes,
+		Network:     spec.Network,
+		Shares:      shares,
+		SerialLog:   spec.SerialLog,
+	}
+	if spec.Linux != nil {
+		config.KernelPath = spec.Linux.KernelPath
+		config.InitramfsPath = spec.Linux.InitramfsPath
+		config.KernelCmdline = spec.Linux.KernelCmdline
+		config.DiskPath = spec.Linux.ScratchDiskPath
+	}
+	if spec.VZ != nil {
+		if spec.VZ.DiskPath != "" {
+			config.DiskPath = spec.VZ.DiskPath
+		}
+		config.NVRAMPath = spec.VZ.NVRAMPath
+		config.HardwareModel = spec.VZ.HardwareModel
+		config.ECID = spec.VZ.ECID
+		config.MACAddress = spec.VZ.MACAddress
+	}
+	machine, err := New(config)
 	if err != nil {
 		return nil, err
 	}

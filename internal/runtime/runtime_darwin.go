@@ -229,17 +229,19 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		})
 	}
 	machine, err := vz.NewMachine(hypervisor.Spec{
-		Directory:     runDir,
-		DiskPath:      filepath.Join(runDir, "disk.img"),
-		NVRAMPath:     filepath.Join(runDir, "nvram.bin"),
-		HardwareModel: img.Config.HardwareModel,
-		ECID:          img.Config.ECID,
-		MACAddress:    state.MACAddress,
-		CPUCount:      cpu,
-		MemoryBytes:   memory,
-		Network:       network,
-		Shares:        shares,
-		SerialLog:     filepath.Join(runDir, "serial.log"),
+		Directory:   runDir,
+		CPUCount:    cpu,
+		MemoryBytes: memory,
+		Network:     network,
+		Shares:      shares,
+		SerialLog:   filepath.Join(runDir, "serial.log"),
+		VZ: &hypervisor.VZConfig{
+			DiskPath:      filepath.Join(runDir, "disk.img"),
+			NVRAMPath:     filepath.Join(runDir, "nvram.bin"),
+			HardwareModel: img.Config.HardwareModel,
+			ECID:          img.Config.ECID,
+			MACAddress:    state.MACAddress,
+		},
 	})
 	if err != nil {
 		return err
