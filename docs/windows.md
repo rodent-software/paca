@@ -8,6 +8,13 @@ host directories with HCS VirtualSmb and guest Bindflt. The guest agent is
 the stable HvSocket service GUID documented in
 [spikes/hyperv.md](spikes/hyperv.md).
 
+Windows cold boot reaches the guest agent in about 4–5 s on the test host.
+An HvSocket connect attempted before the guest listener exists stalls until
+the ~30 s Windows connect timeout, so `hvsocket.Dial` overlaps attempts every
+250 ms (bounded to 64 pending) and returns the first success; snapshot
+restores connect on the first attempt. This is documented in
+[spikes/windows-boot.md](spikes/windows-boot.md).
+
 ## Host requirements
 
 - Windows 11 Pro or Enterprise on x86_64 with Hyper-V enabled (`vmcompute` and
@@ -152,7 +159,7 @@ Validate the vTPM from the guest with `Get-Tpm` (`TpmPresent`, `TpmReady` and
 `TpmEnabled` should be true, `ManufacturerIdTxt` is `MSFT`, and `Win32_Tpm`
 `SpecVersion` is `2.0`) and `Confirm-SecureBootUEFI` (true). The guest sees a
 TPM 2.0 device with Secure Boot enforced; on `rodent-2` a vTPM one-shot run
-booted and answered in 31.2 s, the same as a non-vTPM cold boot.
+booted and answered in 6.2 s, about a second slower than a non-vTPM cold boot.
 
 - `--vtpm` cannot be combined with `--snapshot`, `--pool`, or a build-cache
   snapshot; those combinations are rejected before a run directory or HCS
@@ -244,9 +251,10 @@ network, host SMB shares, or a guest network adapter.
   for one-shot Windows `paca run`; Linux one-shot runs reject it and use
   `paca create --share` instead.
 
-On the tested Windows 11 guest (build 26100), the share helper added about 5 s
-to boot (36.7 s for a `paca run` reading a shared file, versus about 31 s
-without). Read/write and read-only shares, live host updates, guest writes
+On the tested Windows 11 guest (build 26100), a cold `paca run` reading a
+shared file took 13.0 s versus 4.5–5.2 s without shares; the share helper
+runs PowerShell while Windows is still settling, so it still adds about 8 s
+when combined with a cold boot. Read/write and read-only shares, live host updates, guest writes
 visible on the host, multiple simultaneous shares, timeout/removal cleanup, a
 killed VM host followed by `paca gc`, and the clear non-empty mount-path error
 were verified live.
@@ -380,15 +388,17 @@ Measured on `rodent-2` (Windows 11 build 26300, prepared Windows 11 26100 image,
 
 | Check | Result |
 | --- | --- |
-| Cold boot to first command | about 30.6–31.3 s |
+| Cold boot (old binary, 3 alternating samples) | 30563, 30613, 30624 ms |
+| Cold boot (fixed binary, same 3 alternating samples) | 4547, 5153, 4942 ms (boot; first exec 895–1169 ms while Windows settles) |
 | Warm pool claim + first exec (3 smoke samples) | 365–513 ms |
-| `paca snapshot create` wall time | 34.3–36.2 s (agent ready 30.6 s, save state 2.83–2.87 s) |
-| Snapshot artifact size | state 534.5–535.5 MiB, disk 4585–4617 MiB |
-| `paca run --snapshot` restore boot (n=5) | 2582, 2590, 2614, 2618, 2704 ms (p50 2614 ms) |
-| Restore first exec (n=5) | 22–25 ms |
-| Restore wall time (n=5) | 3.11–3.23 s |
-| Scope target p95 ≤ 2 s | not met by snapshot restore; warm pool remains the fast path |
-| vTPM guest (`paca run --vtpm`) boot + TPM command | 31.2 s boot; `Get-Tpm` and Secure Boot checks passed (TPM 2.0, MSFT) |
+| Warm pool fill (2 samples) | 5.2–5.3 s (was 32.4 s before the dial fix) |
+| `paca snapshot create` wall time | 8.5–8.6 s (agent ready 4.6–4.8 s, save state 1.9 s) |
+| Snapshot artifact size | state 294.5–296.3 MiB, disk 3689–3817 MiB |
+| `paca run --snapshot` restore boot (n=5) | 1605, 1657, 1676, 1692, 1735 ms (p50 1676 ms) |
+| Restore first exec (n=5) | 22–23 ms |
+| Restore wall time (n=5) | 2.07–2.25 s |
+| Scope target p95 ≤ 2 s | met by snapshot restore boot (max 1735 ms over 5 samples); warm pool remains the ~0.4–0.5 s fast path |
+| vTPM guest (`paca run --vtpm`) boot + TPM command | 6.2 s boot; `Get-Tpm` and Secure Boot checks passed (TPM 2.0, MSFT) |
 | vTPM Pacafile build (`build.vtpm: true`) | step saw `TpmPresent/Ready=True`, `Confirm-SecureBootUEFI=True`; `step caching is disabled for vTPM builds` logged; output config `vtpm=true` |
 | Two-step cached Windows build, first run (172 s wall) | both steps cached; snapshot disks 4.8 GiB + 1.1 GiB, state ~562–563 MiB each |
 | Same two-step build, unchanged second run (111 s wall) | both steps skipped as cache hits; no Windows boot, restore-only then flatten/save |
@@ -731,9 +741,12 @@ Administrators`) with the Alpine 3.22 `linux-virt` 6.12.122-r0 kernel:
 
 On `rodent-2` (Windows 11 Pro 10.0.26300, 20 logical CPUs, 32 GiB RAM,
 prepared Windows 11 Enterprise Evaluation 26100.1742 x64 VHDX), cold boot to a
-command is about 31 s. Filling one warm slot took 32.4 s (the same guest boot,
-background refill after a claim was comparable). Three warmed claim smoke
-samples with `--slots 1 --pool-target 1` measured:
+command measured about 30.6 s before the overlapping HvSocket dial fix and
+4.5–5.2 s after it in alternating samples (the remaining time is Windows
+booting to its agent service; HCS create/start is ~0.2 s). Filling one warm
+slot took 5.2–5.3 s after the fix (32.4 s before; background refill after a
+claim is comparable). Three warmed claim smoke samples measured before the
+dial fix with `--slots 1 --pool-target 1`:
 
 | Sample | Claim `create --pool` | First `exec` | Total to first output |
 |---|---|---|---|
@@ -752,22 +765,23 @@ hits are still dominated by the VHDX chain flatten and artifact save, while the
 two saved-state snapshots cost the same ~3 s state save/restore as named
 snapshots.
 
-With `--network nat`, a cold `paca run` echo command took 38.6 s and a timed-out
-4 s run took 42.8 s including boot and guest network setup (versus about 31 s
-without an adapter). Two concurrent NAT creates got distinct addresses
+With `--network nat`, a cold `paca run` echo command took 38.6 s before the
+dial fix and 13.8 s after it (guest network setup still adds ~8–9 s over a
+network-less cold boot). Two concurrent NAT creates got distinct addresses
 (`192.168.42.2` and `192.168.42.3`); stopping one removed only its endpoint and
 kept the shared network for the other, and stopping the second removed the
 network and `vEthernet (paca-nat)` adapter. Killing a run's VM host process left
 the endpoint until `paca gc`, which removed it and the network.
 
-With `--share`, a cold `paca run` reading a host file took 36.7 s to boot
-(exec 49 ms). A two-share `paca create` (read/write `C:\workspace` plus a
+With `--share`, a cold `paca run` reading a host file took 36.7 s before the
+dial fix and 13.0 s after it (exec 46 ms). A two-share `paca create` (read/write `C:\workspace` plus a
 read-only `C:\ro`) showed host edits live in the guest, wrote guest changes
 through to the host, and denied guest writes to the read-only share. Removing
 the run left zero HCS compute systems and no run directory; killing the VM host
 followed by `paca gc` did the same.
 
-vTPM verification on the prepared Windows 11 guest: `paca run --vtpm`,
+vTPM verification on the prepared Windows 11 guest (cold boot 6.2 s after the
+dial fix; the pre-fix run measured 31.2 s): `paca run --vtpm`,
 `paca create --vtpm`, a vTPM-default image marked with `paca image prepare
 --vtpm`, an image imported with `paca image import --vtpm`, and a Pacafile with
 `build.vtpm: true` all booted with Secure Boot and reported `TpmPresent`,

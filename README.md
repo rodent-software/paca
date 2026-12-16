@@ -65,7 +65,10 @@ Linux is the speed proof. On the pinned development host, cold boot to the first
 command measured p50 395 ms and p95 409 ms, with eight VMs in the density smoke.
 On Windows/HCS, a Linux rootfs run booted to its first command in 1.11–1.18 s
 (1.39–1.50 s with `--rootfs disk`) and Linux Pacafile builds work with
-streamed rootfs layers, step caching and persistent `build.caches`.
+streamed rootfs layers, step caching and persistent `build.caches`. A prepared
+Windows 11 guest cold-booted in 4.5–5.2 s after the overlapping HvSocket dial
+fix (previously ~30.6 s); snapshot restore boot measured p50 1.68 s and warm
+pool claims remain ~0.4–0.5 s (see [docs/spikes/windows-boot.md](docs/spikes/windows-boot.md)).
 The macOS fast path is the warm pool: claim plus first exec measured p95 273 ms
 for one job and 185 ms for two concurrent jobs.
 

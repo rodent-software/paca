@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"time"
 
 	winio "github.com/Microsoft/go-winio"
 	"github.com/Microsoft/go-winio/pkg/guid"
@@ -52,8 +53,22 @@ func DialVsock(ctx context.Context, runtimeID string, port uint32) (net.Conn, er
 	return conn, nil
 }
 
+const (
+	dialInterval   = 250 * time.Millisecond
+	dialMaxPending = 64
+)
+
 // Dial connects the host to the guest agent for an HCS compute-system
 // RuntimeId. The caller owns closing the returned connection.
+//
+// A Windows guest's agent service starts only after Windows has booted, and a
+// winio HvSocket connect attempted before the guest listener binds does not
+// complete when the listener appears later: it stalls for the ~30 s Windows
+// HvSocket connect timeout. The guest is booted within a few seconds, so dial
+// attempts overlap and the first successful attempt wins; attempts started
+// before the listener exists are abandoned until their connect returns. This
+// avoids paying the connect timeout on every cold boot while still handling
+// slow-booting images and immediate connects after snapshot restore.
 func Dial(ctx context.Context, runtimeID string) (net.Conn, error) {
 	vm, err := guid.FromString(runtimeID)
 	if err != nil {
@@ -64,9 +79,55 @@ func Dial(ctx context.Context, runtimeID string) (net.Conn, error) {
 		return nil, fmt.Errorf("hvsocket service GUID: %w", err)
 	}
 	addr := &winio.HvsockAddr{VMID: vm, ServiceID: service}
-	conn, err := winio.Dial(ctx, addr)
-	if err != nil {
-		return nil, fmt.Errorf("dial hvsocket %s: %w", runtimeID, err)
+	dialCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
+	type result struct {
+		conn *winio.HvsockConn
+		err  error
 	}
-	return conn, nil
+	results := make(chan result)
+	pending := 0
+	launch := func() {
+		pending++
+		go func() {
+			conn, dialErr := winio.Dial(dialCtx, addr)
+			if dialErr == nil {
+				select {
+				case results <- result{conn: conn}:
+				case <-done:
+					_ = conn.Close()
+				}
+				return
+			}
+			select {
+			case results <- result{err: dialErr}:
+			case <-done:
+			}
+		}()
+	}
+	launch()
+	ticker := time.NewTicker(dialInterval)
+	defer ticker.Stop()
+	var lastErr error
+	for {
+		select {
+		case r := <-results:
+			pending--
+			if r.conn != nil {
+				return r.conn, nil
+			}
+			lastErr = r.err
+		case <-ticker.C:
+			if pending < dialMaxPending {
+				launch()
+			}
+		case <-ctx.Done():
+			if lastErr == nil {
+				lastErr = ctx.Err()
+			}
+			return nil, fmt.Errorf("dial hvsocket %s: %w", runtimeID, lastErr)
+		}
+	}
 }
