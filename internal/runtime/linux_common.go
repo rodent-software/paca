@@ -437,7 +437,7 @@ func mountLinuxShares(ctx context.Context, machine hypervisor.Machine, port uint
 		}
 		var script string
 		if transport == "9p" {
-			options := "trans=virtio,version=9p2000.L,msize=65536"
+			options := "trans=virtio,version=9p2000.L,msize=262144"
 			if share.ReadOnly {
 				options += ",ro"
 			}

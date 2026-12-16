@@ -138,7 +138,9 @@ const (
 	p9DTLnk     = 10
 	p9DTSock    = 12
 
-	p9MaxMessage = 64 << 10
+	// Linux v9fs mounts with msize=262144; keep the server cap in sync so
+	// large sequential writes avoid 64 KiB request fragmentation.
+	p9MaxMessage = 256 << 10
 	p9MaxWelem   = 16
 )
 
@@ -1148,11 +1150,12 @@ func (s *p9Server) read(d *p9Decoder, maxReply int) ([]byte, uint8, error) {
 	if p9IsDir(st) {
 		return nil, 0, unix.EISDIR
 	}
-	buf := make([]byte, count)
+	payload := make([]byte, 4+count)
+	data := payload[4:]
 	n := 0
 	if offset <= uint64(1<<62) {
-		for n < len(buf) {
-			m, err := unix.Pread(fid.fd, buf[n:], int64(offset)+int64(n))
+		for n < len(data) {
+			m, err := unix.Pread(fid.fd, data[n:], int64(offset)+int64(n))
 			if err != nil {
 				if err == unix.EINTR {
 					continue
@@ -1168,8 +1171,8 @@ func (s *p9Server) read(d *p9Decoder, maxReply int) ([]byte, uint8, error) {
 			n += m
 		}
 	}
-	payload := p9Put32(nil, uint32(n))
-	return append(payload, buf[:n]...), p9Rread, nil
+	binary.LittleEndian.PutUint32(payload[:4], uint32(n))
+	return payload[:4+n], p9Rread, nil
 }
 
 func (s *p9Server) write(d *p9Decoder) ([]byte, uint8, error) {

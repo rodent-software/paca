@@ -268,12 +268,14 @@ func mountShare(tag string, readOnly, requireEnv bool) (string, error) {
 // mountVirtio9PShare mounts a virtio-9p share whose mount tag is the device's
 // configured tag. The kernel virtio transport matches the mount source against
 // the device tag; no fd or vsock connection is needed.
+const virtio9PMountOptions = "trans=virtio,version=9p2000.L,msize=262144"
+
 func mountVirtio9PShare(tag string, readOnly, requireEnv bool) (string, error) {
 	flags := uintptr(0)
 	if readOnly {
 		flags = unix.MS_RDONLY
 	}
-	options := "trans=virtio,version=9p2000.L,msize=65536"
+	options := virtio9PMountOptions
 	var last error
 	for i := 0; i < 50; i++ {
 		last = unix.Mount(tag, shareMount, "9p", flags, options)

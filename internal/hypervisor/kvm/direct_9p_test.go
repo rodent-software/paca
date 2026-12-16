@@ -3,6 +3,7 @@
 package kvm
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -542,4 +543,88 @@ func TestP9ServerConcurrentRequests(t *testing.T) {
 		}(uint32(100+i), uint16(400+i))
 	}
 	clunkWG.Wait()
+}
+
+func TestP9ServerLargeWriteAndRead(t *testing.T) {
+	dir := t.TempDir()
+	s, err := newP9Server(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ver := append(p9Put32(nil, p9MaxMessage), p9TestStr("9P2000.L")...)
+	body := p9TestOK(t, s, p9Tversion, p9NoTag, ver, p9Rversion)
+	if got := binary.LittleEndian.Uint32(body[:4]); got != p9MaxMessage {
+		t.Fatalf("negotiated msize = %d, want %d", got, p9MaxMessage)
+	}
+	attach := p9Put32(nil, 1)
+	attach = p9Put32(attach, p9NoFID)
+	attach = append(attach, p9TestStr("")...)
+	attach = append(attach, p9TestStr("")...)
+	attach = p9Put32(attach, 0)
+	p9TestOK(t, s, p9Tattach, 1, attach, p9Rattach)
+	filename := "large.bin"
+	dataSize := p9MaxMessage - 7 - 4 - 8 - 4 // header + id + offset + count
+	data := make([]byte, dataSize)
+	for i := range data {
+		data[i] = byte(i * 31)
+	}
+	create := p9Put32(nil, 1)
+	create = append(create, p9TestStr(filename)...)
+	create = p9Put32(create, 2) // O_RDWR
+	create = p9Put32(create, 0o644)
+	create = p9Put32(create, 0)
+	// Tcreate^? use lcreate on root clone fid 2.
+	walk := p9Put32(nil, 1)
+	walk = p9Put32(walk, 2)
+	walk = p9Put16(walk, 0)
+	p9TestOK(t, s, p9Twalk, 2, walk, p9Rwalk)
+	create = p9Put32(nil, 2)
+	create = append(create, p9TestStr(filename)...)
+	create = p9Put32(create, 2)
+	create = p9Put32(create, 0o644)
+	create = p9Put32(create, 0)
+	p9TestOK(t, s, p9Tlcreate, 3, create, p9Rlcreate)
+	writePayload := p9Put32(nil, 2)
+	writePayload = p9Put64(writePayload, 0)
+	writePayload = p9Put32(writePayload, uint32(len(data)))
+	writePayload = append(writePayload, data...)
+	req := p9Message(p9Twrite, 4, writePayload)
+	if len(req) != p9MaxMessage {
+		t.Fatalf("large Twrite request size = %d, want %d", len(req), p9MaxMessage)
+	}
+	resp := s.Handle(req, 4096)
+	if len(resp) < 11 || resp[4] != p9Rwrite || binary.LittleEndian.Uint32(resp[7:11]) != uint32(len(data)) {
+		t.Fatalf("large Twrite response = %x", resp)
+	}
+	onDisk, err := os.ReadFile(filepath.Join(dir, filename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(onDisk) != len(data) || !bytes.Equal(onDisk, data) {
+		t.Fatalf("large write on disk: len=%d want=%d equal=%v", len(onDisk), len(data), bytes.Equal(onDisk, data))
+	}
+	// Read the same large payload back through a fresh read-only fid.
+	walk = p9Put32(nil, 1)
+	walk = p9Put32(walk, 3)
+	walk = p9Put16(walk, 1)
+	walk = append(walk, p9TestStr(filename)...)
+	p9TestOK(t, s, p9Twalk, 5, walk, p9Rwalk)
+	p9TestOK(t, s, p9Tlopen, 6, p9Put32(p9Put32(nil, 3), 0), p9Rlopen)
+	readPayload := p9Put32(nil, 3)
+	readPayload = p9Put64(readPayload, 0)
+	readPayload = p9Put32(readPayload, uint32(len(data)))
+	readResp := s.Handle(p9Message(p9Tread, 7, readPayload), p9MaxMessage)
+	if len(readResp) < 11 || readResp[4] != p9Rread {
+		t.Fatalf("large Tread response type/len = %d/%d", readResp[4], len(readResp))
+	}
+	readBody := readResp[7:]
+	if got := binary.LittleEndian.Uint32(readBody[:4]); int(got) != len(data) {
+		t.Fatalf("large read count = %d, want %d", got, len(data))
+	}
+	if !bytes.Equal(readBody[4:4+len(data)], data) {
+		t.Fatal("large read data mismatch")
+	}
+	p9TestOK(t, s, p9Tclunk, 8, p9Put32(nil, 2), p9Rclunk)
+	p9TestOK(t, s, p9Tclunk, 9, p9Put32(nil, 3), p9Rclunk)
 }

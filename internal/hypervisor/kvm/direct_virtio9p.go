@@ -336,7 +336,7 @@ func (d *virtio9PDevice) chainLocked(head uint16) ([]p9Desc, error) {
 	}
 	var descs []p9Desc
 	index := head
-	seen := make(map[uint16]bool)
+	var seen [virtio9PQueueMax]bool
 	for {
 		if index >= q.num {
 			return nil, errors.New("descriptor out of range")

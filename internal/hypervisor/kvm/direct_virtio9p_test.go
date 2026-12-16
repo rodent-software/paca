@@ -3,6 +3,7 @@
 package kvm
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -313,5 +314,97 @@ func TestVirtio9PConcurrentRequests(t *testing.T) {
 	}
 	if len(seen) != n {
 		t.Fatalf("responses received = %d, want %d", len(seen), n)
+	}
+}
+
+func TestVirtio9PLargeWriteRequest(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "large.bin")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 200<<10) // 200 KiB, above the old 64 KiB request cap
+	for i := range data {
+		data[i] = byte(i)
+	}
+	mem := make([]byte, 2<<20)
+	const (
+		descBase  = 0x10000
+		availBase = 0x11000
+		usedBase  = 0x12000
+		reqBase   = 0x40000
+		respBase  = 0x90000
+		queueNum  = 128
+	)
+	d, err := newVirtio9PDevice(mem, 0, -1, 0, 0, "paca-test", dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	// Prepare the file in the 9P server, then exercise the virtio request path
+	// with a large Twrite split across many readable descriptors.
+	ver := append(p9Put32(nil, p9MaxMessage), p9TestStr("9P2000.L")...)
+	p9TestOK(t, d.server, p9Tversion, p9NoTag, ver, p9Rversion)
+	attach := p9Put32(nil, 1)
+	attach = p9Put32(attach, p9NoFID)
+	attach = append(attach, p9TestStr("")...)
+	attach = append(attach, p9TestStr("")...)
+	attach = p9Put32(attach, 0)
+	p9TestOK(t, d.server, p9Tattach, 1, attach, p9Rattach)
+	walk := p9Put32(nil, 1)
+	walk = p9Put32(walk, 2)
+	walk = p9Put16(walk, 1)
+	walk = append(walk, p9TestStr("large.bin")...)
+	p9TestOK(t, d.server, p9Twalk, 2, walk, p9Rwalk)
+	p9TestOK(t, d.server, p9Tlopen, 3, p9Put32(p9Put32(nil, 2), 2), p9Rlopen)
+	payload := p9Put32(nil, 2)
+	payload = p9Put64(payload, 0)
+	payload = p9Put32(payload, uint32(len(data)))
+	payload = append(payload, data...)
+	req := p9Message(p9Twrite, 4, payload)
+	copy(mem[reqBase:], req)
+	const chunk = 4096
+	descCount := (len(req) + chunk - 1) / chunk
+	for i := 0; i < descCount; i++ {
+		off := i * chunk
+		n := len(req) - off
+		if n > chunk {
+			n = chunk
+		}
+		flags := uint16(0)
+		next := uint16(0)
+		if i+1 < descCount {
+			flags = virtioDescNext
+			next = uint16(i + 1)
+		}
+		writeP9Desc(mem, i, uint64(reqBase+off), uint32(n), flags, next)
+	}
+	// The last readable descriptor points at the writable reply descriptor.
+	writeP9Desc(mem, descCount-1, uint64(reqBase+(descCount-1)*chunk), uint32(len(req)-(descCount-1)*chunk), virtioDescNext, uint16(descCount))
+	writeP9Desc(mem, descCount, respBase, 4096, virtioDescWrite, 0)
+	binary.LittleEndian.PutUint16(mem[availBase+4:], 0)
+	binary.LittleEndian.PutUint16(mem[availBase+2:], 1)
+	d.mu.Lock()
+	d.queue = p9Queue{
+		num:   queueNum,
+		desc:  descBase,
+		avail: availBase,
+		used:  usedBase,
+		ready: true,
+	}
+	d.notifyLocked()
+	d.mu.Unlock()
+	waitP9Used(t, d, 1)
+	usedEntry := mem[usedBase+4 : usedBase+12]
+	written := binary.LittleEndian.Uint32(usedEntry[4:8])
+	if written < 11 || mem[respBase+4] != p9Rwrite {
+		t.Fatalf("large write response written=%d type=%d", written, mem[respBase+4])
+	}
+	onDisk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(onDisk, data) {
+		t.Fatalf("large virtio write on disk len=%d, want %d", len(onDisk), len(data))
 	}
 }

@@ -298,11 +298,10 @@ until that run is done.
    Completed: Cloud Hypervisor and `virtiofsd` support are removed; other Linux
    architectures return an unsupported-architecture error.
 3. Harden the direct backend and 9P server further: host-enforced file
-   locking (9P locks are accepted as advisory today) and large shared-rootfs
-   write performance if those workloads matter. VSOCK
+   locking (9P locks are accepted as advisory today) remains. VSOCK
    credit/shutdown/concurrency handling, concurrent per-share 9P request
-   handling, 9P xattrs, ring/device helper tests, and start/stop/close
-   fault-injection coverage are in place.
+   handling, larger 256 KiB 9P messages, 9P xattrs, ring/device helper tests,
+   and start/stop/close fault-injection coverage are in place.
 4. Decide whether snapshots/vTPM/UEFI are in scope for Linux guests; the
    removed Cloud Hypervisor fallback is no longer an option for them.
 
@@ -314,7 +313,7 @@ requests are served in-process by a 9P2000.L server in `direct_9p.go` and
 `direct_virtio9p.go`. The server confines all host path resolution to the share
 with `openat2(RESOLVE_IN_ROOT|RESOLVE_NO_MAGICLINKS)` and enforces read-only
 shares server-side. The guest mounts shares with
-`9p trans=virtio,version=9p2000.L,msize=65536`; `paca-init` selects the
+`9p trans=virtio,version=9p2000.L,msize=262144`; `paca-init` selects the
 transport from `paca.share_transport=9p`, and the initramfs now includes
 `9pnet_virtio` alongside the existing 9p modules.
 
@@ -329,10 +328,9 @@ Validated through the real CLI on this amd64 host after the migration:
 - boot p50 measured at 362 ms for `paca run ... --timing -- /bin/true`;
 - 20 concurrent VMs at 128 MiB / 1 vCPU: all created in 1.07 s and all executed
   in 69 ms;
-- 128 MiB sequential `dd` on a writable rootfs share: ~159 MB/s write and
-  ~181 MB/s read (the in-process 9P worker is currently serialized; this is
-  slower than the previous vhost-user virtio-fs path and is a follow-up
-  optimization if large rootfs writes become important);
+- 128 MiB sequential `dd` on a writable 9P share: ~179 MB/s write and
+  ~180 MB/s read, with four parallel 128 MiB writes reaching ~337 MB/s
+  aggregate on this host (256 KiB msize and per-share worker pool);
 - no `virtiofsd` processes remain, and the arm64 direct backend compiles with
   the same virtio-9p device and DTB virtio-mmio node; real arm64 KVM hardware
   validation is still tracked in issue #134.
@@ -341,5 +339,6 @@ The `--rootfs copy` path now writes directly through the rw rootfs 9P share;
 `memory` and `disk` keep the overlay/scratch model. `Txattrwalk` and
 `Txattrcreate` are supported (list/get/set/remove through parent-fd-confined
 `/proc/self/fd` lookups), with read-only shares rejecting xattr changes. Each
-share serves requests concurrently through a worker pool with per-fid locking;
-large-write throughput remains a follow-up optimization.
+share serves requests concurrently through a worker pool with per-fid locking,
+and the guest mounts with 256 KiB 9P messages to reduce request overhead on
+large I/O. Host-enforced 9P file locking remains a known follow-up.

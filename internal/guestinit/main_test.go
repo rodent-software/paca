@@ -5,6 +5,7 @@ package guestinit
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -60,6 +61,12 @@ func mustSymlink(t *testing.T, target, path string) {
 	t.Helper()
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestVirtio9PMountOptions(t *testing.T) {
+	if !strings.Contains(virtio9PMountOptions, "version=9p2000.L") || !strings.Contains(virtio9PMountOptions, "msize=262144") {
+		t.Fatalf("virtio9PMountOptions = %q", virtio9PMountOptions)
 	}
 }
 
