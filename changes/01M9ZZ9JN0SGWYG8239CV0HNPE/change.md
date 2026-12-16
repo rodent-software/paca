@@ -1,6 +1,6 @@
 ---
 title: "image: gzip-compress disk artifact chunks"
-state: open
+state: merged
 author: keenan
 base: main
 head: b1732ba3f2241482c6c06466f47090b705890747
@@ -8,6 +8,10 @@ head_ref: disk-chunk-compression
 closes:
   - 01M9ZZ91WMCKXF1WJ4XQWYDEZC
 created: 2026-12-16T17:44:38Z
+merged_base: 08aaca0d5fa499369f23f8cae6d5c6f45f484793
+merged_head: b1732ba3f2241482c6c06466f47090b705890747
+merged_by: keenan
+merged_at: 2026-12-16T17:49:12Z
 ---
 ## Summary
 

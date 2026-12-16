@@ -1,6 +1,6 @@
 ---
 title: "Compress disk artifact chunks per chunk"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T17:44:21Z
 ---
