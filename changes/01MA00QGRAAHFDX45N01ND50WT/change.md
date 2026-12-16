@@ -3,7 +3,7 @@ title: "spike: add modern virtio-vsock-pci echo device"
 state: open
 author: keenan
 base: issue/158-pci-virtio-blk
-head: c464ffc8b7792d69d2511762332b073f21f2a26c
+head: 9912c9567ab288573430b64f7e7a357458e9ce94
 head_ref: issue/158-virtio-vsock-pci
 created: 2026-12-16T18:09:44Z
 ---
