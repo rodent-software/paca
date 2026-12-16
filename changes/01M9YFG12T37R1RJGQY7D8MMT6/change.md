@@ -1,11 +1,15 @@
 ---
 title: "kvm: serve shares with an in-process virtio-9p backend"
-state: open
+state: merged
 author: keenan
 base: main
 head: 97b5fd3c8331461d1d0a0690d764a48c0448e4c7
 head_ref: kvm-9p
 created: 2026-12-16T03:49:18Z
+merged_base: df707c4712756fb564c8880909ef712cf252c5ef
+merged_head: 2f3222d41b0263ddf2771ad8bb600591d78b9042
+merged_by: keenan
+merged_at: 2026-12-16T03:58:39Z
 ---
 Replaces the direct KVM backend's virtio-fs/`virtiofsd` dependency with an in-process Go 9P2000.L server and virtio-9p device.
 
