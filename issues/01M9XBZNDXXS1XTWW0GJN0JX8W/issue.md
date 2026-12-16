@@ -1,5 +1,5 @@
 ---
-title: "Windows guests on KVM and macOS VZ (S4)"
+title: "Windows guests on macOS VZ (S4)"
 state: open
 author: keenan
 created: 2026-12-15T17:28:42Z
@@ -8,14 +8,15 @@ labels:
   - v2
   - windows
 ---
-Follow-up from #70 / scope S4. Supported cells today: Windows guests on Windows 11 hosts through HCS. Windows guests on Linux KVM (Cloud Hypervisor/QEMU) and macOS VZ (arm64) are in the platform matrix as S4 work and are not implemented; non-Windows hosts/guests are refused before boot where applicable.
+Follow-up from #70 / scope S4. Windows guests on Windows 11 through Hyper-V/HCS are implemented (see `docs/windows.md`). Windows 11 arm64 guests on Apple silicon through Virtualization.framework are implemented (#154), with `scripts/macos-windows-proof.sh` runnable; live Apple silicon boot timing still needs to be recorded.
 
-## Work
-- Build the Windows disk-image path for KVM: UEFI/Secure Boot, VHDX/raw disk handling, vTPM (software TPM via Cloud Hypervisor/QEMU), agent transport (virtio-serial/vsock), and a guest agent path compatible with Windows.
-- Build the Windows guest path on macOS VZ for Windows 11 arm64 as scoped: disk boot, vTPM if available, vsock agent, and matching artifact/platform validation.
-- Extend image platform validation and refusal tests so a Windows VHDX is accepted only on a host/backend that supports it; keep artifact media types and digests portable across hosts.
-- Add CI/runnable proofs per host cell, document requirements/licensing/media, and update `docs/scope.md`, `docs/windows.md`, and runbooks with measured boot times/limits.
+Windows guests on Linux KVM were dropped from scope in #171. Linux KVM is Linux-rootfs only; Windows images are refused before boot with a clear error, and the QEMU compatibility backend, direct-UEFI Windows platform spike and Linux KVM Windows proof script were removed.
+
+## Remaining work
+- Run `scripts/macos-windows-proof.sh` on Apple silicon with a prepared Windows 11 arm64 raw disk and EFI variable store, and record the cold-boot measurement in `docs/windows.md`.
+- Keep platform validation and refusal tests current for unsupported cells (Windows on Linux, Windows VHDX on macOS VZ, Windows amd64 on macOS VZ) and keep the docs aligned.
 
 ## Acceptance
-- Windows guest boots to the agent command on each supported host cell with documented firmware/vTPM/agent setup, and unsupported host/guest combinations still fail before boot with a clear error.
-- Artifacts remain platform-checked and reproducible enough for the documented cell; host-specific tests and docs are committed.
+- Windows 11 arm64 boots to the agent command through VZ on Apple silicon with documented firmware and driver setup.
+- Unsupported host/guest combinations fail before boot with a clear error.
+- macOS VZ proof results and any remaining limits are documented.
