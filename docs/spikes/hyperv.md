@@ -345,7 +345,7 @@ Findings and measurements:
   `trans=fd,rfdno=<fd>,wfdno=<fd>,msize=65536,aname=<AccessName>`. Mounting
   read-only under overlayfs, bind pseudo-filesystems, chroot and rootfs marker
   reads all worked. `internal/guestinit` now supports this path when
-  `paca.share_port` is set; KVM/VZ keep virtiofs.
+  `paca.share_port` is set; direct KVM uses virtio-9p, VZ keeps virtiofs.
 - **Agent transport**: the guest's `AF_VSOCK` listener is reached from the host
   with `winio.VsockServiceID(1024)` (template GUID
   `00000400-facb-11e6-bd58-64006a7986d3`) against the HCS VM GUID; the HCS

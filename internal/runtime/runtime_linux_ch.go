@@ -17,6 +17,10 @@ import (
 	"rodent.software/paca/internal/hypervisor/kvm"
 )
 
+// linuxShareTransport is the guest filesystem transport used by the Cloud
+// Hypervisor fallback.
+func linuxShareTransport() string { return "virtiofs" }
+
 // newLinuxMachine resolves the KVM engine and its virtio-fs helper, then boots
 // the shared Linux spec with Cloud Hypervisor on Linux hosts without a direct
 // VMM.

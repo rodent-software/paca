@@ -10,10 +10,11 @@ real arm64 KVM hardware.
 
 This spike started from the replacement question: how much of Paca's Linux
 guest path is KVM, and how much is Cloud Hypervisor's device model? A small Go
-VMM now boots the product kernel/initramfs, mounts the rootfs over virtio-fs
-through the existing `virtiofsd`, mounts the ext4 scratch disk over virtio-blk,
-runs the real `paca-agent`, executes commands, and carries guest NAT networking
-over guest-initiated virtio-vsock. It does so without Cloud Hypervisor, QEMU,
+VMM originally booted the product kernel/initramfs with the rootfs over
+virtio-fs through `virtiofsd` and has since replaced that with an in-process
+virtio-9p server; it mounts the ext4 scratch disk over virtio-blk, runs the real
+`paca-agent`, executes commands, and carries guest NAT networking over
+guest-initiated virtio-vsock. It does so without Cloud Hypervisor, QEMU,
 Firecracker or a host kernel module.
 
 The spike itself remains deliberately small and x86_64-only; it also grew the
@@ -156,8 +157,9 @@ implementation adds:
 
 - a minimal Intel MP 1.4 table in reserved BIOS memory so Linux brings up
   2+ vCPUs (tested up to 4 vCPUs in the product path);
-- multiple virtio-fs shares (rootfs plus `paca create --share`), each with its
-  own `virtiofsd` process, vhost-user connection and virtio-mmio slot/IRQ;
+- multiple shares (rootfs plus `paca create --share`), originally one
+  `virtiofsd` process per share and now one in-process virtio-9p device per
+  share (see the virtio-9p section below);
 - `GuestNetworkAcceptor` (`ListenGuest`) backed by the in-process vsock device,
   so `paca create --network nat` no longer relies on Cloud Hypervisor socket
   naming;
@@ -184,8 +186,9 @@ Validated through the real CLI on this host:
 - `paca run` with default 2 vCPUs, `--rootfs disk`, `--rootfs copy`,
   `--network nat` (guest `wget` through `192.168.127.254`), and `--cpu 4
   --memory 2048` (guest sees 4 CPUs and ~2 GiB RAM);
-- `paca create` with three extra shares (read-only and read-write), `paca exec`,
-  and host-visible writes through a writable virtio-fs share;
+- `paca create` with extra shares (read-only and read-write), `paca exec`, and
+  host-visible writes through a writable share (virtio-fs in the original
+  validation, virtio-9p after the migration below);
 - `paca cp` in both directions for files, directories, renamed file
   destinations and existing destination directories; `--publish` over the
   agent connection (`nc` in the guest serving a host `curl`);
@@ -287,15 +290,52 @@ until that run is done.
 ## Next steps
 
 1. Run the arm64 direct backend on real arm64 KVM hardware and exercise
-   run/create/exec/cp, SMP, NAT, virtio-fs and virtio-blk; fix anything the
+   run/create/exec/cp, SMP, NAT, virtio-9p and virtio-blk; fix anything the
    KVM ioctl/VGIC/PL011 hardware path exposes. The arm64 layout currently caps
    vCPUs at 123 (single GICR region in the QEMU-virt-style memory map); raise
    that if arm64 hosts with more CPUs need larger `--cpu` values.
 2. Remove the leftover Cloud Hypervisor runtime plumbing from the amd64/arm64
    build path/CLI help and decide whether the remaining non-arm64/non-amd64
    Linux fallback stays in the product.
-3. Harden the direct backend further: full vsock shutdown and credit edge
-   cases, vhost-user error/reconnect handling after device setup, and tests for
-   the remaining ring/device helpers.
+3. Harden the direct backend and 9P server further: xattrs/locking, concurrent
+   request handling/performance if large shared-rootfs writes matter, full
+   vsock shutdown/credit edge cases, and tests for the remaining ring/device
+   helpers.
 4. Decide whether snapshots/vTPM/UEFI are in scope for Linux guests, or whether
    the remaining Cloud Hypervisor fallback is still needed for those features.
+
+## virtio-9p migration (current)
+
+The direct KVM backend no longer uses `virtiofsd` or vhost-user. Each share
+(rootfs and every `paca create --share`) is a modern virtio-mmio device whose
+requests are served in-process by a 9P2000.L server in `direct_9p.go` and
+`direct_virtio9p.go`. The server confines all host path resolution to the share
+with `openat2(RESOLVE_IN_ROOT|RESOLVE_NO_MAGICLINKS)` and enforces read-only
+shares server-side. The guest mounts shares with
+`9p trans=virtio,version=9p2000.L,msize=65536`; `paca-init` selects the
+transport from `paca.share_transport=9p`, and the initramfs now includes
+`9pnet_virtio` alongside the existing 9p modules.
+
+Validated through the real CLI on this amd64 host after the migration:
+
+- `paca run`, `paca create`, `paca exec`, `paca cp` (files and directories),
+  rootfs `memory`/`disk`/`copy`, NAT (`wget` through `192.168.127.254`), and
+  read-write/read-only `--share` mounts;
+- workspace file operations: create/write/read, append/truncate, rename,
+  mkdir/rmdir, unlink, hard and symbolic links, chmod, stat timestamps, and
+  copy-in/copy-out preserving modes and symlink targets;
+- boot p50 measured at 362 ms for `paca run ... --timing -- /bin/true`;
+- 20 concurrent VMs at 128 MiB / 1 vCPU: all created in 1.07 s and all executed
+  in 69 ms;
+- 128 MiB sequential `dd` on a writable rootfs share: ~159 MB/s write and
+  ~181 MB/s read (the in-process 9P worker is currently serialized; this is
+  slower than the previous vhost-user virtio-fs path and is a follow-up
+  optimization if large rootfs writes become important);
+- no `virtiofsd` processes remain, and the arm64 direct backend compiles with
+  the same virtio-9p device and DTB virtio-mmio node; real arm64 KVM hardware
+  validation is still tracked in issue #134.
+
+The `--rootfs copy` path now writes directly through the rw rootfs 9P share;
+`memory` and `disk` keep the overlay/scratch model. Xattrs are currently
+reported as unsupported (`EOPNOTSUPP`); the checked rootfs and share workloads
+do not require them, but that is a known gap for future parity work.

@@ -62,6 +62,13 @@ func TestParsePublish(t *testing.T) {
 	}
 }
 
+func TestLinuxCmdlineShareTransport(t *testing.T) {
+	cmdline := linuxCmdline(true, false, "none")
+	if !strings.Contains(cmdline, "paca.share_transport="+linuxShareTransport()) {
+		t.Fatalf("cmdline %q is missing the share transport", cmdline)
+	}
+}
+
 func TestLinuxCmdlineNetwork(t *testing.T) {
 	cmdline := linuxCmdline(true, false, "nat")
 	for _, value := range []string{"paca.net=1", "paca.net_port=1025", "paca.net_ip=192.168.127.2/24", "paca.net_gateway=192.168.127.1"} {

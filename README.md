@@ -32,8 +32,8 @@ manifest
 The same contract covers three very different guests:
 
 - **Linux** takes the microVM path: a small kernel, a shared rootfs over
-  virtio-fs, and writes to a guest overlay or sparse scratch disk, never the
-  image.
+  virtio-9p on direct KVM (virtio-fs through Virtualization.framework on VZ),
+  and writes to a guest overlay or sparse scratch disk, never the image.
 - **macOS** is a full-OS VM: a disk and NVRAM image through
   Virtualization.framework, with a warm pool for jobs that cannot tolerate a
   cold boot.
@@ -91,10 +91,10 @@ for one job and 185 ms for two concurrent jobs.
 - **A warm path for CI.** The macOS warm pool claims a pre-booted guest instead
   of paying a cold boot for every job.
 
-The normal install needs no daemon and no root. Linux needs KVM and virtiofsd;
-on x86_64 and arm64 the direct KVM VMM is built into Paca, while other Linux
-architectures also need Cloud Hypervisor. macOS uses the
-Virtualization.framework that ships with the OS.
+The normal install needs no daemon and no root. On Linux x86_64 and arm64 the
+direct KVM VMM and its virtio-9p share server are built into Paca and need only
+`/dev/kvm`; other Linux architectures still need Cloud Hypervisor and
+`virtiofsd`. macOS uses the Virtualization.framework that ships with the OS.
 
 ## Start here
 

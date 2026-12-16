@@ -8,13 +8,14 @@ ship.
 ## Direct KVM VMM (x86_64 and arm64)
 
 On `linux/amd64` and `linux/arm64` Paca now boots guests with its own in-process
-VMM in `internal/hypervisor/kvm` using only `/dev/kvm` and
-`golang.org/x/sys/unix` (BSD-3-Clause, already in Paca's permissive Go module
-graph). No Cloud Hypervisor binary is required or shipped for those paths, so
-the CH notices and MPL-2.0 source-offer obligations below no longer apply to a
-pure x86_64/arm64 Linux bundle. Other Linux architectures still compile the
-Cloud Hypervisor fallback (`machine_ch.go`) and need the CH audit if that
-fallback is distributed.
+VMM and virtio-9p file server in `internal/hypervisor/kvm` using only `/dev/kvm`,
+Go's standard library, and `golang.org/x/sys/unix` (BSD-3-Clause, already in
+Paca's permissive Go module graph). No Cloud Hypervisor or `virtiofsd` binary is
+required or shipped for those paths, so the CH notices and MPL-2.0 source-offer
+obligations below no longer apply to a pure x86_64/arm64 Linux bundle. Other
+Linux architectures still compile the Cloud Hypervisor fallback
+(`machine_ch.go`) and need the CH and virtiofsd audits if that fallback is
+distributed.
 
 ## Engines
 
@@ -92,9 +93,11 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
   (MIT). No GPL/AGPL/LGPL is added to the production Go graph. The design
   keeps networking in Paca instead of adding the GPL-2.0+ `passt` daemon (see
   [linux-networking.md](linux-networking.md)).
-- **virtiofsd:** the Rust virtiofsd (1.13.x, the Ubuntu package) is
-  `Apache-2.0 AND BSD-3-Clause`. The old C virtiofsd from QEMU is GPL-2.0; do
-  not substitute it when bundling.
+- **virtiofsd:** only the Cloud Hypervisor fallback for Linux architectures
+  other than amd64/arm64 needs the Rust virtiofsd (1.13.x, the Ubuntu package),
+  which is `Apache-2.0 AND BSD-3-Clause`. The old C virtiofsd from QEMU is
+  GPL-2.0; do not substitute it when bundling. The direct KVM backends use the
+  in-process Go virtio-9p server and do not ship or require virtiofsd.
 - **vTPM:** `swtpm` and `libtpms` are BSD-3-Clause.
 - **Guest Linux kernel:** GPL-2.0. The syscall note covers user-space programs,
   not the kernel binary. If Paca distributes a kernel, it must provide the

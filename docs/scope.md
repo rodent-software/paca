@@ -37,8 +37,8 @@ latency is machine-dependent.
 | Linux guest, KVM | density smoke on the current 14 GiB host at 256 MiB | 8 VMs |
 | Linux guest, KVM | density on a 32 GiB host at 256 MiB (later hardware validation, not S1) | ≥ 50 VMs |
 | Linux guest, KVM | host memory per VM | ≤ 24 MiB above guest allocation |
-| Linux guest, KVM | virtio-fs sequential throughput | ≥ 90% of host |
-| Linux guest, KVM | virtio-fs metadata on a 50k-file tree | within 2× of host |
+| Linux guest, KVM | shared-filesystem sequential throughput | ≥ 90% of host |
+| Linux guest, KVM | shared-filesystem metadata on a 50k-file tree | within 2× of host |
 | macOS guest, VZ | cold boot to first command | tracked (≈6.8 s today) |
 | Linux guest, VZ (arm64) | cold boot to first command | tracked (≈0.42 s in the current S4 proof) |
 | Linux guest, VZ (amd64) | cold boot to first command | tracked (Intel Mac support) |
@@ -121,10 +121,11 @@ current host.
 
 Follow-up: [spikes/direct-kvm.md](spikes/direct-kvm.md) then replaced Cloud
 Hypervisor on `linux/amd64` and `linux/arm64` with Paca's own in-process
-direct-KVM VMM, using the same `virtiofsd`, agent and NAT paths. The arm64 path
-is built and its DTB/guest assets boot under QEMU TCG, but it still needs a real
-arm64 KVM hardware run. Cloud Hypervisor remains the fallback on other Linux
-architectures; x86_64/arm64 production has no external VMM dependency.
+direct-KVM VMM and in-process virtio-9p share server, keeping the same agent
+and NAT paths. The arm64 path is built and its DTB/guest assets boot under QEMU
+TCG, but it still needs a real arm64 KVM hardware run. Cloud Hypervisor and
+`virtiofsd` remain the fallback on other Linux architectures; x86_64/arm64
+production has no external VMM or filesystem-daemon dependency.
 
 Decision criteria, in order: (1) the guests this scope requires, (2) virtio-fs
 rootfs, (3) firmware, vTPM and snapshot/restore, (4) programming interface and
@@ -149,9 +150,9 @@ This is the Kata model and the reason Linux can be container-fast:
 - a Paca rootfs image is materialized on the host, with no full distro disk;
 - the guest boots directly into a small Paca kernel plus initramfs containing
   the agent, not a general-purpose init;
-- the host rootfs is shared read-only over virtio-fs (or an equivalent shared
-  filesystem), and the guest mounts a tmpfs overlay above it; the agent execs
-  the command against the overlay;
+- the host rootfs is shared read-only over virtio-9p on direct KVM (or
+  virtio-fs through VZ/HCS equivalents), and the guest mounts a tmpfs overlay
+  above it; the agent execs the command against the overlay;
 - the root filesystem is ephemeral by default; the tmpfs writable layer is
   discarded with the VM and the shared image is never modified;
 - a sparse ext4 virtio-blk disk gives the overlay a disk-backed upper layer

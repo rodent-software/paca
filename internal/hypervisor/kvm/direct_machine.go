@@ -14,12 +14,10 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"rodent.software/paca/internal/hypervisor"
@@ -78,7 +76,7 @@ func directDeviceLayout(shareCount int, hasDisk bool) (fsBases []uint64, fsIRQs 
 	nextIRQ := uint32(directFSIRQBase)
 	for i := 0; i < shareCount; i++ {
 		if nextIRQ > directMaxIRQ {
-			return nil, nil, 0, 0, fmt.Errorf("kvm: too many virtio-fs shares for the %d-IRQ device layout", directMaxIRQ-directFSIRQBase+1)
+			return nil, nil, 0, 0, fmt.Errorf("kvm: too many shares for the %d-IRQ device layout", directMaxIRQ-directFSIRQBase+1)
 		}
 		fsBases = append(fsBases, directFSBase+uint64(i)*0x1000)
 		fsIRQs = append(fsIRQs, nextIRQ)
@@ -117,20 +115,9 @@ type machine struct {
 
 	resultMu sync.Mutex
 	runErr   error
-	childErr error
 	result   bootResult
 
 	serialFile *os.File
-	children   []*child
-	sockets    []string
-}
-
-type child struct {
-	name string
-	cmd  *exec.Cmd
-	done chan struct{}
-	err  error
-	log  *os.File
 }
 
 func (m *machine) Start(ctx context.Context) error {
@@ -163,8 +150,6 @@ func (m *machine) Start(ctx context.Context) error {
 	cleanup := true
 	defer func() {
 		if cleanup {
-			m.stopChildrenLocked()
-			m.removeSocketsLocked()
 			if m.serialFile != nil {
 				_ = m.serialFile.Close()
 				m.serialFile = nil
@@ -172,27 +157,24 @@ func (m *machine) Start(ctx context.Context) error {
 		}
 	}()
 
-	fsConfigs, err := m.startSharesLocked()
+	p9Configs, err := m.p9ConfigsLocked()
 	if err != nil {
 		return err
 	}
-	fsBases, fsIRQs, diskBase, diskIRQ, err := directDeviceLayout(len(fsConfigs), m.spec.ScratchDiskPath != "")
+	p9Bases, p9IRQs, diskBase, diskIRQ, err := directDeviceLayout(len(p9Configs), m.spec.ScratchDiskPath != "")
 	if err != nil {
 		return err
 	}
-	for i := range fsConfigs {
-		fsConfigs[i].Base = fsBases[i]
-		fsConfigs[i].IRQ = fsIRQs[i]
+	for i := range p9Configs {
+		p9Configs[i].Base = p9Bases[i]
+		p9Configs[i].IRQ = p9IRQs[i]
 	}
 
-	cmdline := appendDeviceBootArgs(m.spec.KernelCmdline, fsConfigs, diskBase, diskIRQ)
+	cmdline := appendDeviceBootArgs(m.spec.KernelCmdline, p9Configs, diskBase, diskIRQ)
 
 	m.readyCh = make(chan *vsockDevice, 1)
 	m.doneCh = make(chan struct{})
 	m.stopCh = make(chan struct{})
-	for _, c := range m.children {
-		go m.watchChild(c)
-	}
 	cfg := bootConfig{
 		KernelPath:   m.spec.KernelPath,
 		InitrdPath:   m.spec.InitramfsPath,
@@ -206,7 +188,7 @@ func (m *machine) Start(ctx context.Context) error {
 		VsockCID:     uint64(m.spec.GuestCID),
 		VsockBase:    directVsockBase,
 		VsockIRQ:     directVsockIRQ,
-		FSConfigs:    fsConfigs,
+		P9Configs:    p9Configs,
 		DiskPath:     m.spec.ScratchDiskPath,
 		DiskBase:     diskBase,
 		DiskIRQ:      diskIRQ,
@@ -229,14 +211,10 @@ func (m *machine) Start(ctx context.Context) error {
 	case <-m.doneCh:
 		m.resultMu.Lock()
 		runErr := m.runErr
-		childErr := m.childErr
 		result := m.result
 		m.resultMu.Unlock()
 		if runErr != nil {
 			return fmt.Errorf("kvm: VM exited before start: %w%s", runErr, m.serialTail())
-		}
-		if childErr != nil {
-			return fmt.Errorf("kvm: VM exited before start: %w%s", childErr, m.serialTail())
 		}
 		return fmt.Errorf("kvm: VM exited before start (%s)%s", result.ExitReason, m.serialTail())
 	case <-ctx.Done():
@@ -246,20 +224,12 @@ func (m *machine) Start(ctx context.Context) error {
 	}
 }
 
-func (m *machine) startSharesLocked() ([]fsConfig, error) {
+func (m *machine) p9ConfigsLocked() ([]p9Config, error) {
 	if len(m.spec.Shares) == 0 {
 		return nil, nil
 	}
-	binary := m.spec.VirtioFSDPath
-	if binary == "" {
-		binary = "virtiofsd"
-	}
-	resolved, err := resolveVirtioFSD(binary)
-	if err != nil {
-		return nil, err
-	}
 	seen := make(map[string]bool, len(m.spec.Shares))
-	var configs []fsConfig
+	configs := make([]p9Config, 0, len(m.spec.Shares))
 	for _, share := range m.spec.Shares {
 		if share.Tag == "" || share.HostPath == "" {
 			return nil, errors.New("kvm: share needs a tag and host path")
@@ -268,20 +238,10 @@ func (m *machine) startSharesLocked() ([]fsConfig, error) {
 			return nil, fmt.Errorf("kvm: duplicate share tag %q", share.Tag)
 		}
 		seen[share.Tag] = true
-		socket := filepath.Join(m.spec.Directory, "virtiofsd-"+sanitize(share.Tag)+".sock")
-		_ = os.Remove(socket)
-		logPath := filepath.Join(m.spec.Directory, "virtiofsd-"+sanitize(share.Tag)+".log")
-		child, err := startVirtioFSD(resolved, share, socket, logPath)
-		if err != nil {
-			return nil, err
-		}
-		m.children = append(m.children, child)
-		m.sockets = append(m.sockets, socket)
-		configs = append(configs, fsConfig{
-			SharedDir:  share.HostPath,
-			Tag:        share.Tag,
-			ReadOnly:   share.ReadOnly,
-			SocketPath: socket,
+		configs = append(configs, p9Config{
+			SharedDir: share.HostPath,
+			Tag:       share.Tag,
+			ReadOnly:  share.ReadOnly,
 		})
 	}
 	return configs, nil
@@ -344,38 +304,13 @@ func (m *machine) AgentConn(ctx context.Context, port uint32, timeout time.Durat
 	}
 }
 
-func (m *machine) watchChild(c *child) {
-	<-c.done
-	m.mu.Lock()
-	stopped := m.stopped
-	m.mu.Unlock()
-	if stopped {
-		return
-	}
-	detail := "exited unexpectedly"
-	if c.err != nil {
-		detail = c.err.Error()
-	}
-	err := fmt.Errorf("kvm: %s %s", c.name, detail)
-	m.resultMu.Lock()
-	if m.childErr == nil {
-		m.childErr = err
-	}
-	m.resultMu.Unlock()
-	m.stopOnce.Do(func() { close(m.stopCh) })
-}
-
 func (m *machine) vmExitedError(port uint32, last error) error {
 	m.resultMu.Lock()
 	runErr := m.runErr
-	childErr := m.childErr
 	result := m.result
 	m.resultMu.Unlock()
 	if runErr != nil {
 		return fmt.Errorf("kvm: VM exited while waiting for vsock port %d: %w%s", port, runErr, m.serialTail())
-	}
-	if childErr != nil {
-		return fmt.Errorf("kvm: VM stopped while waiting for vsock port %d: %w%s", port, childErr, m.serialTail())
 	}
 	if last != nil {
 		return fmt.Errorf("kvm: VM exited while waiting for vsock port %d (%s): %v%s", port, result.ExitReason, last, m.serialTail())
@@ -432,8 +367,6 @@ func (m *machine) Stop(ctx context.Context) error {
 		}
 	}
 	m.mu.Lock()
-	m.stopChildrenLocked()
-	m.removeSocketsLocked()
 	if m.serialFile != nil {
 		_ = m.serialFile.Close()
 		m.serialFile = nil
@@ -444,20 +377,6 @@ func (m *machine) Stop(ctx context.Context) error {
 
 func (m *machine) Close() error {
 	return m.Stop(context.Background())
-}
-
-func (m *machine) stopChildrenLocked() {
-	for _, c := range m.children {
-		c.stop()
-	}
-	m.children = nil
-}
-
-func (m *machine) removeSocketsLocked() {
-	for _, socket := range m.sockets {
-		_ = os.Remove(socket)
-	}
-	m.sockets = nil
 }
 
 func (m *machine) serialTail() string {
@@ -476,98 +395,6 @@ func (m *machine) serialTail() string {
 		return ""
 	}
 	return "; serial.log: " + strings.TrimSpace(string(data))
-}
-
-func resolveVirtioFSD(name string) (string, error) {
-	if path, err := exec.LookPath(name); err == nil {
-		return path, nil
-	}
-	for _, path := range []string{"/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd"} {
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		}
-	}
-	return "", fmt.Errorf("kvm: virtiofsd not found (%s)", name)
-}
-
-func startVirtioFSD(binary string, share hypervisor.Share, socket, logPath string) (*child, error) {
-	logFile, err := os.Create(logPath)
-	if err != nil {
-		return nil, err
-	}
-	args := []string{
-		"--socket-path", socket,
-		"--shared-dir", share.HostPath,
-		"--cache=auto",
-		"--sandbox=none",
-		"--xattr",
-	}
-	if share.ReadOnly {
-		args = append(args, "--readonly")
-	}
-	cmd := exec.Command(binary, args...)
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	if err := cmd.Start(); err != nil {
-		logFile.Close()
-		return nil, fmt.Errorf("kvm: start virtiofsd: %w", err)
-	}
-	c := &child{name: "virtiofsd", cmd: cmd, done: make(chan struct{}), log: logFile}
-	go func() {
-		c.err = cmd.Wait()
-		close(c.done)
-	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(socket); err == nil {
-			return c, nil
-		}
-		select {
-		case <-c.done:
-			c.stop()
-			return nil, fmt.Errorf("kvm: virtiofsd exited: %v", c.err)
-		default:
-		}
-		if time.Now().After(deadline) {
-			c.stop()
-			return nil, fmt.Errorf("kvm: virtiofsd socket %s did not appear", socket)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-func (c *child) stop() {
-	if c == nil {
-		return
-	}
-	stopProcess(c.cmd, c.done)
-	if c.log != nil {
-		_ = c.log.Close()
-		c.log = nil
-	}
-}
-
-func stopProcess(cmd *exec.Cmd, done <-chan struct{}) {
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	select {
-	case <-done:
-		return
-	default:
-	}
-	_ = cmd.Process.Signal(syscall.SIGTERM)
-	select {
-	case <-done:
-		return
-	case <-time.After(2 * time.Second):
-	}
-	_ = cmd.Process.Kill()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-	}
 }
 
 func sanitize(tag string) string {

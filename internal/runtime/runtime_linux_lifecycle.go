@@ -147,7 +147,10 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err != nil {
 		return run.State{}, err
 	}
-	virtiofsd, _ := resolveBinary(options.VirtioFSD, "PACA_VIRTIOFSD", filepath.Join(homeDir, "bin", "virtiofsd"), "virtiofsd")
+	virtiofsd := ""
+	if linuxShareTransport() == "virtiofs" {
+		virtiofsd, _ = resolveBinary(options.VirtioFSD, "PACA_VIRTIOFSD", filepath.Join(homeDir, "bin", "virtiofsd"), "virtiofsd")
+	}
 
 	state := run.NewState(name, imageName, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
@@ -300,7 +303,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		}
 	}
 	virtiofsd := state.VirtioFSDPath
-	if virtiofsd == "" {
+	if linuxShareTransport() == "virtiofs" && virtiofsd == "" {
 		virtiofsd, _ = resolveBinary("", "PACA_VIRTIOFSD", filepath.Join(homeDir, "bin", "virtiofsd"), "virtiofsd")
 	}
 	shares := make([]hypervisor.Share, 0, len(state.Shares))
@@ -351,7 +354,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		_ = machine.Stop(ctx)
 		return err
 	}
-	if err := mountLinuxShares(ctx, machine, state.AgentPort, state.Shares); err != nil {
+	if err := mountLinuxShares(ctx, machine, state.AgentPort, state.Shares, linuxShareTransport()); err != nil {
 		_ = machine.Stop(ctx)
 		return err
 	}
@@ -397,9 +400,9 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		case <-stopCh:
 		}
 	}()
-	// If the VM dies unexpectedly (guest panic, a virtiofsd crash that the
-	// backend turns into a stop), tear down the daemon instead of leaving a
-	// stale ready run serving control requests to a dead guest.
+	// If the VM dies unexpectedly (guest panic or a backend VM exit), tear
+	// down the daemon instead of leaving a stale ready run serving control
+	// requests to a dead guest.
 	go func() {
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
