@@ -1,11 +1,15 @@
 ---
 title: "spike: bridge virtio-net-pci to gVisor netstack NAT"
-state: open
+state: merged
 author: keenan
 base: main
 head: 9e487bf2255c19b226a26ac4f54d893485207bf1
 head_ref: issue/158-virtio-net-netstack
 created: 2026-12-16T18:58:42Z
+merged_base: 641abc3be3d769c534aa6fcd49002c0ee987eec6
+merged_head: 9e487bf2255c19b226a26ac4f54d893485207bf1
+merged_by: keenan
+merged_at: 2026-12-16T20:18:40Z
 ---
 Next #158 spike stage, stacked on #167: bridges `virtio-net-pci` to the real gVisor netstack/NAT configuration instead of the raw EtherType PONG responder.
 
