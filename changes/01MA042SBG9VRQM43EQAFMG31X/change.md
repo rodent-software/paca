@@ -1,11 +1,15 @@
 ---
 title: "spike: add TPM 2.0 TIS device backed by swtpm"
-state: open
+state: merged
 author: keenan
 base: main
 head: 74ef6fcbf192f2657a3462e5fd164edb09830a7b
 head_ref: issue/158-tpm-tis
 created: 2026-12-16T19:08:19Z
+merged_base: ab443146d5713079006567191fb770621207b9e7
+merged_head: 74ef6fcbf192f2657a3462e5fd164edb09830a7b
+merged_by: keenan
+merged_at: 2026-12-16T20:19:37Z
 ---
 Final #158 spike stage, stacked on #169: TPM 2.0 TIS device backed by a real swtpm data socket, plus the Secure Boot/SMM spike finding.
 
