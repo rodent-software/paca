@@ -7,7 +7,7 @@ head: 97b5fd3c8331461d1d0a0690d764a48c0448e4c7
 head_ref: kvm-9p
 created: 2026-12-16T03:49:18Z
 ---
-Replaces the direct KVM backend's virtio-fs/`virtiofsd` dependency with an in-process Go 9P2000.L server and virtio-9p device. This is stacked on #138 (`direct-kvm-arm64`) so the diff contains only the 9P migration; retarget to `main` once the arm64 change lands.
+Replaces the direct KVM backend's virtio-fs/`virtiofsd` dependency with an in-process Go 9P2000.L server and virtio-9p device.
 
 Changes:
 - `internal/hypervisor/kvm/direct_9p.go`: 9P2000.L server with `openat2(RESOLVE_IN_ROOT|RESOLVE_NO_MAGICLINKS)` path confinement, read-only enforcement, and file/directory operations (create, read, write, truncate, rename, unlink, mkdir/rmdir, hard/symlinks, readlink, getattr/setattr, statfs, fsync, advisory locks)
