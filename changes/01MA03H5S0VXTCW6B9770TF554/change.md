@@ -3,7 +3,7 @@ title: "spike: bridge virtio-net-pci to gVisor netstack NAT"
 state: open
 author: keenan
 base: issue/158-platform-lifecycle
-head: c011bc228843535d3b94ed65c0780a1755023c48
+head: 9e487bf2255c19b226a26ac4f54d893485207bf1
 head_ref: issue/158-virtio-net-netstack
 created: 2026-12-16T18:58:42Z
 ---
