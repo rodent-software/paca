@@ -3,7 +3,7 @@ title: "spike: add modern virtio-net-pci Ethernet device"
 state: open
 author: keenan
 base: issue/158-virtio-vsock-pci
-head: d5b5c6a81e295bb8965a93807581ee0212051117
+head: 00e48ddd7d0b1290fdeff985a00bc8134b1aba56
 head_ref: issue/158-virtio-net-pci
 created: 2026-12-16T18:15:01Z
 ---
