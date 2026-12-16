@@ -2,7 +2,7 @@
 title: "runtime: share Linux guest helpers across hosts"
 state: open
 author: keenan
-base: runtime-shared-types
+base: main
 head: 733ab7da02d54afa2f769d42f8d6f9a6f2d20578
 head_ref: linux-guest-shared
 created: 2026-12-16T04:41:38Z
