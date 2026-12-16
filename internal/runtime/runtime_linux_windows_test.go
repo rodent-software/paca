@@ -162,7 +162,7 @@ func TestLinuxHCSCmdlineAndExecRequest(t *testing.T) {
 		WorkingDir: "/work",
 		Env:        []string{"A=1"},
 	}}}
-	request := linuxHCSExecRequest(img, RunOptions{Env: []string{"B=2", "A=3"}}, nil)
+	request := execRequest(img, RunOptions{Env: []string{"B=2", "A=3"}}, nil)
 	if got := strings.Join(request.Command, " "); got != "/bin/sh -c echo default" {
 		t.Fatalf("command = %q", got)
 	}
@@ -172,7 +172,7 @@ func TestLinuxHCSCmdlineAndExecRequest(t *testing.T) {
 	if request.Environment["PATH"] == "" {
 		t.Fatal("Linux request has no default PATH")
 	}
-	empty := linuxHCSExecRequest(image.Image{}, RunOptions{}, nil)
+	empty := execRequest(image.Image{}, RunOptions{}, nil)
 	if len(empty.Command) == 0 || empty.Command[0] != "/bin/sh" {
 		t.Fatalf("default command = %#v", empty.Command)
 	}

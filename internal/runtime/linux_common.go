@@ -246,21 +246,7 @@ func validateLinuxGuest(img image.Image) error {
 		}
 		return fmt.Errorf("image %s is darwin/%s; macOS guests run only on Apple hardware", img.Name, img.Config.Arch)
 	}
-	if img.Config.OS != "linux" {
-		return fmt.Errorf("image %s is %s/%s; this host runs Linux rootfs guests, not %s",
-			img.Name, img.Config.OS, img.Config.Arch, img.Config.OS)
-	}
-	if !img.IsRootfs() {
-		return fmt.Errorf("%s is a Linux disk image; this host runs Linux rootfs images", img.Name)
-	}
-	if img.Config.Arch == "" {
-		return fmt.Errorf("%s has no guest architecture in its config", img.Name)
-	}
-	if img.Config.Arch != runtime.GOARCH {
-		return fmt.Errorf("image %s is linux/%s; this %s host can only run linux/%s rootfs guests (emulation is not supported)",
-			img.Name, img.Config.Arch, runtime.GOARCH, runtime.GOARCH)
-	}
-	return nil
+	return validateLinuxRootfsImage(img)
 }
 
 func ensureAgent(img image.Image, options RunOptions) error {
@@ -285,47 +271,6 @@ func ensureAgent(img image.Image, options RunOptions) error {
 		}
 	}
 	return image.InstallLinuxAgent(img.Dir, agent, image.LinuxAgentPort)
-}
-
-func execRequest(img image.Image, options RunOptions, command []string) protocol.ExecRequest {
-	if len(command) == 0 && img.Config.Process != nil {
-		command = append(command, img.Config.Process.Entrypoint...)
-		command = append(command, img.Config.Process.Cmd...)
-	}
-	if len(command) == 0 {
-		command = []string{"/bin/sh"}
-	}
-	request := protocol.ExecRequest{Command: command, User: options.User, Cwd: options.Cwd}
-	if img.Config.Process != nil {
-		if request.User == "" {
-			request.User = img.Config.Process.User
-		}
-		if request.Cwd == "" {
-			request.Cwd = img.Config.Process.WorkingDir
-		}
-		request.Environment = parseEnv(img.Config.Process.Env)
-	}
-	if request.Environment == nil {
-		request.Environment = map[string]string{}
-	}
-	for key, value := range parseEnv(options.Env) {
-		request.Environment[key] = value
-	}
-	return request
-}
-
-func parseEnv(values []string) map[string]string {
-	if len(values) == 0 {
-		return nil
-	}
-	env := make(map[string]string, len(values))
-	for _, value := range values {
-		key, val, ok := strings.Cut(value, "=")
-		if ok && key != "" {
-			env[key] = val
-		}
-	}
-	return env
 }
 
 func linuxCmdline(overlay, scratch bool, network string) string {
@@ -481,32 +426,6 @@ func withSerial(err error, runDir string) error {
 	return fmt.Errorf("%w; serial.log: %s", err, strings.TrimSpace(string(data)))
 }
 
-func validateLinuxLimits(cpu, memoryMiB int) error {
-	if cpu > 0 && cpu > runtime.NumCPU() {
-		return fmt.Errorf("cpu limit %d exceeds this host's %d CPUs", cpu, runtime.NumCPU())
-	}
-	if memoryMiB > 0 && memoryMiB < 128 {
-		return fmt.Errorf("memory limit %d MiB is below the 128 MiB minimum", memoryMiB)
-	}
-	return nil
-}
-
-func copyImageMetadata(source, destination string) error {
-	for _, name := range []string{"config.json", "agent.json", "manifest.json", "source.json"} {
-		data, err := os.ReadFile(filepath.Join(source, name))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(destination, name), data, 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // mountLinuxShares mounts each non-root share with a fresh agent connection:
 // the Paca agent protocol serves one command per connection.
 func mountLinuxShares(ctx context.Context, machine hypervisor.Machine, port uint32, shares []run.Share, transport string) error {
@@ -562,10 +481,6 @@ func stateSharesWithoutRoot(shares []run.Share) []run.Share {
 	return result
 }
 
-func guestEnvironment() map[string]string {
-	return map[string]string{"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
-}
-
 func hostTar() (string, error) {
 	if path, err := exec.LookPath("tar"); err == nil {
 		return path, nil
@@ -576,10 +491,6 @@ func hostTar() (string, error) {
 		}
 	}
 	return "", errors.New("tar not found on the host")
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 // copyOutDirectory returns the directory a tar stream should be extracted

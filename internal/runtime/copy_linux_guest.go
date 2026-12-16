@@ -1,24 +1,21 @@
-//go:build darwin
+//go:build linux || darwin
 
 package runtime
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
 
 	"rodent.software/paca/internal/control"
-	"rodent.software/paca/internal/home"
-	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/protocol"
-	"rodent.software/paca/internal/run"
 )
 
-// copyInLinuxGuest copies a host file or tree into a Linux run on macOS. The
-// macOS guest copy path uses BSD tools and a different guest layout; a Linux
-// guest needs the portable tar/cat commands the KVM path uses.
+// copyInLinuxGuest copies a host file or tree into a Linux run. The guest
+// uses portable POSIX tools; the host uses tar (or streams a plain file).
 func copyInLinuxGuest(homeDir, name, guestPath, hostPath string, timeout time.Duration) error {
 	state, err := Find(homeDir, name)
 	if err != nil {
@@ -37,6 +34,7 @@ func copyInLinuxGuest(homeDir, name, guestPath, hostPath string, timeout time.Du
 		timeout = time.Hour
 	}
 	var command string
+	var input io.Reader
 	var tar *exec.Cmd
 	tarPath, err := hostTar()
 	if err != nil {
@@ -52,45 +50,34 @@ func copyInLinuxGuest(homeDir, name, guestPath, hostPath string, timeout time.Du
 		if err := tar.Start(); err != nil {
 			return err
 		}
+		input = stdout
 		command = "mkdir -p " + shellQuote(guestPath) + " && tar -xf - -C " + shellQuote(guestPath)
-		status, execErr := client.Exec(protocol.ExecRequest{
-			Command:     []string{"/bin/sh", "-c", command},
-			Environment: guestEnvironment(),
-		}, control.ExecOptions{
-			Stdin: stdout, Timeout: timeout,
-			OnStdout: func(data []byte) { _, _ = os.Stdout.Write(data) },
-			OnStderr: func(data []byte) { _, _ = os.Stderr.Write(data) },
-		})
-		if execErr != nil || status != 0 {
+	} else {
+		file, err := os.Open(hostPath)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		input = file
+		destination := filepath.Clean(guestPath)
+		command = "mkdir -p " + shellQuote(filepath.Dir(destination)) + " && exec cat > " + shellQuote(destination)
+	}
+	status, err := client.Exec(protocol.ExecRequest{
+		Command:     []string{"/bin/sh", "-c", command},
+		Environment: guestEnvironment(),
+	}, control.ExecOptions{
+		Stdin: input, Timeout: timeout,
+		OnStdout: func(data []byte) { _, _ = os.Stdout.Write(data) },
+		OnStderr: func(data []byte) { _, _ = os.Stderr.Write(data) },
+	})
+	if tar != nil {
+		if err != nil || status != 0 {
 			if tar.Process != nil {
 				_ = tar.Process.Kill()
 			}
 		}
 		_ = tar.Wait()
-		if execErr != nil {
-			return execErr
-		}
-		if status != 0 {
-			return fmt.Errorf("copy-in failed with status %d", status)
-		}
-		return nil
 	}
-
-	file, err := os.Open(hostPath)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	destination := filepath.Clean(guestPath)
-	command = "mkdir -p " + shellQuote(filepath.Dir(destination)) + " && exec cat > " + shellQuote(destination)
-	status, err := client.Exec(protocol.ExecRequest{
-		Command:     []string{"/bin/sh", "-c", command},
-		Environment: guestEnvironment(),
-	}, control.ExecOptions{
-		Stdin: file, Timeout: timeout,
-		OnStdout: func(data []byte) { _, _ = os.Stdout.Write(data) },
-		OnStderr: func(data []byte) { _, _ = os.Stderr.Write(data) },
-	})
 	if err != nil {
 		return err
 	}
@@ -165,13 +152,4 @@ func copyOutLinuxGuest(homeDir, name, guestPath, hostPath string, timeout time.D
 		}
 	}
 	return nil
-}
-
-func linuxRun(homeDir, name string) bool {
-	state, err := run.Find(home.Runs(homeDir), name)
-	if err != nil {
-		return false
-	}
-	img, err := image.Load(state.ImageDirectory)
-	return err == nil && img.Config.OS == "linux"
 }

@@ -365,29 +365,15 @@ func windowsExecRequest(img image.Image, options RunOptions, command []string) p
 		if request.Cwd == "" {
 			request.Cwd = img.Config.Process.WorkingDir
 		}
-		request.Environment = windowsParseEnv(img.Config.Process.Env)
+		request.Environment = parseEnv(img.Config.Process.Env)
 	}
 	if request.Environment == nil {
 		request.Environment = map[string]string{}
 	}
-	for key, value := range windowsParseEnv(options.Env) {
+	for key, value := range parseEnv(options.Env) {
 		request.Environment[key] = value
 	}
 	return request
-}
-
-func windowsParseEnv(values []string) map[string]string {
-	if len(values) == 0 {
-		return nil
-	}
-	env := make(map[string]string, len(values))
-	for _, value := range values {
-		key, val, ok := strings.Cut(value, "=")
-		if ok && key != "" {
-			env[key] = val
-		}
-	}
-	return env
 }
 
 func windowsRandomSuffix() string {
@@ -1261,12 +1247,12 @@ func Copy(homeDir, source, destination string, timeout time.Duration) error {
 		timeout = time.Hour
 	}
 	if sourceGuest {
-		if isLinuxWindowsRun(homeDir, sourceRun) {
+		if linuxRun(homeDir, sourceRun) {
 			return linuxCopyOutWindows(homeDir, sourceRun, sourcePath, destination, timeout)
 		}
 		return windowsCopyOut(homeDir, sourceRun, sourcePath, destination, timeout)
 	}
-	if isLinuxWindowsRun(homeDir, destRun) {
+	if linuxRun(homeDir, destRun) {
 		return linuxCopyInWindows(homeDir, destRun, destPath, source, timeout)
 	}
 	return windowsCopyIn(homeDir, destRun, destPath, source, timeout)

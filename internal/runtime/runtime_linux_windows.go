@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -56,7 +55,7 @@ func linuxHCSCommitCommand(shares []run.Share) string {
 	}
 	patterns := make([]string, 0, len(excluded)*2)
 	for _, entry := range excluded {
-		patterns = append(patterns, linuxShellQuote(entry), linuxShellQuote(entry+"/")+"*")
+		patterns = append(patterns, shellQuote(entry), shellQuote(entry+"/")+"*")
 	}
 	script := "cd / && find . -xdev -mindepth 1 -print | while IFS= read -r p; do case \"$p\" in " +
 		strings.Join(patterns, "|") +
@@ -211,9 +210,6 @@ func linuxWindowsResources(img image.Image, requestedCPU, requestedMemory int) (
 	if cpu <= 0 {
 		cpu = 2
 	}
-	if cpu > runtime.NumCPU() {
-		return 0, 0, fmt.Errorf("cpu limit %d exceeds this host's %d CPUs", cpu, runtime.NumCPU())
-	}
 	memory := int(img.Config.MemorySize >> 20)
 	if requestedMemory > 0 {
 		memory = requestedMemory
@@ -221,8 +217,8 @@ func linuxWindowsResources(img image.Image, requestedCPU, requestedMemory int) (
 	if memory <= 0 {
 		memory = 1024
 	}
-	if memory < 128 {
-		return 0, 0, fmt.Errorf("memory limit %d MiB is below the 128 MiB minimum", memory)
+	if err := validateLinuxLimits(cpu, memory); err != nil {
+		return 0, 0, err
 	}
 	return cpu, memory, nil
 }
@@ -235,19 +231,8 @@ func ensureLinuxHCSImage(homeDir, target string) (image.Image, error) {
 	if err != nil {
 		return image.Image{}, fmt.Errorf("image %q is not local; import or build it first: %w", target, err)
 	}
-	if img.Config.OS != "linux" {
-		return image.Image{}, fmt.Errorf("image %s is %s/%s; this Windows host runs Linux rootfs images or Windows disk images",
-			img.Name, img.Config.OS, img.Config.Arch)
-	}
-	if !img.IsRootfs() {
-		return image.Image{}, fmt.Errorf("%s is a Linux disk image; Linux guests on Windows run rootfs images", img.Name)
-	}
-	if img.Config.Arch == "" {
-		return image.Image{}, fmt.Errorf("%s has no guest architecture in its config", img.Name)
-	}
-	if img.Config.Arch != runtime.GOARCH {
-		return image.Image{}, fmt.Errorf("image %s is linux/%s; this Windows host runs linux/%s rootfs guests",
-			img.Name, img.Config.Arch, runtime.GOARCH)
+	if err := validateLinuxRootfsImage(img); err != nil {
+		return image.Image{}, err
 	}
 	layers, err := img.RootfsLayers()
 	if err != nil {
@@ -428,36 +413,6 @@ func linuxSerialTail(runDir string) string {
 	return strings.TrimSpace(string(data))
 }
 
-func linuxHCSExecRequest(img image.Image, options RunOptions, command []string) protocol.ExecRequest {
-	if len(command) == 0 && img.Config.Process != nil {
-		command = append(command, img.Config.Process.Entrypoint...)
-		command = append(command, img.Config.Process.Cmd...)
-	}
-	if len(command) == 0 {
-		command = []string{"/bin/sh"}
-	}
-	request := protocol.ExecRequest{Command: command, User: options.User, Cwd: options.Cwd}
-	if img.Config.Process != nil {
-		if request.User == "" {
-			request.User = img.Config.Process.User
-		}
-		if request.Cwd == "" {
-			request.Cwd = img.Config.Process.WorkingDir
-		}
-		request.Environment = windowsParseEnv(img.Config.Process.Env)
-	}
-	if request.Environment == nil {
-		request.Environment = map[string]string{}
-	}
-	for key, value := range windowsParseEnv(options.Env) {
-		request.Environment[key] = value
-	}
-	if _, ok := request.Environment["PATH"]; !ok {
-		request.Environment["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	}
-	return request
-}
-
 func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
 	network, shares, err := validateLinuxWindowsRunOptions(options)
 	if err != nil {
@@ -607,7 +562,7 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 		_ = machine.Stop(context.Background())
 	}()
 	boot := time.Since(bootStart)
-	request := linuxHCSExecRequest(img, options, command)
+	request := execRequest(img, options, command)
 	execStart := time.Now()
 	status, err := client.Exec(request, guest.ExecOptions{
 		Timeout:  options.Timeout,
@@ -908,23 +863,6 @@ func daemonLinuxWindows(runDir string, bootTimeout time.Duration, parentPID int3
 	return nil
 }
 
-func isLinuxWindowsRun(homeDir, name string) bool {
-	state, err := Find(homeDir, name)
-	if err != nil {
-		return false
-	}
-	img, err := image.Load(state.RunDirectory)
-	return err == nil && img.Config.OS == "linux"
-}
-
-func linuxGuestEnv() map[string]string {
-	return map[string]string{"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
-}
-
-func linuxShellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
-}
-
 func linuxCopyInWindows(homeDir, name, guestPath, hostPath string, timeout time.Duration) error {
 	state, err := Find(homeDir, name)
 	if err != nil {
@@ -943,10 +881,10 @@ func linuxCopyInWindows(homeDir, name, guestPath, hostPath string, timeout time.
 	guestPath = path.Clean(strings.ReplaceAll(guestPath, "\\", "/"))
 	var command []string
 	if info.IsDir() {
-		command = []string{"/bin/sh", "-c", "mkdir -p " + linuxShellQuote(guestPath) + " && tar -xf - -C " + linuxShellQuote(guestPath)}
+		command = []string{"/bin/sh", "-c", "mkdir -p " + shellQuote(guestPath) + " && tar -xf - -C " + shellQuote(guestPath)}
 	} else {
 		parent := path.Dir(guestPath)
-		command = []string{"/bin/sh", "-c", "mkdir -p " + linuxShellQuote(parent) + " && cat > " + linuxShellQuote(guestPath)}
+		command = []string{"/bin/sh", "-c", "mkdir -p " + shellQuote(parent) + " && cat > " + shellQuote(guestPath)}
 	}
 	var stdin io.Reader
 	var pr *io.PipeReader
@@ -984,7 +922,7 @@ func linuxCopyInWindows(homeDir, name, guestPath, hostPath string, timeout time.
 	}
 	defer client.Close()
 	var stderr strings.Builder
-	status, execErr := client.Exec(protocol.ExecRequest{Command: command, Environment: linuxGuestEnv()}, control.ExecOptions{
+	status, execErr := client.Exec(protocol.ExecRequest{Command: command, Environment: guestEnvironment()}, control.ExecOptions{
 		Stdin: stdin, Timeout: timeout,
 		OnStderr: func(data []byte) { stderr.Write(data) },
 	})
@@ -1072,9 +1010,9 @@ func linuxCopyOutWindows(homeDir, name, guestPath, hostPath string, timeout time
 		return err
 	}
 	var probeErr strings.Builder
-	probeCommand := "test -d " + linuxShellQuote(guestPath)
+	probeCommand := "test -d " + shellQuote(guestPath)
 	probeStatus, err := probeClient.Exec(protocol.ExecRequest{
-		Command: []string{"/bin/sh", "-c", probeCommand}, Environment: linuxGuestEnv(),
+		Command: []string{"/bin/sh", "-c", probeCommand}, Environment: guestEnvironment(),
 	}, control.ExecOptions{Timeout: 60 * time.Second, OnStderr: func(data []byte) { probeErr.Write(data) }})
 	probeClient.Close()
 	if err != nil {
@@ -1087,8 +1025,8 @@ func linuxCopyOutWindows(homeDir, name, guestPath, hostPath string, timeout time
 				return 1, err
 			}
 			defer c.Close()
-			check := "test -e " + linuxShellQuote(guestPath)
-			return c.Exec(protocol.ExecRequest{Command: []string{"/bin/sh", "-c", check}, Environment: linuxGuestEnv()}, control.ExecOptions{Timeout: 60 * time.Second})
+			check := "test -e " + shellQuote(guestPath)
+			return c.Exec(protocol.ExecRequest{Command: []string{"/bin/sh", "-c", check}, Environment: guestEnvironment()}, control.ExecOptions{Timeout: 60 * time.Second})
 		}()
 		if missingErr != nil {
 			return missingErr
@@ -1099,9 +1037,9 @@ func linuxCopyOutWindows(homeDir, name, guestPath, hostPath string, timeout time
 	}
 	isDir := probeStatus == 0
 	parent, base := path.Dir(guestPath), path.Base(guestPath)
-	command := []string{"/bin/sh", "-c", "tar -cf - -C " + linuxShellQuote(guestPath) + " ."}
+	command := []string{"/bin/sh", "-c", "tar -cf - -C " + shellQuote(guestPath) + " ."}
 	if !isDir {
-		command = []string{"/bin/sh", "-c", "tar -cf - -C " + linuxShellQuote(parent) + " " + linuxShellQuote(base)}
+		command = []string{"/bin/sh", "-c", "tar -cf - -C " + shellQuote(parent) + " " + shellQuote(base)}
 	}
 	existingIsDir := false
 	if info, err := os.Stat(hostPath); err == nil && info.IsDir() {
@@ -1135,7 +1073,7 @@ func linuxCopyOutWindows(homeDir, name, guestPath, hostPath string, timeout time
 	}
 	defer client.Close()
 	var stderr strings.Builder
-	status, execErr := client.Exec(protocol.ExecRequest{Command: command, Environment: linuxGuestEnv()}, control.ExecOptions{
+	status, execErr := client.Exec(protocol.ExecRequest{Command: command, Environment: guestEnvironment()}, control.ExecOptions{
 		Timeout:  timeout,
 		OnStdout: func(data []byte) { _, _ = pw.Write(data) },
 		OnStderr: func(data []byte) { stderr.Write(data) },
