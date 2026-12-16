@@ -2,18 +2,20 @@
 
 // Command spikeinit is the tiny PID 1 guest used by the direct-KVM PCI spike.
 // It mounts devtmpfs, loads virtio_blk, virtio-vsock and virtio-net, exercises
-// a block disk, an AF_VSOCK echo and an AF_PACKET EtherType echo to the host,
-// and prints success markers to /dev/kmsg (which Linux's serial console prints)
-// before parking. It is not part of the product initramfs.
+// a block disk, an AF_VSOCK echo and a TCP connection through the gVisor
+// netstack NAT, prints success markers to /dev/kmsg (which Linux's serial
+// console prints), and requests ACPI S5 poweroff. It is not part of the product
+// initramfs.
 package main
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,7 +106,6 @@ func main() {
 		"/failover.ko",
 		"/net_failover.ko",
 		"/virtio_net.ko",
-		"/af_packet.ko",
 	} {
 		if !loadModule(path) {
 			park()
@@ -232,8 +233,17 @@ func checkVsockEcho() error {
 	return nil
 }
 
-func htons(v uint16) uint16 {
-	return v<<8 | v>>8
+func cmdlineValue(key string) (string, error) {
+	raw, err := os.ReadFile("/proc/cmdline")
+	if err != nil {
+		return "", fmt.Errorf("read /proc/cmdline: %w", err)
+	}
+	for _, field := range strings.Fields(string(raw)) {
+		if v, ok := strings.CutPrefix(field, key+"="); ok {
+			return v, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found in /proc/cmdline", key)
 }
 
 func checkNetEcho() error {
@@ -244,9 +254,17 @@ func checkNetEcho() error {
 	if err != nil {
 		return fmt.Errorf("read MAC: %w", err)
 	}
-	wantMAC := "52:54:00:12:34:56"
+	wantMAC := "5a:94:ef:e4:0c:ee"
 	if got := strings.TrimSpace(string(rawMAC)); got != wantMAC {
 		return fmt.Errorf("MAC = %q, want %q", got, wantMAC)
+	}
+	portStr, err := cmdlineValue("paca.net_test_port")
+	if err != nil {
+		return err
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port <= 0 || port > 65535 {
+		return fmt.Errorf("invalid paca.net_test_port %q", portStr)
 	}
 	link, err := netlink.LinkByName("eth0")
 	if err != nil {
@@ -255,53 +273,36 @@ func checkNetEcho() error {
 	if err := netlink.LinkSetUp(link); err != nil {
 		return fmt.Errorf("link up: %w", err)
 	}
-	iface, err := net.InterfaceByName("eth0")
+	addr := &netlink.Addr{IPNet: &net.IPNet{IP: net.ParseIP("192.168.127.2"), Mask: net.CIDRMask(24, 32)}}
+	if err := netlink.AddrAdd(link, addr); err != nil && !errors.Is(err, unix.EEXIST) {
+		return fmt.Errorf("add address: %w", err)
+	}
+	route := &netlink.Route{
+		LinkIndex: link.Attrs().Index,
+		Dst:       &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)},
+		Gw:        net.ParseIP("192.168.127.1"),
+	}
+	if err := netlink.RouteAdd(route); err != nil && !errors.Is(err, unix.EEXIST) {
+		return fmt.Errorf("add default route: %w", err)
+	}
+	target := net.JoinHostPort("192.168.127.254", strconv.Itoa(port))
+	conn, err := net.DialTimeout("tcp4", target, 5*time.Second)
 	if err != nil {
-		return fmt.Errorf("interface by name: %w", err)
+		return fmt.Errorf("dial %s: %w", target, err)
 	}
-	if len(iface.HardwareAddr) != 6 {
-		return fmt.Errorf("interface MAC length %d", len(iface.HardwareAddr))
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return fmt.Errorf("set deadline: %w", err)
 	}
-	etherType := uint16(0x88b5)
-	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, int(htons(etherType)))
-	if err != nil {
-		return fmt.Errorf("AF_PACKET socket: %w", err)
+	if _, err := conn.Write([]byte("PACA-NET-TCP-PING\n")); err != nil {
+		return fmt.Errorf("write TCP probe: %w", err)
 	}
-	defer unix.Close(fd)
-	timeout := unix.Timeval{Sec: 10}
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &timeout); err != nil {
-		return fmt.Errorf("SO_RCVTIMEO: %w", err)
+	reply := make([]byte, len("PACA-NET-TCP-PONG\n"))
+	if _, err := io.ReadFull(conn, reply); err != nil {
+		return fmt.Errorf("read TCP reply: %w", err)
 	}
-	if err := unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: htons(etherType), Ifindex: iface.Index}); err != nil {
-		return fmt.Errorf("bind AF_PACKET: %w", err)
+	if string(reply) != "PACA-NET-TCP-PONG\n" {
+		return fmt.Errorf("TCP reply = %q", reply)
 	}
-	hostMAC := [6]byte{0x52, 0x54, 0x00, 0xaa, 0xbb, 0xcc}
-	payload := []byte("PACA-NET-PING\n")
-	frame := make([]byte, 14+len(payload))
-	copy(frame[0:6], hostMAC[:])
-	copy(frame[6:12], iface.HardwareAddr)
-	binary.BigEndian.PutUint16(frame[12:14], etherType)
-	copy(frame[14:], payload)
-	var destAddr [8]byte
-	copy(destAddr[:], hostMAC[:])
-	dest := &unix.SockaddrLinklayer{Protocol: htons(etherType), Ifindex: iface.Index, Halen: 6, Addr: destAddr}
-	if err := unix.Sendto(fd, frame, 0, dest); err != nil {
-		return fmt.Errorf("send frame: %w", err)
-	}
-	buf := make([]byte, 2048)
-	for {
-		n, _, err := unix.Recvfrom(fd, buf, 0)
-		if err != nil {
-			return fmt.Errorf("receive frame: %w", err)
-		}
-		if n < 14 || binary.BigEndian.Uint16(buf[12:14]) != etherType {
-			continue
-		}
-		if !bytes.Equal(buf[6:12], hostMAC[:]) {
-			continue
-		}
-		if bytes.Equal(buf[14:n], []byte("PACA-NET-PONG\n")) {
-			return nil
-		}
-	}
+	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"runtime"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -167,6 +168,7 @@ type config struct {
 	vsockPort   uint
 	vsockCID    uint64
 	netDevice   bool
+	netTestPort int
 }
 
 func main() {
@@ -189,7 +191,8 @@ func main() {
 	flag.StringVar(&cfg.diskPath, "disk", "", "attach a raw disk as a modern virtio-blk-pci device")
 	flag.UintVar(&cfg.vsockPort, "vsock-port", 0, "attach a modern virtio-vsock-pci device listening on this host port (0 disables)")
 	flag.Uint64Var(&cfg.vsockCID, "vsock-cid", 3, "guest CID for the virtio-vsock-pci device")
-	flag.BoolVar(&cfg.netDevice, "net", false, "attach a modern virtio-net-pci device")
+	flag.BoolVar(&cfg.netDevice, "net", false, "attach a modern virtio-net-pci device bridged to the gVisor netstack")
+	flag.IntVar(&cfg.netTestPort, "net-test-port", 0, "host 127.0.0.1 TCP echo port for the net proof (0 chooses a free port)")
 	flag.Parse()
 	if err := run(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "uefi-spike:", err)
@@ -236,6 +239,15 @@ func run(cfg config) error {
 		defer pflashTrace.Close()
 	}
 
+	var netEcho *tcpEchoServer
+	if cfg.netDevice {
+		netEcho, err = startTCPEcho(cfg.netTestPort)
+		if err != nil {
+			return fmt.Errorf("net test echo: %w", err)
+		}
+		defer netEcho.Close()
+		cfg.cmdline = strings.TrimSpace(fmt.Sprintf("%s paca.net_test_port=%d", cfg.cmdline, netEcho.port))
+	}
 	fw, err := newFWCFG(cfg, vars)
 	if err != nil {
 		return err
@@ -369,9 +381,21 @@ func run(cfg config) error {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1)
 	defer signal.Stop(sigs)
+	wakeCh := make(chan os.Signal, 1)
+	signal.Notify(wakeCh, syscall.SIGUSR2)
+	defer signal.Stop(wakeCh)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	mainTID := unix.Gettid()
+	var netBridge *netBridge
+	if cfg.netDevice {
+		wake := func() { _ = unix.Tgkill(os.Getpid(), mainTID, syscall.SIGUSR2) }
+		netBridge, err = newNetBridge(virtioNet, wake)
+		if err != nil {
+			return fmt.Errorf("net bridge: %w", err)
+		}
+		defer netBridge.Close()
+	}
 	go func() {
 		<-sigs
 		stop.Store(true)
@@ -392,6 +416,13 @@ func run(cfg config) error {
 	timedOut := false
 	poweredOff := false
 	for {
+		select {
+		case <-wakeCh:
+		default:
+		}
+		if m.virtioNet != nil {
+			m.virtioNet.pumpHostRx()
+		}
 		if m.powerOff.Load() {
 			poweredOff = true
 			break
@@ -461,7 +492,11 @@ func run(cfg config) error {
 		fmt.Fprintf(os.Stderr, " vsock accepted=%d echoes=%d tx=%d rx=%d signals=%d errors=%d", m.virtioVsock.accepted, m.virtioVsock.echoes, m.virtioVsock.packetsTx, m.virtioVsock.packetsRx, m.virtioVsock.signalCalls, m.virtioVsock.signalErrors)
 	}
 	if m.virtioNet != nil {
-		fmt.Fprintf(os.Stderr, " net tx=%d rx=%d ctrl=%d signals=%d errors=%d", m.virtioNet.framesTx, m.virtioNet.framesRx, m.virtioNet.ctrlCommands, m.virtioNet.signalCalls, m.virtioNet.signalErrors)
+		tcpConns := int64(0)
+		if netEcho != nil {
+			tcpConns = netEcho.conns.Load()
+		}
+		fmt.Fprintf(os.Stderr, " net tx=%d rx=%d ctrl=%d tcp=%d signals=%d errors=%d", m.virtioNet.framesTx, m.virtioNet.framesRx, m.virtioNet.ctrlCommands, tcpConns, m.virtioNet.signalCalls, m.virtioNet.signalErrors)
 	}
 	fmt.Fprintln(os.Stderr)
 	m.dumpSeen()

@@ -1,16 +1,17 @@
 # Direct KVM Windows/UEFI spike (issue #158)
 
-Status: **spike done for firmware, PCI, virtio-blk, virtio-vsock, virtio-net,
-EFI variable persistence and ACPI S5 poweroff**, 2026-12-16. The in-process VMM
+Status: **spike done for firmware, PCI, virtio-blk, virtio-vsock, virtio-net +
+gVisor netstack NAT, EFI variable persistence and ACPI S5 poweroff**,
+2026-12-16. The in-process VMM
 in `spike/windows-kvm` boots stock OVMF, enumerates a Q35 PCI root bridge
 through ACPI/MCFG, reads/writes/flushes a modern `virtio-blk-pci` disk, echoes
-an `AF_VSOCK` connection through a modern `virtio-vsock-pci` device, exchanges a
-raw Ethernet frame through a modern `virtio-net-pci` device, resolves PCI INTx
-routing through `_PRT`, persists the OVMF variable store, and shuts down
-through ACPI S5 from a Linux EFI-stub guest on `/dev/kvm` with no QEMU. This
-de-risks the direct agent transport, storage, network and platform lifecycle;
-Windows drivers, the gVisor netstack bridge, TPM and Secure Boot remain
-follow-up work.
+an `AF_VSOCK` connection through a modern `virtio-vsock-pci` device, bridges a
+modern `virtio-net-pci` device to the production-style gVisor netstack/NAT,
+resolves PCI INTx routing through `_PRT`, persists the OVMF variable store,
+and shuts down through ACPI S5 from a Linux EFI-stub guest on `/dev/kvm` with
+no QEMU. This de-risks the direct agent transport, storage, network and
+platform lifecycle; Windows drivers, production integration, TPM and Secure
+Boot remain follow-up work.
 
 This spike is standalone and experimental. It does not touch the production
 direct VMM yet. It answers the risky questions from issue #158: what firmware
@@ -27,21 +28,24 @@ sh scripts/spike-uefi-direct-kvm.sh
 The script builds `spike/windows-kvm` and a static
 `spike/windows-kvm/spikeinit`, makes a tiny initramfs with the host's
 `virtio_blk.ko`, the three vsock modules and the net modules
-(`failover.ko`, `net_failover.ko`, `virtio_net.ko`, `af_packet.ko`), creates a
-1 MiB raw test disk with known sector markers, and runs a full boot with
-`-ovmf-vars-out` to save the updated OVMF variable store. It then verifies the
-store changed, has the right size, and boots a second time using that saved
-store. It needs a `linux/amd64` host with `/dev/kvm`, OVMF 4M firmware
+(`failover.ko`, `net_failover.ko`, `virtio_net.ko`), creates a 1 MiB raw test
+disk with known sector markers, starts an ephemeral `127.0.0.1` TCP echo server
+for the netstack NAT proof, and runs a full boot with `-ovmf-vars-out` to save
+the updated OVMF variable store. It then verifies the store changed, has the
+right size, and boots a second time using that saved store. It needs a
+`linux/amd64` host with `/dev/kvm`, OVMF 4M firmware
 (`/usr/share/OVMF/OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd` by default), and the
 built Linux guest assets under `.build/linux-guest` (run
 `scripts/build-linux-initramfs.sh` first if the modules are missing). No QEMU
 binary is used.
 
 The run succeeds when the guest reads sectors 0 and 2, writes a marker to sector
-1, flushes it, loads the vsock modules, connects from `AF_VSOCK` to host CID 2
-port 1024 and gets its payload echoed, then loads the net modules, brings `eth0`
-up, sends an `AF_PACKET` EtherType `0x88b5` frame and validates the host's
-`PACA-NET-PONG` reply. It prints `PACA-SPIKE-OK`, requests poweroff through
+1, flushes it, loads the vsock modules and connects from `AF_VSOCK` to host CID 2
+port 1024 to get its payload echoed, then loads the net modules, brings `eth0`
+up, applies static `192.168.127.2/24` + default route via `192.168.127.1`, and
+connects to `192.168.127.254:<port>` (the gVisor `GatewayVirtualIPs`/NAT mapping
+to `127.0.0.1:<port>`), validating the host's `PACA-NET-TCP-PONG` reply. It
+prints `PACA-SPIKE-OK`, requests poweroff through
 `reboot(LINUX_REBOOT_CMD_POWER_OFF)` (ACPI S5), and the VMM sees the PM1_CNT
 `SLP_EN` write and exits cleanly with `poweroff=true`. The script also verifies
 the disk write reached the host, that Linux found no unresolved PCI interrupts
@@ -50,8 +54,10 @@ persisted variable store succeeds. Serial output goes to
 `/tmp/paca-uefi-spike-serial.log` with the second boot at
 `/tmp/paca-uefi-spike-serial2.log` (override with `SERIAL=`/`SERIAL2=`). The
 spike flags are `-vsock-port 1024 -vsock-cid 3` (port 0 disables the vsock
-device), `-net`, `-ovmf-vars-out <path>`, and `-stop-marker <text>` (the proof
-passes an empty stop marker so it waits for ACPI poweroff).
+device), `-net` (bridges to the gVisor netstack), `-net-test-port <port>` (0
+picks a free loopback port for the TCP proof), `-ovmf-vars-out <path>`, and
+`-stop-marker <text>` (the proof passes an empty stop marker so it waits for
+ACPI poweroff).
 
 The spike still accepts `-fwcfg-tree <dir>` to compare against a reference
 QEMU fw_cfg tree, but the default path generates its own ACPI tables/table-loader
@@ -65,16 +71,17 @@ Linux 6.12.120-0-virt, 1 vCPU, 512 MiB RAM.
 
 The native path boots OVMF, loads the Linux EFI-stub kernel/initramfs, sets up
 the PCI root bridge, probes `virtio-blk-pci`, `virtio-vsock-pci` and
-`virtio-net-pci`, completes guest disk I/O, the vsock handshake/echo and a raw
-Ethernet round trip, saves the changed OVMF variable store, and powers off via
-ACPI S5 in about **0.97 s** wall time (kernel timestamps below are ~0.19 s from
-boot); the second boot with the saved variable store takes about the same:
+`virtio-net-pci`, completes guest disk I/O, the vsock handshake/echo and a TCP
+round trip through the gVisor netstack NAT, saves the changed OVMF variable
+store, and powers off via ACPI S5 in about **0.99 s** wall time (kernel
+timestamps below are ~0.19 s from boot); the second boot with the saved variable
+store takes about the same:
 
 ```
-uefi-spike: exits=149694 elapsed=0.941s serial=20041 bytes marker=false poweroff=true varsDirty=true
-pflash reads=33402 writes=10847 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=2 rx=1 ctrl=0 signals=3 errors=0
-uefi-spike: exits=146412 elapsed=0.951s serial=20041 bytes marker=false poweroff=true varsDirty=true
-pflash reads=33402 writes=7999 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=2 rx=1 ctrl=0 signals=3 errors=0
+uefi-spike: exits=149749 elapsed=0.969s serial=20033 bytes marker=false poweroff=true varsDirty=true
+pflash reads=33402 writes=10847 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=6 rx=6 ctrl=0 tcp=1 signals=12 errors=0
+uefi-spike: exits=146809 elapsed=0.978s serial=20033 bytes marker=false poweroff=true varsDirty=true
+pflash reads=33402 writes=7999 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=6 rx=6 ctrl=0 tcp=1 signals=12 errors=0
 ```
 
 Relevant guest log lines:
@@ -194,14 +201,26 @@ tracing OVMF and comparing against a QEMU q35 reference run:
      `0x604`. Linux's `reboot(LINUX_REBOOT_CMD_POWER_OFF)` writes PM1_CNT, the
      VMM detects it and exits cleanly.
    - `virtio-net-pci` (`1af4:1041`): three queues (RX, TX, control), device
-     config with MAC `52:54:00:12:34:56`, link-up status and MTU 1500. Feature
-     word 0 advertises `MAC`, `MRG_RXBUF`, `STATUS` and `CTRL_VQ`; word 1
-     advertises `VIRTIO_F_VERSION_1`. The driver uses a 12-byte
-     `virtio_net_hdr` when `MRG_RXBUF` is negotiated (10 bytes otherwise), with
-     `num_buffers=1` on receive. TX Ethernet frames with EtherType `0x88b5` get
-     a `PACA-NET-PONG` reply from host MAC `52:54:00:aa:bb:cc`; control
-     commands are acknowledged with `VIRTIO_NET_OK` and completed. No checksum,
-     GSO, MQ, VLAN or filter features are advertised.
+     config with MAC `5a:94:ef:e4:0c:ee` (the production guest MAC), link-up
+     status and MTU 1500. Feature word 0 advertises `MAC`, `MRG_RXBUF`, `STATUS`
+     and `CTRL_VQ`; word 1 advertises `VIRTIO_F_VERSION_1`. The driver uses a
+     12-byte `virtio_net_hdr` when `MRG_RXBUF` is negotiated (10 bytes
+     otherwise), with `num_buffers=1` on receive. TX frames are handed to the
+     host backend (`onTx`); host->guest frames from the netstack are queued
+     under a mutex and drained on the vCPU thread (`pumpHostRx`) to fill RX
+     buffers and raise the queue MSI-X/INTx, waking `KVM_RUN` with `SIGUSR2`.
+     Control commands are acknowledged with `VIRTIO_NET_OK` and completed. No
+     checksum, GSO, MQ, VLAN or filter features are advertised.
+   - `netbridge.go`: frames cross the gVisor `VirtualNetwork` switch using its
+     QEMU stream framing (4-byte big-endian length + Ethernet frame) over a
+     custom `net.Conn`. The network configuration matches Paca's production
+     guest network (`192.168.127.0/24`, gateway `192.168.127.1` / MAC
+     `5a:94:ef:e4:0c:dd`, virtual IP `192.168.127.254` NATed to `127.0.0.1`,
+     static lease `192.168.127.2`). The host starts an ephemeral TCP echo server
+     on `127.0.0.1` and appends its port to the guest cmdline; spikeinit adds
+     the static address/route and connects to `192.168.127.254:<port>`. The
+     built-in EtherType `0x88b5` PONG responder remains only as a unit-test
+     fallback when no backend is attached.
 7. **ACPI PM timer and RTC.**
    - PM timer at `0x608` (3.579545 MHz) so OVMF timers/delays terminate.
    - MC146818 CMOS/RTC at `0x70`/`0x71` with valid BCD time, status B `0x02`,
@@ -240,12 +259,20 @@ tracing OVMF and comparing against a QEMU q35 reference run:
   (the proof run reports 6 vsock + 3 net MSI-X signals and 0 errors, and no
   missing-GSI warning). This proves the agent transport no longer needs
   `/dev/vhost-vsock` once the production vsock state machine is ported to PCI.
-- Linux's `virtio_net` module depends on `net_failover`/`failover` and needs
-  `af_packet` for the raw Ethernet proof. With `STANDBY` and `CTRL_RX` not
-  advertised, the driver binds `eth0`, uses the configured MAC, and sends no
-  control commands (the control queue is implemented and tested, but idle).
-  `MRG_RXBUF` makes the driver use the 12-byte receive header; the proof
-  confirms both TX and RX MSI-X completions work on this device.
+- Linux's `virtio_net` module depends on `net_failover`/`failover`. With
+  `STANDBY` and `CTRL_RX` not advertised, the driver binds `eth0`, uses the
+  configured MAC, and sends no control commands (the control queue is
+  implemented and tested, but idle). `MRG_RXBUF` makes the driver use the
+  12-byte receive header; the proof confirms both TX and RX MSI-X completions
+  work on this device.
+- The virtio-net bridge matches Paca's production gVisor network parameters and
+  carries real ARP + IPv4/TCP traffic: the guest gets `192.168.127.2/24` with a
+  default route via `192.168.127.1`, ARPs for the gateway MAC, reaches
+  `192.168.127.254:<ephemeral>` which the gVisor NAT maps to `127.0.0.1`, and
+  completes a TCP PING/PONG exchange (6 tx/rx frames, 6 net MSI-X signals per
+  boot, 1 host TCP connection). The `SIGUSR2` wake interrupts `KVM_RUN` with
+  `EINTR` and the vCPU thread drains host->guest frames before re-entering the
+  guest, so guest memory and virtqueue state stay single-threaded.
 - `_PRT` direct-GSI entries replace the previous unresolved PCI INT A warning
   (`ACPI: Using ACPI for IRQ routing` appears in the log). The legacy INTx
   fallback is unit-tested with MSI-X disabled, but the Linux proof negotiates
@@ -266,8 +293,13 @@ tracing OVMF and comparing against a QEMU q35 reference run:
     TPM or Windows-specific AML devices;
   - vsock is an echo listener with minimal credit/close handling, not the full
     Paca agent protocol, and no listener retry/error/reset state machine;
-  - net is a fixed EtherType `0x88b5` PONG responder with no gVisor netstack
-    bridge, offloads, MQ, VLAN/filter control commands or IPv4/IPv6 stack;
+  - net has no offloads, MQ, VLAN/filter control commands, IPv6/dual-stack
+    handling or port forwarding; the Linux proof only exercises static IPv4 and
+    NAT to host loopback (the fallback EtherType `0x88b5` PONG responder is
+    unit-test only), and Windows `NetKVM` is unvalidated;
+  - the host netstack wake uses `SIGUSR2` + `KVM_RUN` EINTR rather than an
+    eventfd/irqfd; frames are copied through the QEMU stream framing and host
+    RX queues are unbounded slices;
   - pflash variable writes are in-memory during the run and saved at exit via
     `-ovmf-vars-out` (not atomic/temp+rename yet); no `nvram` replacement on a
     crash;
@@ -277,9 +309,9 @@ tracing OVMF and comparing against a QEMU q35 reference run:
     TPM or Secure Boot.
 - Next stages from issue #158:
   - validate Windows boot with `viostor` against this virtio-blk-pci device, the
-    Windows agent over `viosock`, and `NetKVM` against virtio-net-pci;
-  - bridge virtio-net-pci frames to the existing gVisor netstack (replacing or
-    complementing the guest `paca-net` vsock framing path);
+    Windows agent over `viosock`, and `NetKVM` against virtio-net-pci (note the
+    guest kernel in this spike has `CONFIG_TCG_TPM` unset, so a TPM proof needs
+    a rebuilt guest kernel or a host/Windows path);
   - add in-process raw/VHDX overlay and commit without `qemu-img`;
   - TPM TIS/CRB against `swtpm` and Secure Boot/SMM validation;
   - fold the validated platform pieces from this spike into

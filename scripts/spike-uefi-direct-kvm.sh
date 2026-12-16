@@ -1,7 +1,9 @@
 #!/bin/sh
 # Spike proof for issue #158: boot stock OVMF on Paca's in-process direct KVM
-# VMM, enumerate PCI via ACPI/MCFG, and read/write a modern virtio-blk-pci disk
-# from a Linux EFI-stub guest with no QEMU.
+# VMM, enumerate PCI via ACPI/MCFG, exercise modern virtio-blk-pci,
+# virtio-vsock-pci and virtio-net-pci (bridged to the gVisor netstack/NAT),
+# persist EFI variables, and power off through ACPI S5 from a Linux EFI-stub
+# guest with no QEMU.
 #
 # Requires a linux/amd64 host with /dev/kvm access, OVMF 4M firmware, the built
 # Linux guest kernel under .build/linux-guest, cpio, and gzip. Run
@@ -45,9 +47,8 @@ VSOCK_TRANSPORT=$(find .build/linux-guest -name vmw_vsock_virtio_transport.ko 2>
 NET_FAILOVER=$(find .build/linux-guest/modules -name failover.ko.gz 2>/dev/null | head -n 1 || true)
 NET_STANDBY=$(find .build/linux-guest/modules -name net_failover.ko.gz 2>/dev/null | head -n 1 || true)
 NET_MODULE=$(find .build/linux-guest/modules -name virtio_net.ko.gz 2>/dev/null | head -n 1 || true)
-AF_PACKET=$(find .build/linux-guest/modules -name af_packet.ko.gz 2>/dev/null | head -n 1 || true)
 for required in "$MODULE" "$VSOCK_MODULE" "$VSOCK_COMMON" "$VSOCK_TRANSPORT" \
-  "$NET_FAILOVER" "$NET_STANDBY" "$NET_MODULE" "$AF_PACKET"; do
+  "$NET_FAILOVER" "$NET_STANDBY" "$NET_MODULE"; do
   if [ -z "$required" ]; then
     echo "missing guest modules; run scripts/build-linux-initramfs.sh first" >&2
     exit 1
@@ -63,8 +64,7 @@ cp "$VSOCK_TRANSPORT" "$WORK/vmw_vsock_virtio_transport.ko"
 gzip -dc "$NET_FAILOVER" > "$WORK/failover.ko"
 gzip -dc "$NET_STANDBY" > "$WORK/net_failover.ko"
 gzip -dc "$NET_MODULE" > "$WORK/virtio_net.ko"
-gzip -dc "$AF_PACKET" > "$WORK/af_packet.ko"
-(cd "$WORK" && printf './init\n./virtio_blk.ko\n./vsock.ko\n./vmw_vsock_virtio_transport_common.ko\n./vmw_vsock_virtio_transport.ko\n./failover.ko\n./net_failover.ko\n./virtio_net.ko\n./af_packet.ko\n' | cpio -o -H newc 2>/dev/null | gzip -9 > "$WORK/initramfs.cpio.gz")
+(cd "$WORK" && printf './init\n./virtio_blk.ko\n./vsock.ko\n./vmw_vsock_virtio_transport_common.ko\n./vmw_vsock_virtio_transport.ko\n./failover.ko\n./net_failover.ko\n./virtio_net.ko\n' | cpio -o -H newc 2>/dev/null | gzip -9 > "$WORK/initramfs.cpio.gz")
 
 DISK="$WORK/disk.img"
 truncate -s 1M "$DISK"
@@ -97,7 +97,8 @@ grep -q 'virtio_blk virtio0: \[vda\]' "$SERIAL" || { echo "virtio-blk-pci did no
 grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-READ-OK' "$SERIAL" || { echo "virtio-blk read verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-WRITE-OK' "$SERIAL" || { echo "virtio-blk write verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-PCI-VIRTIO-VSOCK-OK' "$SERIAL" || { echo "virtio-vsock echo verification failed" >&2; exit 1; }
-grep -q 'spike-init: PACA-PCI-VIRTIO-NET-OK' "$SERIAL" || { echo "virtio-net echo verification failed" >&2; exit 1; }
+grep -q 'spike-init: PACA-PCI-VIRTIO-NET-OK' "$SERIAL" || { echo "virtio-net gVisor NAT TCP verification failed" >&2; exit 1; }
+grep -q 'tcp=1' "$RUN1" || { echo "host TCP echo server did not see the guest connection" >&2; exit 1; }
 grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL" || { echo "guest success marker missing" >&2; exit 1; }
 grep -q 'ACPI: PM: Preparing to enter system sleep state S5' "$SERIAL" || { echo "guest did not enter ACPI S5" >&2; exit 1; }
 grep -q 'poweroff=true' "$RUN1" || { echo "guest did not power off through ACPI S5" >&2; exit 1; }
@@ -139,6 +140,7 @@ if ! .build/spike-uefi-direct-kvm \
   exit 1
 fi
 grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL2" || { echo "second boot with persisted EFI vars failed" >&2; exit 1; }
+grep -q 'tcp=1' "$RUN2" || { echo "second boot TCP echo connection missing" >&2; exit 1; }
 grep -q 'poweroff=true' "$RUN2" || { echo "second boot did not power off" >&2; exit 1; }
 cat "$RUN2"
-echo "direct-KVM OVMF/PCI/virtio-blk/virtio-vsock/virtio-net boot + ACPI S5 poweroff + EFI vars OK (serial: $SERIAL, $SERIAL2)"
+echo "direct-KVM OVMF/PCI/virtio-blk/virtio-vsock/virtio-net/netstack-NAT boot + ACPI S5 poweroff + EFI vars OK (serial: $SERIAL, $SERIAL2)"

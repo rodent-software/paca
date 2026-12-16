@@ -5,13 +5,15 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"sync"
 	"unsafe"
 )
 
 // A minimal modern virtio-net-pci endpoint for the UEFI/PCI spike. It exposes
-// RX/TX/control queues and a fixed MAC, and replies to the proof EtherType
-// 0x88b5 with a PONG frame. It does not implement offloads, multicast/control
-// filtering, or the gVisor netstack bridge yet.
+// RX/TX/control queues and a fixed MAC. In the spike it bridges frames to the
+// gVisor netstack (netbridge.go); without a backend it keeps a small EtherType
+// 0x88b5 PONG responder for unit tests. It does not implement offloads,
+// multicast/control filtering, or multi-queue.
 const (
 	virtioPCIDeviceNet = 0x1041
 	virtioNetNumQueues = 3
@@ -33,7 +35,7 @@ const (
 )
 
 var (
-	virtioNetGuestMAC = [6]byte{0x52, 0x54, 0x00, 0x12, 0x34, 0x56}
+	virtioNetGuestMAC = [6]byte{0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee}
 	virtioNetHostMAC  = [6]byte{0x52, 0x54, 0x00, 0xaa, 0xbb, 0xcc}
 )
 
@@ -93,6 +95,16 @@ type virtioNetPCIDevice struct {
 	framesTx     int
 	framesRx     int
 	ctrlCommands int
+
+	// onTx, when set, hands guest TX Ethernet frames to the host network
+	// bridge instead of the built-in EtherType PONG responder.
+	onTx func([]byte)
+
+	// Host->guest frames arrive from the netstack goroutine and are queued
+	// here; the vCPU thread drains them in pumpHostRx before entering KVM_RUN.
+	hostRxMu sync.Mutex
+	hostRx   [][]byte
+	onWake   func()
 }
 
 func newVirtioNetPCIDevice(pci *pciConfig, memory []byte, vmFd uintptr) (*virtioNetPCIDevice, error) {
@@ -687,6 +699,10 @@ func (d *virtioNetPCIDevice) handleTxFrame(data []byte) {
 	}
 	frame := data[hdrLen:]
 	d.framesTx++
+	if d.onTx != nil {
+		d.onTx(append([]byte(nil), frame...))
+		return
+	}
 	if binary.BigEndian.Uint16(frame[12:14]) != virtioNetEtherType {
 		return
 	}
@@ -757,6 +773,49 @@ func (d *virtioNetPCIDevice) flushPending() bool {
 		completed = true
 	}
 	return completed
+}
+
+// queueHostFrame accepts one Ethernet frame from the host netstack goroutine.
+// It only queues and wakes the vCPU thread, so guest memory is never touched
+// from the netstack goroutine.
+func (d *virtioNetPCIDevice) queueHostFrame(frame []byte) {
+	cp := append([]byte(nil), frame...)
+	d.hostRxMu.Lock()
+	d.hostRx = append(d.hostRx, cp)
+	wake := d.onWake
+	d.hostRxMu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// pumpHostRx runs on the vCPU thread. It drains host->guest frames and fills
+// guest RX buffers, signalling the RX queue with MSI-X or legacy INTx.
+func (d *virtioNetPCIDevice) pumpHostRx() {
+	for {
+		d.hostRxMu.Lock()
+		if len(d.hostRx) == 0 {
+			d.hostRxMu.Unlock()
+			return
+		}
+		frame := d.hostRx[0]
+		d.hostRx = d.hostRx[1:]
+		d.hostRxMu.Unlock()
+		d.enqueueHostFrame(frame)
+	}
+}
+
+func (d *virtioNetPCIDevice) enqueueHostFrame(frame []byte) {
+	hdrLen := d.txHeaderLen()
+	packet := make([]byte, hdrLen+len(frame))
+	if hdrLen >= virtioNetHeaderMrgRxBufLen {
+		binary.LittleEndian.PutUint16(packet[10:12], 1)
+	}
+	copy(packet[hdrLen:], frame)
+	d.pending = append(d.pending, packet)
+	if d.flushPending() {
+		d.signalQueue(virtioNetQueueRx)
+	}
 }
 
 func (d *virtioNetPCIDevice) debugState() string {
