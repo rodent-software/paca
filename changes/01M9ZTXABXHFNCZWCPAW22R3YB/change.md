@@ -2,7 +2,7 @@
 title: "9p: serve per-share requests concurrently"
 state: open
 author: keenan
-base: kvm-hardening
+base: main
 head: da2a2cbe1cff454139dc70279fe383bebf77e651
 head_ref: 9p-concurrency
 created: 2026-12-16T16:28:02Z
