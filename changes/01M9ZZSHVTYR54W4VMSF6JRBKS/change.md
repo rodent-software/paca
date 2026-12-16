@@ -1,11 +1,15 @@
 ---
 title: "spike: add PCIe host bridge and modern virtio-blk-pci"
-state: open
+state: merged
 author: keenan
 base: main
 head: 2df091bef91e1ec429ad5b3d56d4e89c39a58096
 head_ref: issue/158-pci-virtio-blk
 created: 2026-12-16T17:53:22Z
+merged_base: afa3fe62090ff65934283dd16bcab68ac781975c
+merged_head: 2df091bef91e1ec429ad5b3d56d4e89c39a58096
+merged_by: keenan
+merged_at: 2026-12-16T20:16:47Z
 ---
 Next #158 spike stage, stacked on #161: boots stock OVMF on the direct `/dev/kvm` VMM, enumerates PCI through ACPI/MCFG/ECAM, and drives a modern `virtio-blk-pci` disk from a Linux EFI-stub guest with no QEMU.
 
