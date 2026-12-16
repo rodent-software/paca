@@ -1,11 +1,15 @@
 ---
 title: "hypervisor: group backend-specific spec fields"
-state: open
+state: merged
 author: keenan
 base: main
 head: 4703ff5a03b0ecfca9bbcf5b0e7d495650601fa0
 head_ref: hypervisor-spec
 created: 2026-12-16T04:44:55Z
+merged_base: 26eb9716a1b423371108fd4c712837e8514ccb41
+merged_head: 4703ff5a03b0ecfca9bbcf5b0e7d495650601fa0
+merged_by: keenan
+merged_at: 2026-12-16T16:15:59Z
 ---
 Stacks on #149.
 
