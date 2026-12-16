@@ -2,7 +2,7 @@
 title: "kvm: add the arm64 direct KVM boot path"
 state: open
 author: keenan
-base: direct-kvm
+base: main
 head: e00ee9441e19c54a7943d547475efc0e85268770
 head_ref: direct-kvm-arm64
 created: 2026-12-16T00:15:51Z
