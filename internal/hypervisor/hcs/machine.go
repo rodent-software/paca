@@ -242,6 +242,15 @@ func (m *machine) Start(ctx context.Context) error {
 			m.state = "stopped"
 		}
 	}()
+	// The scratch VHDX is created by the host before the compute system exists, so
+	// its default ACL does not include the VM worker account. Grant the guest
+	// access the same way the vTPM state files are granted; without it HCS start
+	// fails to open the attachment with 0x80070005.
+	if m.linux && m.spec.ScratchDiskPath != "" {
+		if err := hcsGrantVmAccess(m.id, m.spec.ScratchDiskPath); err != nil {
+			return fmt.Errorf("hcs: grant scratch disk access %s: %w", m.spec.ScratchDiskPath, err)
+		}
+	}
 
 	startTimeout := 60 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
