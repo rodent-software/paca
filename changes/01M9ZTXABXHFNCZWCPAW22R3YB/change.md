@@ -1,11 +1,15 @@
 ---
 title: "9p: serve per-share requests concurrently"
-state: open
+state: merged
 author: keenan
 base: main
 head: da2a2cbe1cff454139dc70279fe383bebf77e651
 head_ref: 9p-concurrency
 created: 2026-12-16T16:28:02Z
+merged_base: 20d23a76dc97077176a2d53878e7b98b9921277a
+merged_head: da2a2cbe1cff454139dc70279fe383bebf77e651
+merged_by: keenan
+merged_at: 2026-12-16T16:33:12Z
 ---
 Stacks on #151. Continues #135.
 
