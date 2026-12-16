@@ -2,7 +2,7 @@
 title: "cli: consolidate session commands and flag parsing"
 state: open
 author: keenan
-base: agent-dedup
+base: main
 head: 26eb9716a1b423371108fd4c712837e8514ccb41
 head_ref: cli-consolidation
 created: 2026-12-16T04:43:43Z
