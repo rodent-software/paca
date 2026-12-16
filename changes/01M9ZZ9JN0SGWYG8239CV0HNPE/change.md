@@ -2,7 +2,7 @@
 title: "image: gzip-compress disk artifact chunks"
 state: open
 author: keenan
-base: rootfs-cdc-chunks
+base: main
 head: b1732ba3f2241482c6c06466f47090b705890747
 head_ref: disk-chunk-compression
 closes:
