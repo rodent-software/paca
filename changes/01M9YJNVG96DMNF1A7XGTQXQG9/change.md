@@ -2,7 +2,7 @@
 title: "hypervisor: group backend-specific spec fields"
 state: open
 author: keenan
-base: cli-consolidation
+base: main
 head: 4703ff5a03b0ecfca9bbcf5b0e7d495650601fa0
 head_ref: hypervisor-spec
 created: 2026-12-16T04:44:55Z
