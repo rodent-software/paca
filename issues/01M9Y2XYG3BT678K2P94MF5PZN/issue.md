@@ -1,6 +1,6 @@
 ---
 title: "kvm: harden direct VMM vsock, device and 9P edge cases"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T00:09:43Z
 labels:
