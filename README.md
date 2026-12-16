@@ -91,9 +91,10 @@ for one job and 185 ms for two concurrent jobs.
 - **A warm path for CI.** The macOS warm pool claims a pre-booted guest instead
   of paying a cold boot for every job.
 
-The normal install needs no daemon and no root. Linux needs KVM, Cloud
-Hypervisor, and virtiofsd; macOS uses the Virtualization.framework that ships
-with the OS.
+The normal install needs no daemon and no root. Linux needs KVM and virtiofsd;
+on x86_64 and arm64 the direct KVM VMM is built into Paca, while other Linux
+architectures also need Cloud Hypervisor. macOS uses the
+Virtualization.framework that ships with the OS.
 
 ## Start here
 

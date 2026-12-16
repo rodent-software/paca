@@ -347,6 +347,8 @@ func linuxCmdline(overlay, scratch bool, network string) string {
 	console := "console=ttyS0"
 	if runtime.GOOS == "darwin" {
 		console = "console=hvc0 console=ttyS0"
+	} else if runtime.GOARCH == "arm64" {
+		console = "console=ttyAMA0"
 	}
 	return console + " panic=-1 rdinit=/init paca.vsock_port=1024 paca.share_tag=paca-root paca.agent=1 paca.overlay=" + overlayValue +
 		" paca.scratch=" + scratchValue + " paca.net=" + netValue +
@@ -424,10 +426,10 @@ func resolveLinuxKernel(flagValue, homeDir string) (string, error) {
 		return resolveAsset(value, "", "")
 	}
 	names := []string{"vmlinuz", "Image"}
-	// Virtualization.framework on Apple silicon boots an uncompressed arm64
-	// Image. Intel Macs boot a normal x86_64 vmlinuz/bzImage, so only prefer
-	// Image when both host and guest are arm64.
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+	// Virtualization.framework on Apple silicon and the arm64 direct KVM VMM
+	// boot an uncompressed arm64 Image. Intel Macs and x86_64 KVM boot the
+	// normal vmlinuz/bzImage, so only prefer Image on arm64 hosts.
+	if runtime.GOARCH == "arm64" {
 		names = []string{"Image", "vmlinuz"}
 	}
 	for _, name := range names {
@@ -508,7 +510,9 @@ func copyImageMetadata(source, destination string) error {
 	return nil
 }
 
-func mountLinuxShares(client *guest.Client, shares []run.Share) error {
+// mountLinuxShares mounts each non-root share with a fresh agent connection:
+// the Paca agent protocol serves one command per connection.
+func mountLinuxShares(ctx context.Context, machine hypervisor.Machine, port uint32, shares []run.Share) error {
 	for _, share := range stateSharesWithoutRoot(shares) {
 		if share.MountPoint == "" {
 			continue
@@ -519,8 +523,12 @@ func mountLinuxShares(client *guest.Client, shares []run.Share) error {
 		}
 		script := fmt.Sprintf(`/bin/mkdir -p %s && /bin/mount -t virtiofs %s %s %s`,
 			shellQuote(share.MountPoint), options, shellQuote(share.Tag), shellQuote(share.MountPoint))
+		agent, err := connectAgent(ctx, machine, port)
+		if err != nil {
+			return fmt.Errorf("mount share %s: %w", share.Tag, err)
+		}
 		var output strings.Builder
-		status, err := client.Exec(protocol.ExecRequest{
+		status, err := agent.Exec(protocol.ExecRequest{
 			Command:     []string{"/bin/sh", "-c", script},
 			Environment: guestEnvironment(),
 		}, guest.ExecOptions{
@@ -528,6 +536,7 @@ func mountLinuxShares(client *guest.Client, shares []run.Share) error {
 			OnStdout: func(data []byte) { output.Write(data) },
 			OnStderr: func(data []byte) { output.Write(data) },
 		})
+		agent.Close()
 		if err != nil || status != 0 {
 			return fmt.Errorf("mount share %s: %v %s", share.Tag, err, output.String())
 		}
@@ -567,19 +576,27 @@ func shellQuote(value string) string {
 }
 
 // copyOutDirectory returns the directory a tar stream should be extracted
-// into. A directory source is copied into the destination directory; a file
-// source uses the destination itself unless the destination already exists as
-// a directory.
-func copyOutDirectory(hostPath string, sourceIsDir bool) (string, error) {
+// into and, when a file source is being written to a new or renamed
+// destination, the extracted path that must be renamed to hostPath after
+// extraction. A directory source is copied into the destination directory; a
+// file source uses the destination itself unless the destination already exists
+// as a directory.
+func copyOutDirectory(hostPath, guestBase string, sourceIsDir bool) (extractDir, renameFrom string, err error) {
 	if sourceIsDir {
-		return hostPath, os.MkdirAll(hostPath, 0o755)
+		return hostPath, "", os.MkdirAll(hostPath, 0o755)
 	}
-	if info, err := os.Stat(hostPath); err == nil && info.IsDir() {
-		return hostPath, nil
+	if info, statErr := os.Stat(hostPath); statErr == nil && info.IsDir() {
+		return hostPath, "", nil
 	}
 	parent := filepath.Dir(hostPath)
 	if parent == "" {
 		parent = "."
 	}
-	return parent, os.MkdirAll(parent, 0o755)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return "", "", err
+	}
+	if guestBase == "" {
+		return "", "", errors.New("copy-out source has no file name")
+	}
+	return parent, filepath.Join(parent, guestBase), nil
 }

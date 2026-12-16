@@ -1,8 +1,9 @@
 #!/bin/sh
-# Install the Linux kernel, base/network initramfs and a local Cloud Hypervisor into
-# PACA_HOME so `paca run` finds them without flags. This is a development
-# convenience; a release bundle also needs the Cloud Hypervisor license and
-# third-party notices (see docs/licensing.md).
+# Install the Linux kernel, base/network initramfs and (on Linux hosts without
+# a direct VMM) a local Cloud Hypervisor into PACA_HOME so `paca run` finds them
+# without flags. amd64 and arm64 use Paca's built-in direct KVM VMM. This is a
+# development convenience; a release bundle that includes Cloud Hypervisor also
+# needs its license and third-party notices (see docs/licensing.md).
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -34,11 +35,18 @@ if [ -s "$src/scratch.ext4" ]; then
 		cp --sparse=always "$src/scratch.ext4" "$home/assets/linux/scratch.ext4"
 	fi
 fi
-if [ -x "$root/.build/bin/cloud-hypervisor" ]; then
-	cp "$root/.build/bin/cloud-hypervisor" "$home/bin/cloud-hypervisor"
-fi
+case "$(uname -m)" in
+x86_64 | aarch64 | arm64) ;;
+*)
+	if [ -x "$root/.build/bin/cloud-hypervisor" ]; then
+		cp "$root/.build/bin/cloud-hypervisor" "$home/bin/cloud-hypervisor"
+	fi
+	;;
+esac
 echo "installed Linux assets in $home/assets/linux"
 if [ -x "$home/bin/cloud-hypervisor" ]; then
 	echo "installed cloud-hypervisor in $home/bin"
+else
+	echo "amd64 and arm64 use the built-in direct KVM VMM; no cloud-hypervisor needed"
 fi
 echo "virtiofsd is expected from the host package (for example /usr/libexec/virtiofsd)"

@@ -11,8 +11,10 @@ network over virtio-vsock both work; `none` remains the default.
 - The host may block unprivileged user namespaces. This Ubuntu host does:
   `kernel.apparmor_restrict_unprivileged_userns=1`, and `unshare -Ur` fails on
   `/proc/self/uid_map`.
-- Cloud Hypervisor is the Linux engine. It has no built-in user-mode network
-  backend.
+- Cloud Hypervisor is the historical Linux engine and remains the fallback on
+  other Linux architectures; the amd64/arm64 direct KVM VMM provides the same
+  guest-initiated vsock transport in-process. Neither engine has a built-in
+  user-mode network backend.
 - Guest services should be reachable from the host, and normal workloads
   should get outbound DNS/TCP/UDP without a host network setup.
 
@@ -52,9 +54,11 @@ with the run.
 
 ### N2: user-mode network over virtio-vsock (implemented)
 
-Cloud Hypervisor supports **guest-initiated** vsock connections: the guest
-connects to CID 2 port 1025, and the host listens on
-`<ch.vsock>_1025`. This avoids a NIC and all host network privileges.
+Both engines support **guest-initiated** vsock connections: the guest connects
+to CID 2 port 1025. The direct KVM VMM and VZ implement
+`hypervisor.GuestNetworkAcceptor` (`ListenGuest`), while the Cloud Hypervisor
+fallback listens on `<ch.vsock>_1025`. This avoids a NIC and all host network
+privileges.
 
 The implementation uses
 [gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock) v0.8.9
@@ -63,9 +67,10 @@ The implementation uses
 - **Guest:** `cmd/paca-net` creates `tap0`, configures the fixed
   `192.168.127.2/24` address, default route and DNS, dials the host over
   virtio-vsock, and exchanges 2-byte little-endian Ethernet frames.
-- **Host:** `internal/runtime/network_linux.go` builds a `VirtualNetwork` with
-  the fixed subnet, gateway, DNS and host aliases, listens on
-  `<ch.vsock>_1025`, and hands accepted streams to
+- **Host:** `internal/runtime/network.go` builds a `VirtualNetwork` with the
+  fixed subnet, gateway, DNS and host aliases, listens through
+  `GuestNetworkAcceptor` when available (or `<ch.vsock>_1025` for the Cloud
+  Hypervisor fallback), and hands accepted streams to
   `VirtualNetwork.AcceptStdio`. Paca compiles the netstack in; there is no
   `gvproxy` process.
 - `paca-init` starts `paca-net` only when the kernel cmdline has `paca.net=1`,
@@ -93,8 +98,8 @@ the base initramfs and does not start the netstack.
 macOS Linux guests reuse the N2 stack. VZ does not expose Cloud Hypervisor's
 unix-socket side channel, so the bridge registers a
 `VZVirtioSocketListener` for host port 1025 and wraps accepted guest
-connections in a `net.Listener`. `startLinuxNetwork` uses that listener instead
-of `<ch.vsock>_1025`; the guest still runs `paca-net` with the fixed
+connections in a `net.Listener`. `startLinuxNetwork` uses that listener; the
+guest still runs `paca-net` with the fixed
 `192.168.127.0/24` addresses, and `--publish` still takes the agent path. The
 base module set includes `vmw_vsock_virtio_transport` and, on arm64,
 `virtio_mmio`; x86_64 uses the built-in virtio-pci transport. The same

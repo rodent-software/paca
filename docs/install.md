@@ -131,10 +131,12 @@ release.
 ## Linux guest assets
 
 The package installs the host runtime. A Linux microVM also needs a guest
-kernel, initramfs, scratch disk, Cloud Hypervisor, and virtiofsd. Those are
-host-provided today; they are not part of the package because their licenses and
-the Cloud Hypervisor bundle still need the review recorded in
-[licensing.md](licensing.md). From a checkout, build and install them with:
+kernel, initramfs, scratch disk, and virtiofsd. Those are host-provided today;
+they are not part of the package because their licenses still need the review
+recorded in [licensing.md](licensing.md). On x86_64 and arm64 the direct KVM VMM
+is built into Paca and needs no Cloud Hypervisor binary; other Linux architectures
+still use the Cloud Hypervisor fallback. From a checkout, build and install them
+with:
 
 ```sh
 scripts/build-agents.sh

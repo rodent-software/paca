@@ -1,8 +1,9 @@
-//go:build linux
+//go:build linux && (amd64 || arm64)
 
 // Package runtime implements Paca's Linux rootfs microVM path on KVM. The
-// shared Linux-guest path is in linux_common.go; this file supplies the Cloud
-// Hypervisor machine constructor and its binary resolution.
+// shared Linux-guest path is in linux_common.go; this file supplies the direct
+// KVM machine constructor and virtio-fs helper resolution for amd64 and arm64.
+
 package runtime
 
 import (
@@ -16,17 +17,18 @@ import (
 	"rodent.software/paca/internal/hypervisor/kvm"
 )
 
-// newLinuxMachine resolves the KVM engine and its virtio-fs helper, then boots
-// the shared Linux spec with Cloud Hypervisor.
+// newLinuxMachine resolves the virtio-fs helper and boots the shared Linux spec
+// directly on /dev/kvm.
 func newLinuxMachine(homeDir string, spec hypervisor.Spec) (hypervisor.Machine, error) {
-	vmm, err := resolveBinary(spec.VMMPath, "PACA_CLOUD_HYPERVISOR", filepath.Join(homeDir, "bin", "cloud-hypervisor"), "cloud-hypervisor")
-	if err != nil {
-		return nil, err
-	}
 	virtiofsd, _ := resolveBinary(spec.VirtioFSDPath, "PACA_VIRTIOFSD", filepath.Join(homeDir, "bin", "virtiofsd"), "virtiofsd")
-	spec.VMMPath = vmm
 	spec.VirtioFSDPath = virtiofsd
 	return kvm.NewMachine(spec)
+}
+
+// resolveVMMBinary is a no-op on amd64 and arm64: the direct VMM is built into
+// paca and no Cloud Hypervisor executable is required.
+func resolveVMMBinary(flagValue, homeDir string) (string, error) {
+	return "", nil
 }
 
 func resolveBinary(flagValue, envName, local, name string) (string, error) {

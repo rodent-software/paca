@@ -121,7 +121,7 @@ func copyOutLinuxGuest(homeDir, name, guestPath, hostPath string, timeout time.D
 	if !isDir {
 		command = []string{"/bin/sh", "-c", "tar -cf - -C " + shellQuote(parent) + " " + shellQuote(base)}
 	}
-	extractDir, err := copyOutDirectory(hostPath, isDir)
+	extractDir, renameFrom, err := copyOutDirectory(hostPath, base, isDir)
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,15 @@ func copyOutLinuxGuest(homeDir, name, guestPath, hostPath string, timeout time.D
 	if status != 0 {
 		return fmt.Errorf("copy-out failed with status %d", status)
 	}
-	return waitErr
+	if waitErr != nil {
+		return waitErr
+	}
+	if renameFrom != "" {
+		if err := os.Rename(renameFrom, hostPath); err != nil {
+			return fmt.Errorf("copy-out destination: %w", err)
+		}
+	}
+	return nil
 }
 
 func linuxRun(homeDir, name string) bool {

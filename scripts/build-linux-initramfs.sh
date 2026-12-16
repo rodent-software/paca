@@ -63,6 +63,9 @@ add_modules() {
 			src=$(find "$out/modules/$kver" -name "$name.ko" | head -n 1)
 		fi
 		if [ -z "$src" ]; then
+			if [ -f "$out/modules/$kver/modules.builtin" ] && 				grep -q "/$name\.ko$" "$out/modules/$kver/modules.builtin"; then
+				continue
+			fi
 			echo "missing kernel module: $name" >&2
 			exit 2
 		fi

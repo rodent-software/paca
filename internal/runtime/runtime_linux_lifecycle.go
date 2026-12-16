@@ -134,7 +134,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err := copyImageMetadata(img.Dir, runDir); err != nil {
 		return run.State{}, err
 	}
-	kernel, err := resolveAsset(options.Kernel, "PACA_LINUX_KERNEL", filepath.Join(homeDir, "assets", "linux", "vmlinuz"))
+	kernel, err := resolveLinuxKernel(options.Kernel, homeDir)
 	if err != nil {
 		return run.State{}, err
 	}
@@ -143,7 +143,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err != nil {
 		return run.State{}, err
 	}
-	vmm, err := resolveBinary(options.CloudHypervisor, "PACA_CLOUD_HYPERVISOR", filepath.Join(homeDir, "bin", "cloud-hypervisor"), "cloud-hypervisor")
+	vmm, err := resolveVMMBinary(options.CloudHypervisor, homeDir)
 	if err != nil {
 		return run.State{}, err
 	}
@@ -279,7 +279,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	kernel := state.KernelPath
 	if kernel == "" {
 		var err error
-		kernel, err = resolveAsset("", "PACA_LINUX_KERNEL", filepath.Join(homeDir, "assets", "linux", "vmlinuz"))
+		kernel, err = resolveLinuxKernel("", homeDir)
 		if err != nil {
 			return err
 		}
@@ -294,7 +294,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	}
 	vmm := state.VMMPath
 	if vmm == "" {
-		vmm, err = resolveBinary("", "PACA_CLOUD_HYPERVISOR", filepath.Join(homeDir, "bin", "cloud-hypervisor"), "cloud-hypervisor")
+		vmm, err = resolveVMMBinary("", homeDir)
 		if err != nil {
 			return err
 		}
@@ -351,14 +351,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		_ = machine.Stop(ctx)
 		return err
 	}
-	agent, err := connectAgent(ctx, machine, state.AgentPort)
-	if err != nil {
-		_ = machine.Stop(ctx)
-		return err
-	}
-	err = mountLinuxShares(agent, state.Shares)
-	agent.Close()
-	if err != nil {
+	if err := mountLinuxShares(ctx, machine, state.AgentPort, state.Shares); err != nil {
 		_ = machine.Stop(ctx)
 		return err
 	}
@@ -402,6 +395,26 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		case <-signals:
 			shutdown()
 		case <-stopCh:
+		}
+	}()
+	// If the VM dies unexpectedly (guest panic, a virtiofsd crash that the
+	// backend turns into a stop), tear down the daemon instead of leaving a
+	// stale ready run serving control requests to a dead guest.
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				if machine.State() == "stopped" {
+					shutdown()
+					return
+				}
+			}
 		}
 	}()
 	for {
@@ -845,7 +858,7 @@ func copyOut(homeDir, name, guestPath, hostPath string, timeout time.Duration) e
 	if !isDir {
 		command = []string{"/bin/sh", "-c", "tar -cf - -C " + shellQuote(parent) + " " + shellQuote(base)}
 	}
-	extractDir, err := copyOutDirectory(hostPath, isDir)
+	extractDir, renameFrom, err := copyOutDirectory(hostPath, base, isDir)
 	if err != nil {
 		return err
 	}
@@ -879,7 +892,15 @@ func copyOut(homeDir, name, guestPath, hostPath string, timeout time.Duration) e
 	if status != 0 {
 		return fmt.Errorf("copy-out failed with status %d", status)
 	}
-	return waitErr
+	if waitErr != nil {
+		return waitErr
+	}
+	if renameFrom != "" {
+		if err := os.Rename(renameFrom, hostPath); err != nil {
+			return fmt.Errorf("copy-out destination: %w", err)
+		}
+	}
+	return nil
 }
 
 func execStatus(client *control.Client, script string) int32 {

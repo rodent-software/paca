@@ -118,7 +118,7 @@ func TestResolveLinuxKernelPrefersTheVZKernelForHostArch(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "vmlinuz"
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+	if runtime.GOARCH == "arm64" {
 		want = "Image"
 	}
 	if filepath.Base(path) != want {
@@ -126,5 +126,39 @@ func TestResolveLinuxKernelPrefersTheVZKernelForHostArch(t *testing.T) {
 	}
 	if _, err := resolveLinuxKernel("", filepath.Join(homeDir, "missing")); err == nil {
 		t.Fatal("missing kernel directory accepted")
+	}
+}
+
+func TestCopyOutDirectoryRenamesFileDestination(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "renamed.txt")
+	extractDir, renameFrom, err := copyOutDirectory(target, "guest.txt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extractDir != dir || renameFrom != filepath.Join(dir, "guest.txt") {
+		t.Fatalf("copyOutDirectory = %q, %q", extractDir, renameFrom)
+	}
+	if err := os.WriteFile(renameFrom, []byte("body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(renameFrom, target); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "body" {
+		t.Fatalf("renamed destination = %q, %v", data, err)
+	}
+	existingDir := filepath.Join(dir, "dir")
+	if err := os.Mkdir(existingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extractDir, renameFrom, err = copyOutDirectory(existingDir, "guest.txt", false)
+	if err != nil || extractDir != existingDir || renameFrom != "" {
+		t.Fatalf("existing dir target = %q, %q, %v", extractDir, renameFrom, err)
+	}
+	dirTarget := filepath.Join(dir, "tree")
+	extractDir, renameFrom, err = copyOutDirectory(dirTarget, "guest", true)
+	if err != nil || extractDir != dirTarget || renameFrom != "" {
+		t.Fatalf("directory source = %q, %q, %v", extractDir, renameFrom, err)
 	}
 }
