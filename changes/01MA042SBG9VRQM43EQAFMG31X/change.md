@@ -2,7 +2,7 @@
 title: "spike: add TPM 2.0 TIS device backed by swtpm"
 state: open
 author: keenan
-base: issue/158-disk-overlay
+base: main
 head: 74ef6fcbf192f2657a3462e5fd164edb09830a7b
 head_ref: issue/158-tpm-tis
 created: 2026-12-16T19:08:19Z
