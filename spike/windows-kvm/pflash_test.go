@@ -51,3 +51,24 @@ func TestPFlashSectorErase(t *testing.T) {
 		t.Fatalf("byte outside erased sector = %#x, want 0", got)
 	}
 }
+
+func TestPFlashDirtyTracking(t *testing.T) {
+	flash := newPFlash(bytes.Repeat([]byte{0xff}, 0x20000))
+	if flash.dirty {
+		t.Fatal("new flash should not be dirty")
+	}
+	flash.write(0x70, []byte{0x50}) // clear status/read array
+	if flash.dirty {
+		t.Fatal("read-array/clear should not mark flash dirty")
+	}
+	flash.write(0x64, []byte{0x10})
+	flash.write(0x64, []byte{0xaa})
+	if !flash.dirty {
+		t.Fatal("program should mark flash dirty")
+	}
+	flash = newPFlash(bytes.Repeat([]byte{0}, 0x20000))
+	flash.write(0x1234, []byte{0x20})
+	if !flash.dirty {
+		t.Fatal("sector erase should mark flash dirty")
+	}
+}

@@ -177,3 +177,26 @@ func trimNUL(b []byte) []byte {
 	}
 	return b
 }
+
+func TestDSDTContainsPRTAndS5(t *testing.T) {
+	dsdt := buildDSDTBody()
+	if !bytes.Contains(dsdt, []byte{0x08, '_', 'P', 'R', 'T', 0x12}) {
+		t.Fatal("DSDT is missing Name(_PRT, Package(...))")
+	}
+	for _, entry := range []struct {
+		dev uint64
+		gsi uint64
+	}{
+		{4, 16}, {5, 17}, {6, 18},
+	} {
+		if !bytes.Contains(dsdt, amlInt(entry.dev<<16|0xffff)) {
+			t.Errorf("_PRT is missing entry for device %d", entry.dev)
+		}
+		if !bytes.Contains(dsdt, append(amlInt(0), amlInt(entry.gsi)...)) {
+			t.Errorf("_PRT is missing direct GSI %d for device %d", entry.gsi, entry.dev)
+		}
+	}
+	if !bytes.Contains(dsdt, []byte{0x08, '_', 'S', '5', '_', 0x12}) {
+		t.Fatal("DSDT is missing Name(_S5_, Package(...))")
+	}
+}

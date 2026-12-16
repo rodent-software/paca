@@ -61,11 +61,15 @@ type msixTableEntry struct {
 }
 
 type virtioPCIDevice struct {
-	dev      *pciDevice
-	memory   []byte
-	vmFd     uintptr
-	disk     *os.File
-	diskSize uint64
+	dev            *pciDevice
+	memory         []byte
+	vmFd           uintptr
+	disk           *os.File
+	diskSize       uint64
+	legacyIRQ      uint32
+	legacyAsserted bool
+	legacySignals  int
+	legacyErrors   int
 
 	deviceFeatureSel uint32
 	driverFeatureSel uint32
@@ -109,6 +113,7 @@ func newVirtioBlockPCIDevice(pci *pciConfig, memory []byte, vmFd uintptr, disk *
 		diskSize:        uint64(info.Size()),
 		queueSize:       256,
 		queueMsixVector: 0xffff,
+		legacyIRQ:       16,
 	}
 	initVirtioBlockPCIConfig(dev)
 	dev.addBAR(4, virtioPCIBarSize, false, false)
@@ -274,6 +279,7 @@ func (d *virtioPCIDevice) commonWrite(off int, data []byte) {
 }
 
 func (d *virtioPCIDevice) reset() {
+	d.clearLegacyIRQ()
 	d.deviceStatus = 0
 	d.deviceFeatureSel = 0
 	d.driverFeatureSel = 0
@@ -326,6 +332,7 @@ func (d *virtioPCIDevice) handleMMIO(offset uint64, data []byte, write bool) {
 			}
 			data[0] = d.interruptStatus
 			d.interruptStatus = 0
+			d.clearLegacyIRQ()
 		}
 	case offset < 0x4000:
 		if !write {
@@ -414,7 +421,7 @@ func (d *virtioPCIDevice) msixMessageControl() uint16 {
 func (d *virtioPCIDevice) signalInterrupt() {
 	d.interruptStatus |= 1
 	if d.msixMessageControl()&(1<<15) == 0 {
-		// The spike relies on MSI-X for PCI virtio devices.
+		d.assertLegacyIRQ()
 		return
 	}
 	vec := int(d.queueMsixVector)
@@ -422,6 +429,29 @@ func (d *virtioPCIDevice) signalInterrupt() {
 		vec = 0
 	}
 	d.signalVector(vec)
+}
+
+func (d *virtioPCIDevice) assertLegacyIRQ() {
+	if d.legacyAsserted {
+		return
+	}
+	d.legacyAsserted = true
+	d.legacySignals++
+	if err := setIRQLine(d.vmFd, d.legacyIRQ, 1); err != nil {
+		d.legacyErrors++
+		d.lastSignalErr = err.Error()
+	}
+}
+
+func (d *virtioPCIDevice) clearLegacyIRQ() {
+	if !d.legacyAsserted {
+		return
+	}
+	d.legacyAsserted = false
+	if err := setIRQLine(d.vmFd, d.legacyIRQ, 0); err != nil {
+		d.legacyErrors++
+		d.lastSignalErr = err.Error()
+	}
 }
 
 func (d *virtioPCIDevice) signalVector(vec int) {

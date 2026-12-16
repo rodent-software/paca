@@ -216,3 +216,35 @@ func TestVirtioNetPendingWithoutRX(t *testing.T) {
 		t.Fatalf("rx used idx = %d", got)
 	}
 }
+
+func TestVirtioNetLegacyIntxAssertClear(t *testing.T) {
+	mem := make([]byte, 0x200000)
+	d, err := newVirtioNetPCIDevice(newPCIConfig(), mem, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Disable MSI-X (clear bit 15 of the PCI MSI-X message control).
+	d.dev.configWrite(0x42, []byte{0, 0})
+	if d.msixMessageControl()&(1<<15) != 0 {
+		t.Fatal("MSI-X still enabled")
+	}
+	d.signalQueue(0)
+	if !d.legacyAsserted || d.legacySignals != 1 {
+		t.Fatalf("legacy IRQ not asserted: asserted=%v signals=%d", d.legacyAsserted, d.legacySignals)
+	}
+	// A second queue completion while asserted must not assert again.
+	d.signalQueue(1)
+	if d.legacySignals != 1 {
+		t.Fatalf("legacy IRQ asserted %d times, want 1", d.legacySignals)
+	}
+	// Reading the ISR clears the legacy line.
+	var isr [4]byte
+	d.handleMMIO(virtioISROffset, isr[:], false)
+	if d.legacyAsserted {
+		t.Fatal("ISR read did not clear legacy IRQ")
+	}
+	d.signalQueue(0)
+	if !d.legacyAsserted || d.legacySignals != 2 {
+		t.Fatalf("legacy IRQ not reasserted: asserted=%v signals=%d", d.legacyAsserted, d.legacySignals)
+	}
+}

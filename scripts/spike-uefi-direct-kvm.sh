@@ -13,6 +13,7 @@ OVMF_CODE=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 KERNEL=${KERNEL:-.build/linux-guest/vmlinuz}
 SERIAL=${SERIAL:-/tmp/paca-uefi-spike-serial.log}
+SERIAL2=${SERIAL2:-/tmp/paca-uefi-spike-serial2.log}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/paca-uefi-spike.XXXXXX")
 
 cleanup() {
@@ -70,10 +71,12 @@ truncate -s 1M "$DISK"
 printf 'PACA-DIRECT-VIRTIO-BLK-MAGIC\n' | dd of="$DISK" bs=512 conv=notrunc status=none
 printf 'PACA-SECTOR2-OK\n' | dd of="$DISK" bs=1 seek=1024 conv=notrunc status=none
 
-rm -f "$SERIAL"
-.build/spike-uefi-direct-kvm \
+rm -f "$SERIAL" "$SERIAL2"
+RUN1="$WORK/run1.log"
+if ! .build/spike-uefi-direct-kvm \
   -ovmf-code "$OVMF_CODE" \
   -ovmf-vars "$OVMF_VARS" \
+  -ovmf-vars-out "$WORK/vars-after.fd" \
   -kernel "$KERNEL" \
   -initrd "$WORK/initramfs.cpio.gz" \
   -cmdline 'console=ttyS0 rdinit=/init hpet=disable' \
@@ -82,8 +85,12 @@ rm -f "$SERIAL"
   -vsock-cid 3 \
   -net \
   -serial "$SERIAL" \
-  -stop-marker 'PACA-SPIKE-OK' \
-  -timeout 15s
+  -stop-marker '' \
+  -timeout 15s >"$RUN1" 2>&1; then
+  cat "$RUN1" >&2
+  exit 1
+fi
+cat "$RUN1"
 grep -q 'efi: EFI v2.7' "$SERIAL" || { echo "OVMF EFI handoff was not observed" >&2; exit 1; }
 grep -q 'ACPI: PCI Root Bridge \[PCI0\]' "$SERIAL" || { echo "ACPI PCI root did not enumerate" >&2; exit 1; }
 grep -q 'virtio_blk virtio0: \[vda\]' "$SERIAL" || { echo "virtio-blk-pci did not bind" >&2; exit 1; }
@@ -92,8 +99,46 @@ grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-WRITE-OK' "$SERIAL" || { echo "virtio-b
 grep -q 'spike-init: PACA-PCI-VIRTIO-VSOCK-OK' "$SERIAL" || { echo "virtio-vsock echo verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-PCI-VIRTIO-NET-OK' "$SERIAL" || { echo "virtio-net echo verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL" || { echo "guest success marker missing" >&2; exit 1; }
+grep -q 'ACPI: PM: Preparing to enter system sleep state S5' "$SERIAL" || { echo "guest did not enter ACPI S5" >&2; exit 1; }
+grep -q 'poweroff=true' "$RUN1" || { echo "guest did not power off through ACPI S5" >&2; exit 1; }
+if grep -qE "can't derive routing|no GSI" "$SERIAL"; then
+  echo "PCI INTx routing still unresolved" >&2
+  exit 1
+fi
 dd if="$DISK" bs=512 skip=1 count=1 status=none | grep -aq 'PACA-GUEST-WRITE-OK' || {
   echo "guest write did not reach the host disk" >&2
   exit 1
 }
-echo "direct-KVM OVMF/PCI/virtio-blk/virtio-vsock/virtio-net boot OK (serial: $SERIAL)"
+if [ ! -s "$WORK/vars-after.fd" ]; then
+  echo "updated OVMF variable store was not written" >&2
+  exit 1
+fi
+if [ "$(wc -c < "$WORK/vars-after.fd")" -ne "$(wc -c < "$OVMF_VARS")" ]; then
+  echo "updated OVMF variable store has the wrong size" >&2
+  exit 1
+fi
+if cmp -s "$WORK/vars-after.fd" "$OVMF_VARS"; then
+  echo "OVMF variable store did not change during boot" >&2
+  exit 1
+fi
+RUN2="$WORK/run2.log"
+if ! .build/spike-uefi-direct-kvm \
+  -ovmf-code "$OVMF_CODE" \
+  -ovmf-vars "$WORK/vars-after.fd" \
+  -kernel "$KERNEL" \
+  -initrd "$WORK/initramfs.cpio.gz" \
+  -cmdline 'console=ttyS0 rdinit=/init hpet=disable' \
+  -disk "$DISK" \
+  -vsock-port 1024 \
+  -vsock-cid 3 \
+  -net \
+  -serial "$SERIAL2" \
+  -stop-marker '' \
+  -timeout 15s >"$RUN2" 2>&1; then
+  cat "$RUN2" >&2
+  exit 1
+fi
+grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL2" || { echo "second boot with persisted EFI vars failed" >&2; exit 1; }
+grep -q 'poweroff=true' "$RUN2" || { echo "second boot did not power off" >&2; exit 1; }
+cat "$RUN2"
+echo "direct-KVM OVMF/PCI/virtio-blk/virtio-vsock/virtio-net boot + ACPI S5 poweroff + EFI vars OK (serial: $SERIAL, $SERIAL2)"

@@ -61,10 +61,14 @@ type virtioNetRxSlot struct {
 }
 
 type virtioNetPCIDevice struct {
-	dev    *pciDevice
-	memory []byte
-	vmFd   uintptr
-	config [16]byte
+	dev            *pciDevice
+	memory         []byte
+	vmFd           uintptr
+	legacyIRQ      uint32
+	legacyAsserted bool
+	legacySignals  int
+	legacyErrors   int
+	config         [16]byte
 
 	deviceFeatureSel uint32
 	driverFeatureSel uint32
@@ -98,6 +102,7 @@ func newVirtioNetPCIDevice(pci *pciConfig, memory []byte, vmFd uintptr) (*virtio
 		memory:     memory,
 		vmFd:       vmFd,
 		msixConfig: 0xffff,
+		legacyIRQ:  18,
 	}
 	copy(d.config[0:6], virtioNetGuestMAC[:])
 	putLE16(d.config[6:8], virtioNetStatusLinkUp)
@@ -272,6 +277,7 @@ func (d *virtioNetPCIDevice) commonWrite(off int, data []byte) {
 }
 
 func (d *virtioNetPCIDevice) reset() {
+	d.clearLegacyIRQ()
 	d.deviceStatus = 0
 	d.deviceFeatureSel = 0
 	d.driverFeatureSel = 0
@@ -321,6 +327,7 @@ func (d *virtioNetPCIDevice) handleMMIO(offset uint64, data []byte, write bool) 
 			}
 			data[0] = d.interruptStatus
 			d.interruptStatus = 0
+			d.clearLegacyIRQ()
 		}
 	case offset < 0x4000:
 		if !write {
@@ -403,6 +410,29 @@ func (d *virtioNetPCIDevice) msixMessageControl() uint16 {
 	return binary.LittleEndian.Uint16(d.dev.cfg[0x42:0x44])
 }
 
+func (d *virtioNetPCIDevice) assertLegacyIRQ() {
+	if d.legacyAsserted {
+		return
+	}
+	d.legacyAsserted = true
+	d.legacySignals++
+	if err := setIRQLine(d.vmFd, d.legacyIRQ, 1); err != nil {
+		d.legacyErrors++
+		d.lastSignalErr = err.Error()
+	}
+}
+
+func (d *virtioNetPCIDevice) clearLegacyIRQ() {
+	if !d.legacyAsserted {
+		return
+	}
+	d.legacyAsserted = false
+	if err := setIRQLine(d.vmFd, d.legacyIRQ, 0); err != nil {
+		d.legacyErrors++
+		d.lastSignalErr = err.Error()
+	}
+}
+
 func (d *virtioNetPCIDevice) signalVector(vec int) {
 	ctrl := d.msixMessageControl()
 	entry := d.msixTable[vec]
@@ -422,6 +452,7 @@ func (d *virtioNetPCIDevice) signalVector(vec int) {
 func (d *virtioNetPCIDevice) signalQueue(qi int) {
 	d.interruptStatus |= 1
 	if d.msixMessageControl()&(1<<15) == 0 {
+		d.assertLegacyIRQ()
 		return
 	}
 	vec := int(d.queues[qi].msixVector)

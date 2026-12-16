@@ -281,3 +281,24 @@ func TestVirtioVsockResetPreservesCID(t *testing.T) {
 		t.Fatalf("guest_cid after reset = %d, want 7", got)
 	}
 }
+
+func TestVirtioVsockLegacyIntxAssertClear(t *testing.T) {
+	mem := make([]byte, 0x200000)
+	d, err := newVirtioVsockPCIDevice(newPCIConfig(), mem, 0, 3, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.legacyIRQ != 17 {
+		t.Fatalf("legacy IRQ = %d, want 17", d.legacyIRQ)
+	}
+	d.dev.configWrite(0x42, []byte{0, 0}) // disable MSI-X
+	d.signalQueue(1)
+	if !d.legacyAsserted || d.legacySignals != 1 {
+		t.Fatalf("legacy IRQ not asserted: asserted=%v signals=%d", d.legacyAsserted, d.legacySignals)
+	}
+	var isr [4]byte
+	d.handleMMIO(virtioISROffset, isr[:], false)
+	if d.legacyAsserted {
+		t.Fatal("ISR read did not clear legacy IRQ")
+	}
+}

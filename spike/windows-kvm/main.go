@@ -54,6 +54,7 @@ const (
 	kvmExitX86RDMSR      = 29
 	kvmExitX86WRMSR      = 30
 	kvmExitIOOut         = 1
+	kvmIRQLine           = 0x4008AE61
 	kvmRunIOOffset       = 32
 	kvmRunMMIOOffset     = 32
 	kvmMMIODataOffset    = 8
@@ -120,6 +121,20 @@ type pitConfig struct {
 	Pad   [15]uint32
 }
 
+type kvmIRQLevel struct {
+	Irq   uint32
+	Level uint32
+}
+
+func setIRQLine(vmFd uintptr, irq, level uint32) error {
+	if vmFd == 0 {
+		return nil
+	}
+	line := kvmIRQLevel{Irq: irq, Level: level}
+	_, err := ioctlPtr(vmFd, kvmIRQLine, unsafe.Pointer(&line))
+	return err
+}
+
 func ioctl(fd, req, arg uintptr) (uintptr, error) {
 	r1, _, errno := unix.Syscall(unix.SYS_IOCTL, fd, req, arg)
 	if errno != 0 {
@@ -135,6 +150,7 @@ func ioctlPtr(fd, req uintptr, ptr unsafe.Pointer) (uintptr, error) {
 type config struct {
 	ovmfCode    string
 	ovmfVars    string
+	ovmfVarsOut string
 	kernel      string
 	initrd      string
 	cmdline     string
@@ -157,6 +173,7 @@ func main() {
 	var cfg config
 	flag.StringVar(&cfg.ovmfCode, "ovmf-code", "/usr/share/OVMF/OVMF_CODE_4M.fd", "OVMF code pflash image")
 	flag.StringVar(&cfg.ovmfVars, "ovmf-vars", "/usr/share/OVMF/OVMF_VARS_4M.fd", "OVMF vars pflash image")
+	flag.StringVar(&cfg.ovmfVarsOut, "ovmf-vars-out", "", "write the updated OVMF variable store here on exit")
 	flag.StringVar(&cfg.kernel, "kernel", ".build/linux-guest/vmlinuz", "EFI-stub kernel blob")
 	flag.StringVar(&cfg.initrd, "initrd", ".build/linux-guest/paca-initramfs.cpio.gz", "initrd blob")
 	flag.StringVar(&cfg.cmdline, "cmdline", "console=ttyS0 rdinit=/init hpet=disable", "kernel command line")
@@ -373,7 +390,12 @@ func run(cfg config) error {
 	reasonCounts := map[uint32]uint64{}
 	markerHit := false
 	timedOut := false
+	poweredOff := false
 	for {
+		if m.powerOff.Load() {
+			poweredOff = true
+			break
+		}
 		if m.hitMarker.Load() {
 			markerHit = true
 			break
@@ -388,9 +410,7 @@ func run(cfg config) error {
 			if cfg.dumpRAM && memBytes > 0x1e000000 {
 				_ = os.WriteFile("/tmp/ovmf-ram.bin", guestRAM[0x1e000000:memBytes], 0o644)
 			}
-			if cfg.stopMarker != "" {
-				timedOut = true
-			}
+			timedOut = true
 			break
 		}
 		_, _, errno := unix.Syscall(unix.SYS_IOCTL, vcpu, kvmRun, 0)
@@ -431,7 +451,12 @@ func run(cfg config) error {
 			break
 		}
 	}
-	fmt.Fprintf(os.Stderr, "uefi-spike: exits=%d elapsed=%s serial=%d bytes marker=%v pflash reads=%d writes=%d", exits, time.Since(start), m.serialBytes, markerHit, m.pflashReads, m.pflashWrites)
+	if cfg.ovmfVarsOut != "" {
+		if err := os.WriteFile(cfg.ovmfVarsOut, m.vars.mem, 0o644); err != nil {
+			return fmt.Errorf("write OVMF vars: %w", err)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "uefi-spike: exits=%d elapsed=%s serial=%d bytes marker=%v poweroff=%v varsDirty=%v pflash reads=%d writes=%d", exits, time.Since(start), m.serialBytes, markerHit, poweredOff, m.vars.dirty, m.pflashReads, m.pflashWrites)
 	if m.virtioVsock != nil {
 		fmt.Fprintf(os.Stderr, " vsock accepted=%d echoes=%d tx=%d rx=%d signals=%d errors=%d", m.virtioVsock.accepted, m.virtioVsock.echoes, m.virtioVsock.packetsTx, m.virtioVsock.packetsRx, m.virtioVsock.signalCalls, m.virtioVsock.signalErrors)
 	}
@@ -453,8 +478,8 @@ func run(cfg config) error {
 		}
 		fmt.Fprintf(os.Stderr, "fw_cfg reads:\n%s\norder:\n%s\n", m.fwcfg.dumpReads(), m.fwcfg.dumpOrder())
 	}
-	if timedOut {
-		return fmt.Errorf("timed out before stop marker %q", cfg.stopMarker)
+	if timedOut && !poweredOff {
+		return fmt.Errorf("timed out before stop marker %q or poweroff", cfg.stopMarker)
 	}
 	return nil
 }
@@ -488,6 +513,8 @@ type machine struct {
 	pflashTrace  *os.File
 	pm1Status    uint16
 	pm1Enable    uint16
+	pm1Control   uint16
+	powerOff     atomic.Bool
 	verbose      bool
 }
 
@@ -629,6 +656,16 @@ func (m *machine) ioAccess(port uint16, size int, data []byte, isOut bool) {
 				m.pm1Enable = uint16(value())
 			} else {
 				put(uint32(m.pm1Enable))
+			}
+		case port == 0x604:
+			if isOut {
+				v := uint16(value())
+				m.pm1Control = v
+				if v&(1<<13) != 0 { // SLP_EN
+					m.powerOff.Store(true)
+				}
+			} else {
+				put(uint32(m.pm1Control))
 			}
 		case !isOut && port == 0x608:
 			ticks := uint32(uint64(time.Since(m.startTime).Nanoseconds()) * 3579545 / 1_000_000_000)

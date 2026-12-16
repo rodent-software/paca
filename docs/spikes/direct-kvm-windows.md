@@ -1,12 +1,16 @@
 # Direct KVM Windows/UEFI spike (issue #158)
 
-Status: **spike done for firmware, PCI and virtio-blk bring-up**, 2026-12-16.
-The in-process VMM in `spike/windows-kvm` boots stock OVMF, enumerates a Q35
-PCI root bridge through ACPI/MCFG, and reads, writes and flushes a modern
-`virtio-blk-pci` disk from a Linux EFI-stub guest on `/dev/kvm` with no QEMU.
-This de-risks stage 1 of removing the QEMU compatibility fallback for Windows
-guests; Windows drivers, virtio-vsock/net, TPM and Secure Boot remain follow-up
-work.
+Status: **spike done for firmware, PCI, virtio-blk, virtio-vsock, virtio-net,
+EFI variable persistence and ACPI S5 poweroff**, 2026-12-16. The in-process VMM
+in `spike/windows-kvm` boots stock OVMF, enumerates a Q35 PCI root bridge
+through ACPI/MCFG, reads/writes/flushes a modern `virtio-blk-pci` disk, echoes
+an `AF_VSOCK` connection through a modern `virtio-vsock-pci` device, exchanges a
+raw Ethernet frame through a modern `virtio-net-pci` device, resolves PCI INTx
+routing through `_PRT`, persists the OVMF variable store, and shuts down
+through ACPI S5 from a Linux EFI-stub guest on `/dev/kvm` with no QEMU. This
+de-risks the direct agent transport, storage, network and platform lifecycle;
+Windows drivers, the gVisor netstack bridge, TPM and Secure Boot remain
+follow-up work.
 
 This spike is standalone and experimental. It does not touch the production
 direct VMM yet. It answers the risky questions from issue #158: what firmware
@@ -24,8 +28,10 @@ The script builds `spike/windows-kvm` and a static
 `spike/windows-kvm/spikeinit`, makes a tiny initramfs with the host's
 `virtio_blk.ko`, the three vsock modules and the net modules
 (`failover.ko`, `net_failover.ko`, `virtio_net.ko`, `af_packet.ko`), creates a
-1 MiB raw test disk with known sector markers, and runs a full boot. It needs a
-`linux/amd64` host with `/dev/kvm`, OVMF 4M firmware
+1 MiB raw test disk with known sector markers, and runs a full boot with
+`-ovmf-vars-out` to save the updated OVMF variable store. It then verifies the
+store changed, has the right size, and boots a second time using that saved
+store. It needs a `linux/amd64` host with `/dev/kvm`, OVMF 4M firmware
 (`/usr/share/OVMF/OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd` by default), and the
 built Linux guest assets under `.build/linux-guest` (run
 `scripts/build-linux-initramfs.sh` first if the modules are missing). No QEMU
@@ -35,10 +41,17 @@ The run succeeds when the guest reads sectors 0 and 2, writes a marker to sector
 1, flushes it, loads the vsock modules, connects from `AF_VSOCK` to host CID 2
 port 1024 and gets its payload echoed, then loads the net modules, brings `eth0`
 up, sends an `AF_PACKET` EtherType `0x88b5` frame and validates the host's
-`PACA-NET-PONG` reply before reporting `PACA-SPIKE-OK`; the script also verifies
-the disk write reached the host. Serial output goes to
-`/tmp/paca-uefi-spike-serial.log` (override with `SERIAL=`). The spike flags are
-`-vsock-port 1024 -vsock-cid 3` (port 0 disables the vsock device) and `-net`.
+`PACA-NET-PONG` reply. It prints `PACA-SPIKE-OK`, requests poweroff through
+`reboot(LINUX_REBOOT_CMD_POWER_OFF)` (ACPI S5), and the VMM sees the PM1_CNT
+`SLP_EN` write and exits cleanly with `poweroff=true`. The script also verifies
+the disk write reached the host, that Linux found no unresolved PCI interrupts
+(`_PRT` covers INT A -> direct GSIs 16/17/18), and that a second boot with the
+persisted variable store succeeds. Serial output goes to
+`/tmp/paca-uefi-spike-serial.log` with the second boot at
+`/tmp/paca-uefi-spike-serial2.log` (override with `SERIAL=`/`SERIAL2=`). The
+spike flags are `-vsock-port 1024 -vsock-cid 3` (port 0 disables the vsock
+device), `-net`, `-ovmf-vars-out <path>`, and `-stop-marker <text>` (the proof
+passes an empty stop marker so it waits for ACPI poweroff).
 
 The spike still accepts `-fwcfg-tree <dir>` to compare against a reference
 QEMU fw_cfg tree, but the default path generates its own ACPI tables/table-loader
@@ -52,13 +65,16 @@ Linux 6.12.120-0-virt, 1 vCPU, 512 MiB RAM.
 
 The native path boots OVMF, loads the Linux EFI-stub kernel/initramfs, sets up
 the PCI root bridge, probes `virtio-blk-pci`, `virtio-vsock-pci` and
-`virtio-net-pci`, and completes guest disk I/O, the vsock handshake/echo and a
-raw Ethernet round trip in about **0.95 s** wall time (kernel timestamps below
-are ~0.19 s from boot):
+`virtio-net-pci`, completes guest disk I/O, the vsock handshake/echo and a raw
+Ethernet round trip, saves the changed OVMF variable store, and powers off via
+ACPI S5 in about **0.97 s** wall time (kernel timestamps below are ~0.19 s from
+boot); the second boot with the saved variable store takes about the same:
 
 ```
-uefi-spike: exits=150887 elapsed=0.950s serial=20289 bytes marker=true
+uefi-spike: exits=149694 elapsed=0.941s serial=20041 bytes marker=false poweroff=true varsDirty=true
 pflash reads=33402 writes=10847 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=2 rx=1 ctrl=0 signals=3 errors=0
+uefi-spike: exits=146412 elapsed=0.951s serial=20041 bytes marker=false poweroff=true varsDirty=true
+pflash reads=33402 writes=7999 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=2 rx=1 ctrl=0 signals=3 errors=0
 ```
 
 Relevant guest log lines:
@@ -80,6 +96,9 @@ spike-init: PACA-PCI-VIRTIO-BLK-WRITE-OK
 spike-init: PACA-PCI-VIRTIO-VSOCK-OK
 spike-init: PACA-PCI-VIRTIO-NET-OK
 spike-init: PACA-SPIKE-OK
+spike-init: PACA-POWEROFF-REQUEST
+ACPI: PM: Preparing to enter system sleep state S5
+reboot: Power down
 ```
 
 The host-side test disk contains `PACA-GUEST-WRITE-OK` in sector 1 after the
@@ -110,6 +129,9 @@ tracing OVMF and comparing against a QEMU q35 reference run:
      single-byte program (command followed by data at the target offset),
      `0x20`/`0x28` block erase, `0x60` unlock/confirm, `0x90` ID, `0xff`
      read array; status ready bit `0x80`.
+   - Program/erase sets a dirty flag; `-ovmf-vars-out <path>` writes the updated
+     variable-store image at exit so it can be passed back as `-ovmf-vars` on
+     the next boot (the persistence contract for `nvram` blobs).
 3. **fw_cfg PIO interface.** Ports `0x510` (16-bit selector) and `0x511`
    (data), advertised interface ID `1` (no DMA bit). OVMF uses PIO for all
    reads, including the ACPI table blob and kernel/initrd blobs. Standard keys
@@ -124,9 +146,11 @@ tracing OVMF and comparing against a QEMU q35 reference run:
    installs a table only when an ADD_POINTER entry points at the table header,
    and it generates its own RSDP/XSDT/RSDT. The native builder emits FACS, a
    minimal DSDT, FACP, APIC (MADT), MCFG and an XSDT:
-   - DSDT defines `\_SB.PCI0` with `_HID` PNP0A08 / `_CID` PNP0A03, `_UID 0`
-     and `_CRS`: bus 0..255, IO windows covering 0xcf8, and memory windows
-     0x80000000..0xdfffffff plus a 64-bit prefetchable window.
+   - DSDT defines `\_SB.PCI0` with `_HID` PNP0A08 / `_CID` PNP0A03, `_UID 0`,
+     `_CRS` (bus 0..255, IO windows covering 0xcf8, memory windows
+     0x80000000..0xdfffffff plus a 64-bit prefetchable window) and `_PRT`
+     (slots 4/5/6 INTA -> direct GSIs 16/17/18).
+   - DSDT root defines `_S5_` (`Package(2){0,0}`) for ACPI S5 poweroff.
    - MCFG describes ECAM at `0xe0000000` for bus 0..255.
    - FADT uses the ACPI PM block (`0x600` PM1 status/enable/control, `0x608`
      PM timer, `0x620` GPE0), and the machine I/O handler keeps PM1 enable bits
@@ -135,8 +159,9 @@ tracing OVMF and comparing against a QEMU q35 reference run:
    `0xcf8/0xcfc` and ECAM at `0xe0000000`; OVMF's PlatformPei reads the
    host-bridge DID `0x29c0` (Q35), writes LPC PMBASE and MCH PCIEXBAR, and
    programs BARs. The spike has the Q35 host bridge (8086:29c0), ICH9 LPC
-   (8086:2918) and one modern virtio-blk endpoint (1af4:1042, subsystem
-   1af4:1100, class 0x010000). BAR implementation includes size probing
+   (8086:2918), and modern virtio endpoints for block (1af4:1042, class
+   0x010000), vsock (1af4:1053, class 0x0c0000) and net (1af4:1041, class
+   0x020000). BAR implementation includes size probing
    (`0xffffffff` writes), address assignment, command memory enable, and
    dispatch of MMIO exits to device BARs.
 6. **Modern virtio-pci transports.**
@@ -160,6 +185,14 @@ tracing OVMF and comparing against a QEMU q35 reference run:
      signalled via the queue's MSI-X vector. TX descriptors are completed on
      every notify. Event buffers are accepted but no transport events are
      generated; credits/close handling are minimal for this echo proof.
+   - ACPI `_PRT` under `PCI0` maps slots 4/5/6 INT A to direct GSIs 16/17/18.
+     Each device has a legacy INTx fallback path that asserts its GSI via
+     `KVM_IRQ_LINE` when MSI-X is disabled and clears it when the guest reads
+     the virtio ISR; the Linux proof uses MSI-X and now resolves the routing
+     without missing-GSI warnings.
+   - ACPI S5: DSDT `_S5_` with SLP_TYPa/b = 0 and PM1_CNT `SLP_EN` handling at
+     `0x604`. Linux's `reboot(LINUX_REBOOT_CMD_POWER_OFF)` writes PM1_CNT, the
+     VMM detects it and exits cleanly.
    - `virtio-net-pci` (`1af4:1041`): three queues (RX, TX, control), device
      config with MAC `52:54:00:12:34:56`, link-up status and MTU 1500. Feature
      word 0 advertises `MAC`, `MRG_RXBUF`, `STATUS` and `CTRL_VQ`; word 1
@@ -190,8 +223,11 @@ tracing OVMF and comparing against a QEMU q35 reference run:
   vendor capability list is missing or unreadable; walking the capability chain
   and BAR sizing on 4-byte config reads fixed the bring-up.
 - MSI-X delivery through `KVM_SIGNAL_MSI` works for virtio completions on the
-  direct VMM. There is no INTx `_PRT` yet, so Linux logs a missing-GSI warning
-  during PCI enable and would fall back to polling/INTx if MSI-X failed.
+  direct VMM. `_PRT` maps slots 4/5/6 INTA to direct GSIs 16/17/18, so Linux
+  "Using ACPI for IRQ routing" and no missing-GSI warning is logged. Each
+  device also has a legacy INTx fallback (unit-tested with MSI-X disabled) that
+  asserts `KVM_IRQ_LINE` and clears it on ISR read; the Linux proof negotiates
+  MSI-X for all three devices.
 - OVMF's own console is not wired in this spike: no VGA device or
   QEMU-compatible serial device path is exposed, so OVMF output is invisible.
   Linux's COM1 serial output works. A Windows bring-up will need a usable
@@ -199,11 +235,10 @@ tracing OVMF and comparing against a QEMU q35 reference run:
   agent.
 - Linux's vsock driver needs the three vsock modules loaded in dependency order
   (`vsock`, `vmw_vsock_virtio_transport_common`, `vmw_vsock_virtio_transport`)
-  and binds the PCI device solely by ID `1af4:1053`; the QEMU-compatible
-  `_PRT`/INTx path is still absent, so MSI-X is doing the work for all
-  virtio-pci devices (the proof run reports 6 vsock + 3 net MSI-X signals and 0
-  errors). The guest logs a missing-GSI warning for INT A during enable, but
-  MSI-X completions arrive. This proves the agent transport no longer needs
+  and binds the PCI device solely by ID `1af4:1053`. `_PRT` resolves the
+  INTx routing, but MSI-X is still the active path for all virtio-pci devices
+  (the proof run reports 6 vsock + 3 net MSI-X signals and 0 errors, and no
+  missing-GSI warning). This proves the agent transport no longer needs
   `/dev/vhost-vsock` once the production vsock state machine is ported to PCI.
 - Linux's `virtio_net` module depends on `net_failover`/`failover` and needs
   `af_packet` for the raw Ethernet proof. With `STANDBY` and `CTRL_RX` not
@@ -211,18 +246,33 @@ tracing OVMF and comparing against a QEMU q35 reference run:
   control commands (the control queue is implemented and tested, but idle).
   `MRG_RXBUF` makes the driver use the 12-byte receive header; the proof
   confirms both TX and RX MSI-X completions work on this device.
+- `_PRT` direct-GSI entries replace the previous unresolved PCI INT A warning
+  (`ACPI: Using ACPI for IRQ routing` appears in the log). The legacy INTx
+  fallback is unit-tested with MSI-X disabled, but the Linux proof negotiates
+  MSI-X for all three devices.
+- ACPI S5 works with a two-integer `_S5_` package and PM1_CNT `SLP_EN`; the
+  guest logs `ACPI: PM: Preparing to enter system sleep state S5` and
+  `reboot: Power down` in ~0.6 ms after the marker.
+- OVMF modifies the variable store during boot (`varsDirty=true`; ~10.8k pflash
+  writes); saving it to a file and booting with that file as `-ovmf-vars`
+  succeeds, which is the persistence contract for `nvram` blobs in issue #158.
 - Current limitations of this spike stage:
   - one vCPU, one virtio-blk-pci, one virtio-vsock-pci and one virtio-net-pci
     device, 32-bit
     non-prefetchable BAR4;
   - synchronous queue processing, no indirect descriptors/event-index,
     no multi-queue or admin queue;
-  - minimal DSDT without `_PRT`, hotplug, TPM or Windows-specific AML devices;
+  - minimal DSDT with only `PCI0`, `_PRT` and `_S5_`: no hotplug, `_S3_`,
+    TPM or Windows-specific AML devices;
   - vsock is an echo listener with minimal credit/close handling, not the full
     Paca agent protocol, and no listener retry/error/reset state machine;
   - net is a fixed EtherType `0x88b5` PONG responder with no gVisor netstack
     bridge, offloads, MQ, VLAN/filter control commands or IPv4/IPv6 stack;
-  - pflash variable writes are in-memory only (no `nvram` persistence);
+  - pflash variable writes are in-memory during the run and saved at exit via
+    `-ovmf-vars-out` (not atomic/temp+rename yet); no `nvram` replacement on a
+    crash;
+  - `_PRT`/legacy INTx only covers slots 4..6 INTA; there is no hotplug AML,
+    `_S3_`, GPE/SCI event delivery or full PCI INTx EOI/level tracking;
   - no Windows drivers (`viostor`/`viosock`/`NetKVM`), overlay/VHDX handling,
     TPM or Secure Boot.
 - Next stages from issue #158:
@@ -230,8 +280,7 @@ tracing OVMF and comparing against a QEMU q35 reference run:
     Windows agent over `viosock`, and `NetKVM` against virtio-net-pci;
   - bridge virtio-net-pci frames to the existing gVisor netstack (replacing or
     complementing the guest `paca-net` vsock framing path);
-  - add in-process raw/VHDX overlay and commit without `qemu-img`, and save
-    EFI variables;
+  - add in-process raw/VHDX overlay and commit without `qemu-img`;
   - TPM TIS/CRB against `swtpm` and Secure Boot/SMM validation;
   - fold the validated platform pieces from this spike into
     `internal/hypervisor/kvm` and remove the QEMU compatibility backend.

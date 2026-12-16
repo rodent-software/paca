@@ -167,7 +167,15 @@ func main() {
 	}
 	logf("PACA-PCI-VIRTIO-NET-OK")
 	logf("PACA-SPIKE-OK")
-	park()
+	logf("PACA-POWEROFF-REQUEST")
+	unix.Sync()
+	if err := unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF); err != nil {
+		logf("poweroff: %v", err)
+		park()
+	}
+	for {
+		time.Sleep(time.Second)
+	}
 }
 
 func checkVsockEcho() error {

@@ -10,6 +10,7 @@ type pflashChip struct {
 	cmd         byte
 	status      byte
 	sectorBytes int
+	dirty       bool
 }
 
 func newPFlash(data []byte) *pflashChip {
@@ -67,6 +68,7 @@ func (f *pflashChip) write(off int, data []byte) {
 				for i := start; i < end; i++ {
 					f.mem[i] = 0xff
 				}
+				f.dirty = true
 			}
 			f.status |= 0x80
 			f.wcycle = 1
@@ -96,6 +98,7 @@ func (f *pflashChip) write(off int, data []byte) {
 		case 0x10, 0x40:
 			if off >= 0 && off+width <= len(f.mem) {
 				copy(f.mem[off:off+width], data)
+				f.dirty = true
 			}
 			f.status |= 0x80
 			f.wcycle = 0

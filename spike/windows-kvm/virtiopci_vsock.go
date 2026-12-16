@@ -111,12 +111,16 @@ type virtioVsockRxSlot struct {
 }
 
 type virtioVsockPCIDevice struct {
-	dev    *pciDevice
-	memory []byte
-	vmFd   uintptr
-	cid    uint64
-	port   uint32
-	config [8]byte
+	dev            *pciDevice
+	memory         []byte
+	vmFd           uintptr
+	cid            uint64
+	port           uint32
+	legacyIRQ      uint32
+	legacyAsserted bool
+	legacySignals  int
+	legacyErrors   int
+	config         [8]byte
 
 	deviceFeatureSel uint32
 	driverFeatureSel uint32
@@ -159,6 +163,7 @@ func newVirtioVsockPCIDevice(pci *pciConfig, memory []byte, vmFd uintptr, cid ui
 		cid:        cid,
 		port:       port,
 		msixConfig: 0xffff,
+		legacyIRQ:  17,
 	}
 	binary.LittleEndian.PutUint64(d.config[:], cid)
 	for i := range d.queues {
@@ -327,6 +332,7 @@ func (d *virtioVsockPCIDevice) commonWrite(off int, data []byte) {
 }
 
 func (d *virtioVsockPCIDevice) reset() {
+	d.clearLegacyIRQ()
 	d.deviceStatus = 0
 	d.deviceFeatureSel = 0
 	d.driverFeatureSel = 0
@@ -376,6 +382,7 @@ func (d *virtioVsockPCIDevice) handleMMIO(offset uint64, data []byte, write bool
 			}
 			data[0] = d.interruptStatus
 			d.interruptStatus = 0
+			d.clearLegacyIRQ()
 		}
 	case offset < 0x4000:
 		if !write {
@@ -459,6 +466,29 @@ func (d *virtioVsockPCIDevice) msixMessageControl() uint16 {
 	return binary.LittleEndian.Uint16(d.dev.cfg[0x42:0x44])
 }
 
+func (d *virtioVsockPCIDevice) assertLegacyIRQ() {
+	if d.legacyAsserted {
+		return
+	}
+	d.legacyAsserted = true
+	d.legacySignals++
+	if err := setIRQLine(d.vmFd, d.legacyIRQ, 1); err != nil {
+		d.legacyErrors++
+		d.lastSignalErr = err.Error()
+	}
+}
+
+func (d *virtioVsockPCIDevice) clearLegacyIRQ() {
+	if !d.legacyAsserted {
+		return
+	}
+	d.legacyAsserted = false
+	if err := setIRQLine(d.vmFd, d.legacyIRQ, 0); err != nil {
+		d.legacyErrors++
+		d.lastSignalErr = err.Error()
+	}
+}
+
 func (d *virtioVsockPCIDevice) signalVector(vec int) {
 	ctrl := d.msixMessageControl()
 	entry := d.msixTable[vec]
@@ -478,6 +508,7 @@ func (d *virtioVsockPCIDevice) signalVector(vec int) {
 func (d *virtioVsockPCIDevice) signalQueue(qi int) {
 	d.interruptStatus |= 1
 	if d.msixMessageControl()&(1<<15) == 0 {
+		d.assertLegacyIRQ()
 		return
 	}
 	vec := int(d.queues[qi].msixVector)

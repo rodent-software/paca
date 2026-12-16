@@ -178,8 +178,24 @@ func buildDSDTBody() []byte {
 	pci0 = append(pci0, amlNameEisaID("_CID", 0x030AD041)...) // PNP0A03
 	pci0 = append(pci0, amlNameZero("_UID")...)
 	pci0 = append(pci0, amlNameBuffer("_CRS", crs)...)
+	// _PRT: slot 4/5/6 INTA -> direct GSIs 16/17/18. This matches the
+	// legacy INTx routing of the spike's virtio PCI devices and lets the
+	// guest resolve interrupt routing when MSI-X is not enabled.
+	var prtEntries [][]byte
+	for dev := uint64(4); dev <= 6; dev++ {
+		prtEntries = append(prtEntries, amlPackage(
+			amlInt(dev<<16|0xffff),
+			amlInt(0), // INTA
+			amlInt(0), // direct GSI source
+			amlInt(16+(dev-4)),
+		))
+	}
+	pci0 = append(pci0, amlNamePackage("_PRT", prtEntries...)...)
 	device := amlOpPkg([]byte{0x5b, 0x82}, append(amlName("PCI0"), pci0...))
-	return amlOpPkg([]byte{0x10}, append(amlName("_SB_"), device...))
+	root := amlOpPkg([]byte{0x10}, append(amlName("_SB_"), device...))
+	// ACPI S5 sleep state: SLP_TYPa = SLP_TYPb = 0.
+	root = append(root, amlNamePackage("_S5_", amlInt(0), amlInt(0))...)
+	return root
 }
 
 // pciRootCRS returns an ACPI resource template for the Q35 PCI root bridge.
@@ -301,6 +317,24 @@ func amlNameZero(name string) []byte {
 	out := []byte{0x08}
 	out = append(out, amlName(name)...)
 	out = append(out, 0x00) // ZeroOp
+	return out
+}
+
+func amlPackage(elements ...[]byte) []byte {
+	body := []byte{byte(len(elements))}
+	for _, e := range elements {
+		body = append(body, e...)
+	}
+	out := []byte{0x12}
+	out = append(out, amlPkgLen(len(body))...)
+	out = append(out, body...)
+	return out
+}
+
+func amlNamePackage(name string, elements ...[]byte) []byte {
+	out := []byte{0x08}
+	out = append(out, amlName(name)...)
+	out = append(out, amlPackage(elements...)...)
 	return out
 }
 
