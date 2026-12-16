@@ -1,7 +1,8 @@
-//go:build linux && !amd64
+//go:build linux && !amd64 && !arm64
 
 // Package kvm boots Linux guests with Cloud Hypervisor on /dev/kvm. This
-// fallback implementation is used on non-amd64 Linux hosts.
+// fallback implementation is used on Linux hosts without a direct VMM (not
+// amd64 or arm64).
 package kvm
 
 import (

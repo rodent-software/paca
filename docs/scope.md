@@ -71,7 +71,7 @@ Host backends:
 
 | Host | Hypervisor | Why |
 |---|---|---|
-| Linux x86_64/arm64 | KVM: in-process direct KVM VMM on x86_64; Cloud Hypervisor remains the non-amd64 fallback, QEMU the compatibility fallback; see [spikes/direct-kvm.md](spikes/direct-kvm.md) | Direct KVM replaced Cloud Hypervisor on x86_64; see S0 below |
+| Linux x86_64/arm64 | KVM: in-process direct KVM VMM (no external VMM); Cloud Hypervisor remains the fallback on other Linux architectures, QEMU the compatibility fallback; see [spikes/direct-kvm.md](spikes/direct-kvm.md) | Direct KVM replaced Cloud Hypervisor on x86_64 and arm64; arm64 hardware KVM validation still pending; see S0 below |
 | macOS on Apple silicon | Virtualization.framework | The only supported and licensed way to run macOS guests, and a supported Linux guest path |
 | macOS on Intel | Virtualization.framework | Supported Linux guest path (`linux/amd64`); Apple's framework has no macOS guest boot loader on x86_64 |
 | Windows 11 Pro/Enterprise/Server | Hyper-V through HCS | The local VM API Microsoft uses for WSL, Windows Sandbox and containers |
@@ -120,9 +120,11 @@ a 32 GiB host and is a later hardware validation; S1 uses an 8-VM smoke on the
 current host.
 
 Follow-up: [spikes/direct-kvm.md](spikes/direct-kvm.md) then replaced Cloud
-Hypervisor on `linux/amd64` with Paca's own in-process direct-KVM VMM, using the
-same `virtiofsd`, agent and NAT paths. Cloud Hypervisor remains the non-amd64
-Linux fallback; x86_64 production has no external VMM dependency.
+Hypervisor on `linux/amd64` and `linux/arm64` with Paca's own in-process
+direct-KVM VMM, using the same `virtiofsd`, agent and NAT paths. The arm64 path
+is built and its DTB/guest assets boot under QEMU TCG, but it still needs a real
+arm64 KVM hardware run. Cloud Hypervisor remains the fallback on other Linux
+architectures; x86_64/arm64 production has no external VMM dependency.
 
 Decision criteria, in order: (1) the guests this scope requires, (2) virtio-fs
 rootfs, (3) firmware, vTPM and snapshot/restore, (4) programming interface and

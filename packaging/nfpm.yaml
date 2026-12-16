@@ -6,10 +6,10 @@
 #   ARCH=amd64 VERSION=0.1.0 nfpm package -f packaging/nfpm.yaml -p deb -t dist
 #
 # The package installs the host binary and its notices. The Linux guest kernel,
-# initramfs, scratch disk, and virtiofsd are host-provided for now; x86_64 uses
-# the built-in direct KVM VMM, while other Linux architectures still need Cloud
-# Hypervisor. Bundling guest assets is a licensing and asset-release decision
-# recorded in docs/licensing.md.
+# initramfs, scratch disk, and virtiofsd are host-provided for now; amd64 and
+# arm64 use the built-in direct KVM VMM, while other Linux architectures still
+# need Cloud Hypervisor. Bundling guest assets is a licensing and asset-release
+# decision recorded in docs/licensing.md.
 name: paca
 arch: ${ARCH}
 platform: linux

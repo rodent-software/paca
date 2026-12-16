@@ -84,11 +84,12 @@ esac
 cp "$tmp/boot/vmlinuz-virt" "$out/vmlinuz"
 cp "$tmp/boot/config-$kver" "$out/config-$kver"
 
-# Virtualization.framework on Apple silicon boots an uncompressed arm64 Image,
-# while the Alpine package ships an EFI zboot PE with a gzip payload. Extract
-# the payload once so an Apple silicon macOS host can use the same built assets
-# as KVM. Intel Macs use Virtualization.framework's generic x86_64 VM, which
-# boots the normal vmlinuz/bzImage directly.
+# Virtualization.framework on Apple silicon and the arm64 direct KVM VMM boot
+# an uncompressed arm64 Image, while the Alpine package ships an EFI zboot PE
+# with a gzip payload. Extract the payload once so an Apple silicon macOS host
+# or arm64 KVM host can use the same built assets. Intel Macs use
+# Virtualization.framework's generic x86_64 VM, which boots the normal
+# vmlinuz/bzImage directly.
 if [ "$arch" = arm64 ] && command -v perl >/dev/null 2>&1; then
 	offset=$(perl -0777 -ne 'my $i = index($_, "\x1f\x8b"); print $i < 0 ? "" : $i' "$out/vmlinuz")
 	if [ -n "$offset" ]; then
@@ -106,7 +107,7 @@ if [ "$arch" = arm64 ] && command -v perl >/dev/null 2>&1; then
 			echo "extracted arm64 Image is empty" >&2
 			exit 1
 		fi
-		echo "  arm64 Image:      $out/Image (uncompressed, for VZ)"
+		echo "  arm64 Image:      $out/Image (uncompressed, for VZ/KVM)"
 	else
 		echo "warning: no gzip payload found in $out/vmlinuz; VZ needs an uncompressed Image" >&2
 	fi

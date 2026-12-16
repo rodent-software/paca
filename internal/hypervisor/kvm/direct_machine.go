@@ -1,8 +1,9 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 // Package kvm boots Linux guests directly on /dev/kvm with a small in-process
-// VMM. Virtio-mmio devices are discovered through the kernel command line and
-// x86 SMP CPUs are described by a minimal MP table.
+// VMM. The same virtio-mmio device model is used on amd64 (virtio-mmio on the
+// kernel command line plus an MP table) and arm64 (device-tree discovery plus
+// PSCI and GICv3).
 package kvm
 
 import (

@@ -1,8 +1,8 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 // Package runtime implements Paca's Linux rootfs microVM path on KVM. The
 // shared Linux-guest path is in linux_common.go; this file supplies the direct
-// KVM machine constructor and virtio-fs helper resolution.
+// KVM machine constructor and virtio-fs helper resolution for amd64 and arm64.
 
 package runtime
 
@@ -25,8 +25,8 @@ func newLinuxMachine(homeDir string, spec hypervisor.Spec) (hypervisor.Machine, 
 	return kvm.NewMachine(spec)
 }
 
-// resolveVMMBinary is a no-op on amd64: the direct VMM is built into paca and
-// no Cloud Hypervisor executable is required.
+// resolveVMMBinary is a no-op on amd64 and arm64: the direct VMM is built into
+// paca and no Cloud Hypervisor executable is required.
 func resolveVMMBinary(flagValue, homeDir string) (string, error) {
 	return "", nil
 }

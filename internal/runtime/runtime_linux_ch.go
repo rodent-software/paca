@@ -1,8 +1,9 @@
-//go:build linux && !amd64
+//go:build linux && !amd64 && !arm64
 
 // Package runtime implements Paca's Linux rootfs microVM path on KVM. The
 // shared Linux-guest path is in linux_common.go; this file supplies the Cloud
-// Hypervisor machine constructor and its binary resolution.
+// Hypervisor machine constructor and its binary resolution for Linux hosts
+// without a direct VMM.
 package runtime
 
 import (
@@ -17,7 +18,8 @@ import (
 )
 
 // newLinuxMachine resolves the KVM engine and its virtio-fs helper, then boots
-// the shared Linux spec with Cloud Hypervisor on non-amd64 Linux hosts.
+// the shared Linux spec with Cloud Hypervisor on Linux hosts without a direct
+// VMM.
 func newLinuxMachine(homeDir string, spec hypervisor.Spec) (hypervisor.Machine, error) {
 	vmm, err := resolveBinary(spec.VMMPath, "PACA_CLOUD_HYPERVISOR", filepath.Join(homeDir, "bin", "cloud-hypervisor"), "cloud-hypervisor")
 	if err != nil {

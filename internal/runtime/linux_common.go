@@ -347,6 +347,8 @@ func linuxCmdline(overlay, scratch bool, network string) string {
 	console := "console=ttyS0"
 	if runtime.GOOS == "darwin" {
 		console = "console=hvc0 console=ttyS0"
+	} else if runtime.GOARCH == "arm64" {
+		console = "console=ttyAMA0"
 	}
 	return console + " panic=-1 rdinit=/init paca.vsock_port=1024 paca.share_tag=paca-root paca.agent=1 paca.overlay=" + overlayValue +
 		" paca.scratch=" + scratchValue + " paca.net=" + netValue +
@@ -424,10 +426,10 @@ func resolveLinuxKernel(flagValue, homeDir string) (string, error) {
 		return resolveAsset(value, "", "")
 	}
 	names := []string{"vmlinuz", "Image"}
-	// Virtualization.framework on Apple silicon boots an uncompressed arm64
-	// Image. Intel Macs boot a normal x86_64 vmlinuz/bzImage, so only prefer
-	// Image when both host and guest are arm64.
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+	// Virtualization.framework on Apple silicon and the arm64 direct KVM VMM
+	// boot an uncompressed arm64 Image. Intel Macs and x86_64 KVM boot the
+	// normal vmlinuz/bzImage, so only prefer Image on arm64 hosts.
+	if runtime.GOARCH == "arm64" {
 		names = []string{"Image", "vmlinuz"}
 	}
 	for _, name := range names {

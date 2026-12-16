@@ -118,7 +118,7 @@ func TestResolveLinuxKernelPrefersTheVZKernelForHostArch(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "vmlinuz"
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+	if runtime.GOARCH == "arm64" {
 		want = "Image"
 	}
 	if filepath.Base(path) != want {
