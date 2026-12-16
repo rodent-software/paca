@@ -38,15 +38,23 @@ for tool in cpio gzip dd; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing $tool" >&2; exit 1; }
 done
 MODULE=$(find .build/linux-guest -name virtio_blk.ko 2>/dev/null | head -n 1 || true)
-if [ -z "$MODULE" ]; then
-  echo "missing virtio_blk.ko; run scripts/build-linux-initramfs.sh first" >&2
-  exit 1
-fi
+VSOCK_MODULE=$(find .build/linux-guest -name vsock.ko 2>/dev/null | head -n 1 || true)
+VSOCK_COMMON=$(find .build/linux-guest -name vmw_vsock_virtio_transport_common.ko 2>/dev/null | head -n 1 || true)
+VSOCK_TRANSPORT=$(find .build/linux-guest -name vmw_vsock_virtio_transport.ko 2>/dev/null | head -n 1 || true)
+for required in "$MODULE" "$VSOCK_MODULE" "$VSOCK_COMMON" "$VSOCK_TRANSPORT"; do
+  if [ -z "$required" ]; then
+    echo "missing guest modules; run scripts/build-linux-initramfs.sh first" >&2
+    exit 1
+  fi
+done
 
 go build -o .build/spike-uefi-direct-kvm ./spike/windows-kvm
 go build -o "$WORK/init" ./spike/windows-kvm/spikeinit
 cp "$MODULE" "$WORK/virtio_blk.ko"
-(cd "$WORK" && printf './init\n./virtio_blk.ko\n' | cpio -o -H newc 2>/dev/null | gzip -9 > "$WORK/initramfs.cpio.gz")
+cp "$VSOCK_MODULE" "$WORK/vsock.ko"
+cp "$VSOCK_COMMON" "$WORK/vmw_vsock_virtio_transport_common.ko"
+cp "$VSOCK_TRANSPORT" "$WORK/vmw_vsock_virtio_transport.ko"
+(cd "$WORK" && printf './init\n./virtio_blk.ko\n./vsock.ko\n./vmw_vsock_virtio_transport_common.ko\n./vmw_vsock_virtio_transport.ko\n' | cpio -o -H newc 2>/dev/null | gzip -9 > "$WORK/initramfs.cpio.gz")
 
 DISK="$WORK/disk.img"
 truncate -s 1M "$DISK"
@@ -61,6 +69,8 @@ rm -f "$SERIAL"
   -initrd "$WORK/initramfs.cpio.gz" \
   -cmdline 'console=ttyS0 rdinit=/init hpet=disable' \
   -disk "$DISK" \
+  -vsock-port 1024 \
+  -vsock-cid 3 \
   -serial "$SERIAL" \
   -stop-marker 'PACA-SPIKE-OK' \
   -timeout 15s
@@ -69,9 +79,10 @@ grep -q 'ACPI: PCI Root Bridge \[PCI0\]' "$SERIAL" || { echo "ACPI PCI root did 
 grep -q 'virtio_blk virtio0: \[vda\]' "$SERIAL" || { echo "virtio-blk-pci did not bind" >&2; exit 1; }
 grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-READ-OK' "$SERIAL" || { echo "virtio-blk read verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-WRITE-OK' "$SERIAL" || { echo "virtio-blk write verification failed" >&2; exit 1; }
+grep -q 'spike-init: PACA-PCI-VIRTIO-VSOCK-OK' "$SERIAL" || { echo "virtio-vsock echo verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL" || { echo "guest success marker missing" >&2; exit 1; }
 dd if="$DISK" bs=512 skip=1 count=1 status=none | grep -aq 'PACA-GUEST-WRITE-OK' || {
   echo "guest write did not reach the host disk" >&2
   exit 1
 }
-echo "direct-KVM OVMF/PCI/virtio-blk boot OK (serial: $SERIAL)"
+echo "direct-KVM OVMF/PCI/virtio-blk/virtio-vsock boot OK (serial: $SERIAL)"

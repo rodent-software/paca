@@ -148,6 +148,8 @@ type config struct {
 	dumpRAM     bool
 	stopMarker  string
 	diskPath    string
+	vsockPort   uint
+	vsockCID    uint64
 }
 
 func main() {
@@ -167,6 +169,8 @@ func main() {
 	flag.BoolVar(&cfg.dumpRAM, "dump-ram", false, "dump 0x1e000000..mem on timeout to /tmp/ovmf-ram.bin")
 	flag.StringVar(&cfg.stopMarker, "stop-marker", "Run /init as init process", "stop successfully when this text appears on the guest serial console")
 	flag.StringVar(&cfg.diskPath, "disk", "", "attach a raw disk as a modern virtio-blk-pci device")
+	flag.UintVar(&cfg.vsockPort, "vsock-port", 0, "attach a modern virtio-vsock-pci device listening on this host port (0 disables)")
+	flag.Uint64Var(&cfg.vsockCID, "vsock-cid", 3, "guest CID for the virtio-vsock-pci device")
 	flag.Parse()
 	if err := run(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "uefi-spike:", err)
@@ -302,6 +306,16 @@ func run(cfg config) error {
 			return fmt.Errorf("virtio-blk-pci: %w", err)
 		}
 	}
+	var virtioVsock *virtioVsockPCIDevice
+	if cfg.vsockPort != 0 {
+		if uint64(cfg.vsockPort) > 0xffffffff {
+			return fmt.Errorf("vsock port %d out of range", cfg.vsockPort)
+		}
+		virtioVsock, err = newVirtioVsockPCIDevice(pci, guestRAM, vm, cfg.vsockCID, uint32(cfg.vsockPort))
+		if err != nil {
+			return fmt.Errorf("virtio-vsock-pci: %w", err)
+		}
+	}
 	m := &machine{
 		cfg:         cfg,
 		serial:      serialFile,
@@ -315,6 +329,7 @@ func run(cfg config) error {
 		aliasStart:  aliasOffset,
 		pci:         pci,
 		virtioBlk:   virtioBlk,
+		virtioVsock: virtioVsock,
 		startTime:   time.Now(),
 		seenIO:      map[string]int{},
 		seenMMIO:    map[string]int{},
@@ -406,12 +421,19 @@ func run(cfg config) error {
 			break
 		}
 	}
-	fmt.Fprintf(os.Stderr, "uefi-spike: exits=%d elapsed=%s serial=%d bytes marker=%v pflash reads=%d writes=%d\n", exits, time.Since(start), m.serialBytes, markerHit, m.pflashReads, m.pflashWrites)
+	fmt.Fprintf(os.Stderr, "uefi-spike: exits=%d elapsed=%s serial=%d bytes marker=%v pflash reads=%d writes=%d", exits, time.Since(start), m.serialBytes, markerHit, m.pflashReads, m.pflashWrites)
+	if m.virtioVsock != nil {
+		fmt.Fprintf(os.Stderr, " vsock accepted=%d echoes=%d tx=%d rx=%d signals=%d errors=%d", m.virtioVsock.accepted, m.virtioVsock.echoes, m.virtioVsock.packetsTx, m.virtioVsock.packetsRx, m.virtioVsock.signalCalls, m.virtioVsock.signalErrors)
+	}
+	fmt.Fprintln(os.Stderr)
 	m.dumpSeen()
 	if m.cfg.verbose {
 		fmt.Fprintf(os.Stderr, "pci:\n%s", m.pci.dump())
 		if m.virtioBlk != nil {
 			fmt.Fprintf(os.Stderr, "virtio-blk: %s\n", m.virtioBlk.debugState())
+		}
+		if m.virtioVsock != nil {
+			fmt.Fprintf(os.Stderr, "virtio-vsock: %s\n", m.virtioVsock.debugState())
 		}
 		fmt.Fprintf(os.Stderr, "fw_cfg reads:\n%s\norder:\n%s\n", m.fwcfg.dumpReads(), m.fwcfg.dumpOrder())
 	}
@@ -435,6 +457,7 @@ type machine struct {
 	aliasStart   int
 	pci          *pciConfig
 	virtioBlk    *virtioPCIDevice
+	virtioVsock  *virtioVsockPCIDevice
 	lastCMOS     byte
 	cmos         [128]byte
 	startTime    time.Time
