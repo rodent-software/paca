@@ -171,7 +171,7 @@ over a remote store, Linux snapshot restore on Windows HCS (unsupported by
 HCS save state for direct-boot Linux guests; tracked in #124), and Windows
 guests on macOS VZ are implemented for arm64 without a vTPM, and Windows amd64
 guests on Linux KVM use a host-provided QEMU compatibility backend with live
-boot proof still to record (see [windows.md](docs/windows.md)). The project is>>>>>>> a0976b7 (runtime: add Windows amd64 guests on Linux KVM)
+boot proof still to record (see [windows.md](docs/windows.md)). The project is
 in public alpha: the macOS, Linux and Windows paths are usable, the interfaces
 can still change, and Windows vTPM and snapshot restore are opt-in while the
 warm pool remains the default fast path.

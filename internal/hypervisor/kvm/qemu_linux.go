@@ -148,7 +148,7 @@ func qemuWindowsArgs(spec hypervisor.Spec) []string {
 	}
 	if spec.Network == "nat" {
 		args = append(args,
-			"-netdev", "user,id=net0,net=192.168.127.0/24,host=192.168.127.254,dhcpstart=192.168.127.2",
+			"-netdev", "user,id=net0,net=192.168.127.0/24,host=192.168.127.1,dhcpstart=192.168.127.2",
 			"-device", "virtio-net-pci,netdev=net0",
 		)
 	}

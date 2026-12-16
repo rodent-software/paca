@@ -185,7 +185,7 @@ func (c Config) IsMacOS() bool { return c.OS == "darwin" }
 
 // EffectiveDiskFormat returns the configured disk format with the legacy
 // defaults filled in. An explicit format always wins, so a Windows raw disk
-// stays raw while old Windows images with no diskFormat still mean vhdx.>>>>>>> a0976b7 (runtime: add Windows amd64 guests on Linux KVM)
+// stays raw while old Windows images with no diskFormat still mean vhdx.
 func (c Config) EffectiveDiskFormat() string {
 	if c.DiskFormat != "" {
 		return c.DiskFormat

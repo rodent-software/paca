@@ -58,7 +58,7 @@ func TestQEMUWindowsArgs(t *testing.T) {
 		"-chardev socket,id=chrtpm,path=/tmp/paca-win-run/vtpm/swtpm.sock",
 		"-tpmdev emulator,id=tpm0,chardev=chrtpm",
 		"-device tpm-tis,tpmdev=tpm0",
-		"-netdev user,id=net0,net=192.168.127.0/24,host=192.168.127.254,dhcpstart=192.168.127.2",
+		"-netdev user,id=net0,net=192.168.127.0/24,host=192.168.127.1,dhcpstart=192.168.127.2",
 		"-device virtio-net-pci,netdev=net0",
 	} {
 		if !strings.Contains(args, want) {
