@@ -1,11 +1,15 @@
 ---
 title: "spike: add in-process CoW disk overlay and commit"
-state: open
+state: merged
 author: keenan
 base: main
 head: ab443146d5713079006567191fb770621207b9e7
 head_ref: issue/158-disk-overlay
 created: 2026-12-16T19:02:42Z
+merged_base: 9e487bf2255c19b226a26ac4f54d893485207bf1
+merged_head: ab443146d5713079006567191fb770621207b9e7
+merged_by: keenan
+merged_at: 2026-12-16T20:19:16Z
 ---
 Next #158 spike stage, stacked on #168: per-run in-process copy-on-write disk overlay and commit with no `qemu-img`.
 
