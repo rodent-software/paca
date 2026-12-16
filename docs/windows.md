@@ -669,7 +669,11 @@ How a Linux HCS boot works:
   `--rootfs disk`, into an 8 GiB dynamic VHDX attached as a Hyper-V SCSI disk
   (`/dev/sda`). A fresh scratch VHDX is formatted inside the guest with the
   bundled `mke2fs -t ext4 -O ^has_journal -E lazy_itable_init=1`; existing
-  ext4 images are mounted as-is. It installs the initramfs `paca-agent` into
+  ext4 images are mounted as-is. The memory rootfs is a tmpfs limited to half
+  the guest memory; when an image's uncompressed layers would not fit, the
+  runtime selects `--rootfs disk` automatically, and an explicit `--rootfs
+  memory` that cannot fit fails before boot with the size and suggested flags.
+  After preparing the rootfs, `paca-init` installs the initramfs `paca-agent` into
   `/usr/local/bin/paca-agent` and binds `/dev`, `/proc` and `/sys` before
   chrooting and exec'ing the agent on AF_VSOCK port 1024. The host waits for
   the agent's `paca-agent: listening on` serial console marker before the first

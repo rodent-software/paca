@@ -184,9 +184,9 @@ func poolProfileFor(homeDir, imageName string, options CreateOptions) (poolProfi
 		memory = int(img.Config.MemorySize >> 20)
 	}
 	host := poolHostIdentity()
-	rootfsMode := ""
-	if options.RootfsMode == "disk" {
-		rootfsMode = "disk"
+	rootfsMode, err := poolRootfsMode(img, options, memory)
+	if err != nil {
+		return poolProfile{}, err
 	}
 	return poolProfile{
 		Image: imageName, Fingerprint: fingerprint, Host: host,

@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"os"
@@ -77,6 +78,79 @@ func TestLinuxHCSCreateOptionsRejectedBeforeBoot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(err) {
 		t.Fatalf("rejected Linux creates created runs directory: %v", err)
+	}
+}
+
+func writeGzipLinuxImage(t *testing.T, homeDir, name string, uncompressed int) {
+	t.Helper()
+	dir := home.ImageDir(homeDir, name)
+	if err := os.MkdirAll(filepath.Join(dir, image.RootfsLayersDirectory), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs","cpuCount":2,"memorySize":134217728}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(dir, image.RootfsLayersDirectory, "0000.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(file)
+	zeros := make([]byte, 1<<20)
+	for written := 0; written < uncompressed; {
+		chunk := uncompressed - written
+		if chunk > len(zeros) {
+			chunk = len(zeros)
+		}
+		if _, err := gz.Write(zeros[:chunk]); err != nil {
+			file.Close()
+			t.Fatal(err)
+		}
+		written += chunk
+	}
+	if err := gz.Close(); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLinuxWindowsRootfsModePromotesLargeImageToDisk(t *testing.T) {
+	homeDir := t.TempDir()
+	writeGzipLinuxImage(t, homeDir, "large", 64<<20)
+	img, err := image.Load(home.ImageDir(homeDir, "large"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode, err := linuxWindowsRootfsMode(img, "", 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != "disk" {
+		t.Fatalf("default mode = %q, want disk", mode)
+	}
+	if _, err := linuxWindowsRootfsMode(img, "memory", 128); err == nil || !strings.Contains(err.Error(), "--rootfs disk") {
+		t.Fatalf("explicit memory error = %v", err)
+	}
+	if mode, err := linuxWindowsRootfsMode(img, "disk", 128); err != nil || mode != "disk" {
+		t.Fatalf("explicit disk = %q, %v", mode, err)
+	}
+}
+
+func TestLinuxWindowsRootfsModeKeepsSmallImageInMemory(t *testing.T) {
+	homeDir := t.TempDir()
+	writeStreamedLinuxImage(t, homeDir, "small", 1)
+	img, err := image.Load(home.ImageDir(homeDir, "small"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode, err := linuxWindowsRootfsMode(img, "", 128)
+	if err != nil || mode != "memory" {
+		t.Fatalf("default mode = %q, %v", mode, err)
+	}
+	if mode, err := linuxWindowsRootfsMode(img, "memory", 128); err != nil || mode != "memory" {
+		t.Fatalf("explicit memory = %q, %v", mode, err)
 	}
 }
 

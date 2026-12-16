@@ -5,6 +5,7 @@ package runtime
 import (
 	"archive/tar"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -231,6 +232,79 @@ func linuxWindowsResources(img image.Image, requestedCPU, requestedMemory int) (
 		return 0, 0, fmt.Errorf("memory limit %d MiB is below the 128 MiB minimum", memory)
 	}
 	return cpu, memory, nil
+}
+
+// rootfsLayerUncompressedBytes estimates the space a rootfs layer needs after
+// extraction. Paca's rootfs layers are single-member gzip tarballs, so the gzip
+// trailer's ISIZE gives the uncompressed tar stream size in O(1) without
+// decompressing hundreds of megabytes on the hot create/run path. Non-gzip or
+// very small files fall back to their on-disk size as a conservative bound.
+func rootfsLayerUncompressedBytes(path string) (int64, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	if info.Size() < 18 {
+		return info.Size(), nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	var magic [2]byte
+	if _, err := io.ReadFull(file, magic[:]); err != nil {
+		return 0, err
+	}
+	if magic[0] != 0x1f || magic[1] != 0x8b {
+		return info.Size(), nil
+	}
+	var trailer [4]byte
+	if _, err := file.ReadAt(trailer[:], info.Size()-4); err != nil {
+		return 0, err
+	}
+	size := int64(binary.LittleEndian.Uint32(trailer[:]))
+	if size < info.Size() {
+		return info.Size(), nil
+	}
+	return size, nil
+}
+
+// linuxWindowsRootfsMode decides whether a Linux guest can use the memory
+// rootfs. The guest mounts its tmpfs at size=50% of RAM, so an image whose
+// uncompressed layers exceed that would panic during extraction. Keep some
+// headroom for runtime writes, promote an unspecified mode to disk, and fail
+// before boot when the caller explicitly asked for a memory rootfs that cannot
+// fit.
+func linuxWindowsRootfsMode(img image.Image, requested string, memoryMiB int) (string, error) {
+	if requested == "disk" {
+		return "disk", nil
+	}
+	layers, err := img.RootfsLayers()
+	if err != nil {
+		return "", err
+	}
+	var needed int64
+	for _, layer := range layers {
+		size, err := rootfsLayerUncompressedBytes(layer)
+		if err != nil {
+			return "", fmt.Errorf("rootfs layer %s: %w", filepath.Base(layer), err)
+		}
+		needed += size
+	}
+	limit := (int64(memoryMiB) << 20) / 2
+	budget := limit * 9 / 10
+	if needed <= budget {
+		if requested == "" {
+			return "memory", nil
+		}
+		return requested, nil
+	}
+	if requested == "" {
+		return "disk", nil
+	}
+	return "", fmt.Errorf("rootfs layers expand to about %d MiB, more than the %d MiB tmpfs budget for --rootfs %s with %d MiB guest memory; use --rootfs disk or raise --memory",
+		(needed+(1<<20)-1)>>20, (budget+(1<<20)-1)>>20, requested, memoryMiB)
 }
 
 func ensureLinuxHCSImage(homeDir, target string) (image.Image, error) {
@@ -492,6 +566,13 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if err != nil {
 		return 0, err
 	}
+	rootfsMode, err := linuxWindowsRootfsMode(img, options.RootfsMode, memory)
+	if err != nil {
+		return 0, err
+	}
+	if options.RootfsMode == "" && rootfsMode == "disk" {
+		options.Log("rootfs layers exceed the memory tmpfs budget; using --rootfs disk")
+	}
 	assets, err := linuxhcs.Resolve(homeDir, options.Kernel, options.Initramfs)
 	if err != nil {
 		return 0, err
@@ -531,7 +612,7 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 		return 0, err
 	}
 	scratchDisk := ""
-	if options.RootfsMode == "disk" {
+	if rootfsMode == "disk" {
 		scratchDisk = filepath.Join(runDir, "scratch.vhdx")
 		if err := createLinuxHCSScratchDisk(scratchDisk); err != nil {
 			return 0, err
@@ -649,6 +730,10 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	if err != nil {
 		return run.State{}, err
 	}
+	rootfsMode, err := linuxWindowsRootfsMode(img, options.RootfsMode, memory)
+	if err != nil {
+		return run.State{}, err
+	}
 	assets, err := linuxhcs.Resolve(homeDir, options.Kernel, options.Initramfs)
 	if err != nil {
 		return run.State{}, err
@@ -696,7 +781,7 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 		return run.State{}, err
 	}
 	scratchDisk := ""
-	if options.RootfsMode == "disk" {
+	if rootfsMode == "disk" {
 		scratchDisk = filepath.Join(runDir, "scratch.vhdx")
 		if err := createLinuxHCSScratchDisk(scratchDisk); err != nil {
 			return run.State{}, err
