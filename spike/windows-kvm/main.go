@@ -150,6 +150,7 @@ type config struct {
 	diskPath    string
 	vsockPort   uint
 	vsockCID    uint64
+	netDevice   bool
 }
 
 func main() {
@@ -171,6 +172,7 @@ func main() {
 	flag.StringVar(&cfg.diskPath, "disk", "", "attach a raw disk as a modern virtio-blk-pci device")
 	flag.UintVar(&cfg.vsockPort, "vsock-port", 0, "attach a modern virtio-vsock-pci device listening on this host port (0 disables)")
 	flag.Uint64Var(&cfg.vsockCID, "vsock-cid", 3, "guest CID for the virtio-vsock-pci device")
+	flag.BoolVar(&cfg.netDevice, "net", false, "attach a modern virtio-net-pci device")
 	flag.Parse()
 	if err := run(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "uefi-spike:", err)
@@ -316,6 +318,13 @@ func run(cfg config) error {
 			return fmt.Errorf("virtio-vsock-pci: %w", err)
 		}
 	}
+	var virtioNet *virtioNetPCIDevice
+	if cfg.netDevice {
+		virtioNet, err = newVirtioNetPCIDevice(pci, guestRAM, vm)
+		if err != nil {
+			return fmt.Errorf("virtio-net-pci: %w", err)
+		}
+	}
 	m := &machine{
 		cfg:         cfg,
 		serial:      serialFile,
@@ -330,6 +339,7 @@ func run(cfg config) error {
 		pci:         pci,
 		virtioBlk:   virtioBlk,
 		virtioVsock: virtioVsock,
+		virtioNet:   virtioNet,
 		startTime:   time.Now(),
 		seenIO:      map[string]int{},
 		seenMMIO:    map[string]int{},
@@ -425,6 +435,9 @@ func run(cfg config) error {
 	if m.virtioVsock != nil {
 		fmt.Fprintf(os.Stderr, " vsock accepted=%d echoes=%d tx=%d rx=%d signals=%d errors=%d", m.virtioVsock.accepted, m.virtioVsock.echoes, m.virtioVsock.packetsTx, m.virtioVsock.packetsRx, m.virtioVsock.signalCalls, m.virtioVsock.signalErrors)
 	}
+	if m.virtioNet != nil {
+		fmt.Fprintf(os.Stderr, " net tx=%d rx=%d ctrl=%d signals=%d errors=%d", m.virtioNet.framesTx, m.virtioNet.framesRx, m.virtioNet.ctrlCommands, m.virtioNet.signalCalls, m.virtioNet.signalErrors)
+	}
 	fmt.Fprintln(os.Stderr)
 	m.dumpSeen()
 	if m.cfg.verbose {
@@ -434,6 +447,9 @@ func run(cfg config) error {
 		}
 		if m.virtioVsock != nil {
 			fmt.Fprintf(os.Stderr, "virtio-vsock: %s\n", m.virtioVsock.debugState())
+		}
+		if m.virtioNet != nil {
+			fmt.Fprintf(os.Stderr, "virtio-net: %s\n", m.virtioNet.debugState())
 		}
 		fmt.Fprintf(os.Stderr, "fw_cfg reads:\n%s\norder:\n%s\n", m.fwcfg.dumpReads(), m.fwcfg.dumpOrder())
 	}
@@ -458,6 +474,7 @@ type machine struct {
 	pci          *pciConfig
 	virtioBlk    *virtioPCIDevice
 	virtioVsock  *virtioVsockPCIDevice
+	virtioNet    *virtioNetPCIDevice
 	lastCMOS     byte
 	cmos         [128]byte
 	startTime    time.Time

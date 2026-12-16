@@ -41,7 +41,12 @@ MODULE=$(find .build/linux-guest -name virtio_blk.ko 2>/dev/null | head -n 1 || 
 VSOCK_MODULE=$(find .build/linux-guest -name vsock.ko 2>/dev/null | head -n 1 || true)
 VSOCK_COMMON=$(find .build/linux-guest -name vmw_vsock_virtio_transport_common.ko 2>/dev/null | head -n 1 || true)
 VSOCK_TRANSPORT=$(find .build/linux-guest -name vmw_vsock_virtio_transport.ko 2>/dev/null | head -n 1 || true)
-for required in "$MODULE" "$VSOCK_MODULE" "$VSOCK_COMMON" "$VSOCK_TRANSPORT"; do
+NET_FAILOVER=$(find .build/linux-guest/modules -name failover.ko.gz 2>/dev/null | head -n 1 || true)
+NET_STANDBY=$(find .build/linux-guest/modules -name net_failover.ko.gz 2>/dev/null | head -n 1 || true)
+NET_MODULE=$(find .build/linux-guest/modules -name virtio_net.ko.gz 2>/dev/null | head -n 1 || true)
+AF_PACKET=$(find .build/linux-guest/modules -name af_packet.ko.gz 2>/dev/null | head -n 1 || true)
+for required in "$MODULE" "$VSOCK_MODULE" "$VSOCK_COMMON" "$VSOCK_TRANSPORT" \
+  "$NET_FAILOVER" "$NET_STANDBY" "$NET_MODULE" "$AF_PACKET"; do
   if [ -z "$required" ]; then
     echo "missing guest modules; run scripts/build-linux-initramfs.sh first" >&2
     exit 1
@@ -49,12 +54,16 @@ for required in "$MODULE" "$VSOCK_MODULE" "$VSOCK_COMMON" "$VSOCK_TRANSPORT"; do
 done
 
 go build -o .build/spike-uefi-direct-kvm ./spike/windows-kvm
-go build -o "$WORK/init" ./spike/windows-kvm/spikeinit
+CGO_ENABLED=0 go build -o "$WORK/init" ./spike/windows-kvm/spikeinit
 cp "$MODULE" "$WORK/virtio_blk.ko"
 cp "$VSOCK_MODULE" "$WORK/vsock.ko"
 cp "$VSOCK_COMMON" "$WORK/vmw_vsock_virtio_transport_common.ko"
 cp "$VSOCK_TRANSPORT" "$WORK/vmw_vsock_virtio_transport.ko"
-(cd "$WORK" && printf './init\n./virtio_blk.ko\n./vsock.ko\n./vmw_vsock_virtio_transport_common.ko\n./vmw_vsock_virtio_transport.ko\n' | cpio -o -H newc 2>/dev/null | gzip -9 > "$WORK/initramfs.cpio.gz")
+gzip -dc "$NET_FAILOVER" > "$WORK/failover.ko"
+gzip -dc "$NET_STANDBY" > "$WORK/net_failover.ko"
+gzip -dc "$NET_MODULE" > "$WORK/virtio_net.ko"
+gzip -dc "$AF_PACKET" > "$WORK/af_packet.ko"
+(cd "$WORK" && printf './init\n./virtio_blk.ko\n./vsock.ko\n./vmw_vsock_virtio_transport_common.ko\n./vmw_vsock_virtio_transport.ko\n./failover.ko\n./net_failover.ko\n./virtio_net.ko\n./af_packet.ko\n' | cpio -o -H newc 2>/dev/null | gzip -9 > "$WORK/initramfs.cpio.gz")
 
 DISK="$WORK/disk.img"
 truncate -s 1M "$DISK"
@@ -71,6 +80,7 @@ rm -f "$SERIAL"
   -disk "$DISK" \
   -vsock-port 1024 \
   -vsock-cid 3 \
+  -net \
   -serial "$SERIAL" \
   -stop-marker 'PACA-SPIKE-OK' \
   -timeout 15s
@@ -80,9 +90,10 @@ grep -q 'virtio_blk virtio0: \[vda\]' "$SERIAL" || { echo "virtio-blk-pci did no
 grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-READ-OK' "$SERIAL" || { echo "virtio-blk read verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-PCI-VIRTIO-BLK-WRITE-OK' "$SERIAL" || { echo "virtio-blk write verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-PCI-VIRTIO-VSOCK-OK' "$SERIAL" || { echo "virtio-vsock echo verification failed" >&2; exit 1; }
+grep -q 'spike-init: PACA-PCI-VIRTIO-NET-OK' "$SERIAL" || { echo "virtio-net echo verification failed" >&2; exit 1; }
 grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL" || { echo "guest success marker missing" >&2; exit 1; }
 dd if="$DISK" bs=512 skip=1 count=1 status=none | grep -aq 'PACA-GUEST-WRITE-OK' || {
   echo "guest write did not reach the host disk" >&2
   exit 1
 }
-echo "direct-KVM OVMF/PCI/virtio-blk/virtio-vsock boot OK (serial: $SERIAL)"
+echo "direct-KVM OVMF/PCI/virtio-blk/virtio-vsock/virtio-net boot OK (serial: $SERIAL)"

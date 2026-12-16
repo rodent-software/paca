@@ -1,19 +1,23 @@
 //go:build linux && amd64
 
 // Command spikeinit is the tiny PID 1 guest used by the direct-KVM PCI spike.
-// It mounts devtmpfs, loads virtio_blk and virtio-vsock, exercises a block disk
-// and an AF_VSOCK echo to the host, and prints success markers to /dev/kmsg
-// (which Linux's serial console prints) before parking. It is not part of the
-// product initramfs.
+// It mounts devtmpfs, loads virtio_blk, virtio-vsock and virtio-net, exercises
+// a block disk, an AF_VSOCK echo and an AF_PACKET EtherType echo to the host,
+// and prints success markers to /dev/kmsg (which Linux's serial console prints)
+// before parking. It is not part of the product initramfs.
 package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
 
@@ -97,6 +101,10 @@ func main() {
 		"/vsock.ko",
 		"/vmw_vsock_virtio_transport_common.ko",
 		"/vmw_vsock_virtio_transport.ko",
+		"/failover.ko",
+		"/net_failover.ko",
+		"/virtio_net.ko",
+		"/af_packet.ko",
 	} {
 		if !loadModule(path) {
 			park()
@@ -153,6 +161,11 @@ func main() {
 		park()
 	}
 	logf("PACA-PCI-VIRTIO-VSOCK-OK")
+	if err := checkNetEcho(); err != nil {
+		logf("virtio-net: %v", err)
+		park()
+	}
+	logf("PACA-PCI-VIRTIO-NET-OK")
 	logf("PACA-SPIKE-OK")
 	park()
 }
@@ -209,4 +222,78 @@ func checkVsockEcho() error {
 		return fmt.Errorf("echo = %q, want %q", read, payload)
 	}
 	return nil
+}
+
+func htons(v uint16) uint16 {
+	return v<<8 | v>>8
+}
+
+func checkNetEcho() error {
+	if err := waitFor("/sys/class/net/eth0", 5*time.Second); err != nil {
+		return err
+	}
+	rawMAC, err := os.ReadFile("/sys/class/net/eth0/address")
+	if err != nil {
+		return fmt.Errorf("read MAC: %w", err)
+	}
+	wantMAC := "52:54:00:12:34:56"
+	if got := strings.TrimSpace(string(rawMAC)); got != wantMAC {
+		return fmt.Errorf("MAC = %q, want %q", got, wantMAC)
+	}
+	link, err := netlink.LinkByName("eth0")
+	if err != nil {
+		return fmt.Errorf("link by name: %w", err)
+	}
+	if err := netlink.LinkSetUp(link); err != nil {
+		return fmt.Errorf("link up: %w", err)
+	}
+	iface, err := net.InterfaceByName("eth0")
+	if err != nil {
+		return fmt.Errorf("interface by name: %w", err)
+	}
+	if len(iface.HardwareAddr) != 6 {
+		return fmt.Errorf("interface MAC length %d", len(iface.HardwareAddr))
+	}
+	etherType := uint16(0x88b5)
+	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, int(htons(etherType)))
+	if err != nil {
+		return fmt.Errorf("AF_PACKET socket: %w", err)
+	}
+	defer unix.Close(fd)
+	timeout := unix.Timeval{Sec: 10}
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &timeout); err != nil {
+		return fmt.Errorf("SO_RCVTIMEO: %w", err)
+	}
+	if err := unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: htons(etherType), Ifindex: iface.Index}); err != nil {
+		return fmt.Errorf("bind AF_PACKET: %w", err)
+	}
+	hostMAC := [6]byte{0x52, 0x54, 0x00, 0xaa, 0xbb, 0xcc}
+	payload := []byte("PACA-NET-PING\n")
+	frame := make([]byte, 14+len(payload))
+	copy(frame[0:6], hostMAC[:])
+	copy(frame[6:12], iface.HardwareAddr)
+	binary.BigEndian.PutUint16(frame[12:14], etherType)
+	copy(frame[14:], payload)
+	var destAddr [8]byte
+	copy(destAddr[:], hostMAC[:])
+	dest := &unix.SockaddrLinklayer{Protocol: htons(etherType), Ifindex: iface.Index, Halen: 6, Addr: destAddr}
+	if err := unix.Sendto(fd, frame, 0, dest); err != nil {
+		return fmt.Errorf("send frame: %w", err)
+	}
+	buf := make([]byte, 2048)
+	for {
+		n, _, err := unix.Recvfrom(fd, buf, 0)
+		if err != nil {
+			return fmt.Errorf("receive frame: %w", err)
+		}
+		if n < 14 || binary.BigEndian.Uint16(buf[12:14]) != etherType {
+			continue
+		}
+		if !bytes.Equal(buf[6:12], hostMAC[:]) {
+			continue
+		}
+		if bytes.Equal(buf[14:n], []byte("PACA-NET-PONG\n")) {
+			return nil
+		}
+	}
 }

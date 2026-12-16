@@ -20,21 +20,25 @@ drive modern virtio-pci on the direct VMM, and how MSI-X delivery works with
 sh scripts/spike-uefi-direct-kvm.sh
 ```
 
-The script builds `spike/windows-kvm` and `spike/windows-kvm/spikeinit`, makes
-a tiny initramfs with the host's `virtio_blk.ko` plus the three vsock modules,
-creates a 1 MiB raw test disk with known sector markers, and runs a full boot.
-It needs a `linux/amd64` host with `/dev/kvm`, OVMF 4M firmware
+The script builds `spike/windows-kvm` and a static
+`spike/windows-kvm/spikeinit`, makes a tiny initramfs with the host's
+`virtio_blk.ko`, the three vsock modules and the net modules
+(`failover.ko`, `net_failover.ko`, `virtio_net.ko`, `af_packet.ko`), creates a
+1 MiB raw test disk with known sector markers, and runs a full boot. It needs a
+`linux/amd64` host with `/dev/kvm`, OVMF 4M firmware
 (`/usr/share/OVMF/OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd` by default), and the
 built Linux guest assets under `.build/linux-guest` (run
 `scripts/build-linux-initramfs.sh` first if the modules are missing). No QEMU
 binary is used.
 
 The run succeeds when the guest reads sectors 0 and 2, writes a marker to sector
-1, flushes it, loads `vsock.ko` + `vmw_vsock_virtio_transport*.ko`, connects from
-`AF_VSOCK` to host CID 2 port 1024, gets its payload echoed, and reports
-`PACA-SPIKE-OK`; the script also verifies the disk write reached the host. Serial
-output goes to `/tmp/paca-uefi-spike-serial.log` (override with `SERIAL=`). The
-spike flags are `-vsock-port 1024 -vsock-cid 3` (port 0 disables the device).
+1, flushes it, loads the vsock modules, connects from `AF_VSOCK` to host CID 2
+port 1024 and gets its payload echoed, then loads the net modules, brings `eth0`
+up, sends an `AF_PACKET` EtherType `0x88b5` frame and validates the host's
+`PACA-NET-PONG` reply before reporting `PACA-SPIKE-OK`; the script also verifies
+the disk write reached the host. Serial output goes to
+`/tmp/paca-uefi-spike-serial.log` (override with `SERIAL=`). The spike flags are
+`-vsock-port 1024 -vsock-cid 3` (port 0 disables the vsock device) and `-net`.
 
 The spike still accepts `-fwcfg-tree <dir>` to compare against a reference
 QEMU fw_cfg tree, but the default path generates its own ACPI tables/table-loader
@@ -47,13 +51,14 @@ Linux 6.12.120-0-virt, 1 vCPU, 512 MiB RAM.
 ## Result
 
 The native path boots OVMF, loads the Linux EFI-stub kernel/initramfs, sets up
-the PCI root bridge, probes `virtio-blk-pci` and `virtio-vsock-pci`, and
-completes guest disk I/O plus the vsock handshake/echo in about **0.94 s** wall
-time (kernel timestamps below are ~0.18 s from boot):
+the PCI root bridge, probes `virtio-blk-pci`, `virtio-vsock-pci` and
+`virtio-net-pci`, and completes guest disk I/O, the vsock handshake/echo and a
+raw Ethernet round trip in about **0.95 s** wall time (kernel timestamps below
+are ~0.19 s from boot):
 
 ```
-uefi-spike: exits=147898 elapsed=0.942s serial=19882 bytes marker=true
-pflash reads=33402 writes=10847 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0
+uefi-spike: exits=150887 elapsed=0.950s serial=20289 bytes marker=true
+pflash reads=33402 writes=10847 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=2 rx=1 ctrl=0 signals=3 errors=0
 ```
 
 Relevant guest log lines:
@@ -67,10 +72,13 @@ pci 0000:00:04.0: [1af4:1042] type 00 class 0x010000 conventional PCI endpoint
 pci 0000:00:04.0: BAR 4 [mem 0x80008000-0x8000ffff]
 pci 0000:00:05.0: [1af4:1053] type 00 class 0x0c0000 conventional PCI endpoint
 pci 0000:00:05.0: BAR 4 [mem 0x80000000-0x80007fff]
+pci 0000:00:06.0: [1af4:1041] type 00 class 0x020000 conventional PCI endpoint
+pci 0000:00:06.0: BAR 4 [mem 0x80000000-0x80007fff]
 virtio_blk virtio0: [vda] 2048 512-byte logical blocks (1.05 MB/1.00 MiB)
 spike-init: PACA-PCI-VIRTIO-BLK-READ-OK
 spike-init: PACA-PCI-VIRTIO-BLK-WRITE-OK
 spike-init: PACA-PCI-VIRTIO-VSOCK-OK
+spike-init: PACA-PCI-VIRTIO-NET-OK
 spike-init: PACA-SPIKE-OK
 ```
 
@@ -152,6 +160,15 @@ tracing OVMF and comparing against a QEMU q35 reference run:
      signalled via the queue's MSI-X vector. TX descriptors are completed on
      every notify. Event buffers are accepted but no transport events are
      generated; credits/close handling are minimal for this echo proof.
+   - `virtio-net-pci` (`1af4:1041`): three queues (RX, TX, control), device
+     config with MAC `52:54:00:12:34:56`, link-up status and MTU 1500. Feature
+     word 0 advertises `MAC`, `MRG_RXBUF`, `STATUS` and `CTRL_VQ`; word 1
+     advertises `VIRTIO_F_VERSION_1`. The driver uses a 12-byte
+     `virtio_net_hdr` when `MRG_RXBUF` is negotiated (10 bytes otherwise), with
+     `num_buffers=1` on receive. TX Ethernet frames with EtherType `0x88b5` get
+     a `PACA-NET-PONG` reply from host MAC `52:54:00:aa:bb:cc`; control
+     commands are acknowledged with `VIRTIO_NET_OK` and completed. No checksum,
+     GSO, MQ, VLAN or filter features are advertised.
 7. **ACPI PM timer and RTC.**
    - PM timer at `0x608` (3.579545 MHz) so OVMF timers/delays terminate.
    - MC146818 CMOS/RTC at `0x70`/`0x71` with valid BCD time, status B `0x02`,
@@ -183,26 +200,36 @@ tracing OVMF and comparing against a QEMU q35 reference run:
 - Linux's vsock driver needs the three vsock modules loaded in dependency order
   (`vsock`, `vmw_vsock_virtio_transport_common`, `vmw_vsock_virtio_transport`)
   and binds the PCI device solely by ID `1af4:1053`; the QEMU-compatible
-  `_PRT`/INTx path is still absent, so MSI-X is doing the work for both
-  virtio-pci devices (the proof run reports 6 MSI-X signals and 0 errors). The
-  guest logs a missing-GSI warning for INT A during enable, but MSI-X
-  completions arrive. This proves the agent transport no longer needs
+  `_PRT`/INTx path is still absent, so MSI-X is doing the work for all
+  virtio-pci devices (the proof run reports 6 vsock + 3 net MSI-X signals and 0
+  errors). The guest logs a missing-GSI warning for INT A during enable, but
+  MSI-X completions arrive. This proves the agent transport no longer needs
   `/dev/vhost-vsock` once the production vsock state machine is ported to PCI.
+- Linux's `virtio_net` module depends on `net_failover`/`failover` and needs
+  `af_packet` for the raw Ethernet proof. With `STANDBY` and `CTRL_RX` not
+  advertised, the driver binds `eth0`, uses the configured MAC, and sends no
+  control commands (the control queue is implemented and tested, but idle).
+  `MRG_RXBUF` makes the driver use the 12-byte receive header; the proof
+  confirms both TX and RX MSI-X completions work on this device.
 - Current limitations of this spike stage:
-  - one vCPU, one virtio-blk-pci and one virtio-vsock-pci device, 32-bit
+  - one vCPU, one virtio-blk-pci, one virtio-vsock-pci and one virtio-net-pci
+    device, 32-bit
     non-prefetchable BAR4;
   - synchronous queue processing, no indirect descriptors/event-index,
     no multi-queue or admin queue;
   - minimal DSDT without `_PRT`, hotplug, TPM or Windows-specific AML devices;
   - vsock is an echo listener with minimal credit/close handling, not the full
     Paca agent protocol, and no listener retry/error/reset state machine;
+  - net is a fixed EtherType `0x88b5` PONG responder with no gVisor netstack
+    bridge, offloads, MQ, VLAN/filter control commands or IPv4/IPv6 stack;
   - pflash variable writes are in-memory only (no `nvram` persistence);
-  - no `virtio-net-pci`, Windows drivers, overlay/VHDX handling, TPM or Secure
-    Boot.
+  - no Windows drivers (`viostor`/`viosock`/`NetKVM`), overlay/VHDX handling,
+    TPM or Secure Boot.
 - Next stages from issue #158:
-  - validate Windows boot with `viostor` against this virtio-blk-pci device and
-    the Windows agent over `viosock`;
-  - add `virtio-net-pci` bridged to the existing gVisor netstack;
+  - validate Windows boot with `viostor` against this virtio-blk-pci device, the
+    Windows agent over `viosock`, and `NetKVM` against virtio-net-pci;
+  - bridge virtio-net-pci frames to the existing gVisor netstack (replacing or
+    complementing the guest `paca-net` vsock framing path);
   - add in-process raw/VHDX overlay and commit without `qemu-img`, and save
     EFI variables;
   - TPM TIS/CRB against `swtpm` and Secure Boot/SMM validation;
