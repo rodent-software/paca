@@ -1,11 +1,15 @@
 ---
 title: "9p: use 256 KiB messages and trim large-I/O copies"
-state: open
+state: merged
 author: keenan
 base: main
 head: cb0e6b0a01e38b9ae8d6e736d7e1a92c320a8bb7
 head_ref: 9p-large-writes
 created: 2026-12-16T16:31:01Z
+merged_base: da2a2cbe1cff454139dc70279fe383bebf77e651
+merged_head: cb0e6b0a01e38b9ae8d6e736d7e1a92c320a8bb7
+merged_by: keenan
+merged_at: 2026-12-16T16:33:19Z
 ---
 Stacks on #152. Continues #135.
 
