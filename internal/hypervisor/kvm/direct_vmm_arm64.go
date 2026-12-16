@@ -85,7 +85,7 @@ type kvmDeviceAttr struct {
 type arm64VMMRuntime struct {
 	sink   *serialSink
 	blkdev *virtioBlockDevice
-	fsdevs []*virtioFSDevice
+	p9devs []*virtio9PDevice
 	vsock  *vsockDevice
 	uart   *pl011Device
 	vcpus  []*vcpuState
@@ -99,7 +99,7 @@ type arm64VMMRuntime struct {
 	guestExitErr    string
 }
 
-func appendDeviceBootArgs(cmdline string, _ []fsConfig, _ uint64, _ uint32) string {
+func appendDeviceBootArgs(cmdline string, _ []p9Config, _ uint64, _ uint32) string {
 	return cmdline
 }
 
@@ -143,9 +143,9 @@ func (s *arm64VMMRuntime) handleExit(run []byte, reason uint32) (exitReason, exi
 		if s.blkdev != nil && s.blkdev.inRange(addr, uint64(length)) {
 			s.blkdev.handleMMIO(addr-s.blkdev.base, data[:length], write)
 		} else if matched := func() bool {
-			for _, fsdev := range s.fsdevs {
-				if fsdev.inRange(addr, uint64(length)) {
-					fsdev.handleMMIO(addr-fsdev.base, data[:length], write)
+			for _, dev := range s.p9devs {
+				if dev.inRange(addr, uint64(length)) {
+					dev.handleMMIO(addr-dev.base, data[:length], write)
 					return true
 				}
 			}
@@ -360,22 +360,8 @@ func runBareKVM(cfg bootConfig) (bootResult, error) {
 		}
 	}
 
-	var mem []byte
-	memFD := -1
-	if len(cfg.FSConfigs) > 0 {
-		memFD, err = unix.MemfdCreate("paca-guest", unix.MFD_CLOEXEC)
-		if err != nil {
-			return result, fmt.Errorf("memfd guest RAM: %w", err)
-		}
-		defer unix.Close(memFD)
-		if err := unix.Ftruncate(memFD, int64(cfg.MemoryBytes)); err != nil {
-			return result, fmt.Errorf("size memfd guest RAM: %w", err)
-		}
-		mem, err = unix.Mmap(memFD, 0, int(cfg.MemoryBytes), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
-	} else {
-		mem, err = unix.Mmap(-1, 0, int(cfg.MemoryBytes), unix.PROT_READ|unix.PROT_WRITE,
-			unix.MAP_PRIVATE|unix.MAP_ANONYMOUS|unix.MAP_NORESERVE)
-	}
+	mem, err := unix.Mmap(-1, 0, int(cfg.MemoryBytes), unix.PROT_READ|unix.PROT_WRITE,
+		unix.MAP_PRIVATE|unix.MAP_ANONYMOUS|unix.MAP_NORESERVE)
 	if err != nil {
 		return result, fmt.Errorf("mmap guest RAM: %w", err)
 	}
@@ -422,12 +408,12 @@ func runBareKVM(cfg bootConfig) (bootResult, error) {
 		}
 		virtio = append(virtio, arm64VirtioNode{Base: base, IRQ: irq})
 	}
-	for i := range cfg.FSConfigs {
-		base := cfg.FSConfigs[i].Base
+	for i := range cfg.P9Configs {
+		base := cfg.P9Configs[i].Base
 		if base == 0 {
 			base = directFSBase + uint64(i)*0x1000
 		}
-		irq := cfg.FSConfigs[i].IRQ
+		irq := cfg.P9Configs[i].IRQ
 		if irq == 0 {
 			irq = directFSIRQBase + uint32(i)
 		}
@@ -436,11 +422,11 @@ func runBareKVM(cfg bootConfig) (bootResult, error) {
 	if cfg.DiskPath != "" {
 		base := cfg.DiskBase
 		if base == 0 {
-			base = directFSBase + uint64(len(cfg.FSConfigs))*0x1000
+			base = directFSBase + uint64(len(cfg.P9Configs))*0x1000
 		}
 		irq := cfg.DiskIRQ
 		if irq == 0 {
-			irq = directFSIRQBase + uint32(len(cfg.FSConfigs))
+			irq = directFSIRQBase + uint32(len(cfg.P9Configs))
 		}
 		virtio = append(virtio, arm64VirtioNode{Base: base, IRQ: irq})
 	}
@@ -530,11 +516,11 @@ func runBareKVM(cfg bootConfig) (bootResult, error) {
 		}
 		diskBase := cfg.DiskBase
 		if diskBase == 0 {
-			diskBase = directFSBase + uint64(len(cfg.FSConfigs))*0x1000
+			diskBase = directFSBase + uint64(len(cfg.P9Configs))*0x1000
 		}
 		diskIRQ := cfg.DiskIRQ
 		if diskIRQ == 0 {
-			diskIRQ = directFSIRQBase + uint32(len(cfg.FSConfigs))
+			diskIRQ = directFSIRQBase + uint32(len(cfg.P9Configs))
 		}
 		blkdev, err = newVirtioBlockDevice(mem, arm64RAMBase, file, int(vm), diskBase, diskIRQ, cfg.DiskReadOnly)
 		if err != nil {
@@ -543,26 +529,23 @@ func runBareKVM(cfg bootConfig) (bootResult, error) {
 		}
 		defer blkdev.Close()
 	}
-	var fsdevs []*virtioFSDevice
-	for i := range cfg.FSConfigs {
-		fsCfg := cfg.FSConfigs[i]
-		if fsCfg.SocketPath == "" {
-			return result, fmt.Errorf("virtio-fs share %q has no socket path", fsCfg.Tag)
-		}
-		base := fsCfg.Base
+	var p9devs []*virtio9PDevice
+	for i := range cfg.P9Configs {
+		p9Cfg := cfg.P9Configs[i]
+		base := p9Cfg.Base
 		if base == 0 {
 			base = directFSBase + uint64(i)*0x1000
 		}
-		irq := fsCfg.IRQ
+		irq := p9Cfg.IRQ
 		if irq == 0 {
 			irq = directFSIRQBase + uint32(i)
 		}
-		fsdev, err := newVirtioFSDevice(mem, arm64RAMBase, memFD, int(vm), base, irq, fsCfg.Tag, fsCfg.SocketPath)
+		dev, err := newVirtio9PDevice(mem, arm64RAMBase, int(vm), base, irq, p9Cfg.Tag, p9Cfg.SharedDir, p9Cfg.ReadOnly)
 		if err != nil {
 			return result, err
 		}
-		fsdevs = append(fsdevs, fsdev)
-		defer func(d *virtioFSDevice) { _ = d.Close() }(fsdev)
+		p9devs = append(p9devs, dev)
+		defer func(d *virtio9PDevice) { _ = d.Close() }(dev)
 	}
 
 	runSize, err := ioctl(uintptr(kvm), kvmGetVcpuMmapSize, 0)
@@ -627,7 +610,7 @@ func runBareKVM(cfg bootConfig) (bootResult, error) {
 	vmm := &arm64VMMRuntime{
 		sink:   sink,
 		blkdev: blkdev,
-		fsdevs: fsdevs,
+		p9devs: p9devs,
 		vsock:  vsock,
 		uart:   uart,
 		vcpus:  vcpus,

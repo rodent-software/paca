@@ -3,8 +3,8 @@
 package runtime
 
 // This file is the Linux-guest path shared by the KVM and VZ backends. The
-// rootfs image, initramfs, overlay and agent protocol are identical; only the
-// hypervisor constructor and the guest-network transport differ.
+// rootfs image, initramfs, overlay and agent protocol are identical; the
+// hypervisor constructor, share transport and guest-network transport differ.
 
 import (
 	"context"
@@ -354,7 +354,7 @@ func linuxCmdline(overlay, scratch bool, network string) string {
 		" paca.scratch=" + scratchValue + " paca.net=" + netValue +
 		" paca.net_port=" + strconv.Itoa(guestNetworkPort) +
 		" paca.net_ip=" + guestNetworkIP + "/24 paca.net_gateway=" + guestGatewayIP +
-		" paca.net_dns=" + guestDNS
+		" paca.net_dns=" + guestDNS + " paca.share_transport=" + linuxShareTransport()
 }
 
 func stringPtr(value string) *string { return &value }
@@ -512,17 +512,27 @@ func copyImageMetadata(source, destination string) error {
 
 // mountLinuxShares mounts each non-root share with a fresh agent connection:
 // the Paca agent protocol serves one command per connection.
-func mountLinuxShares(ctx context.Context, machine hypervisor.Machine, port uint32, shares []run.Share) error {
+func mountLinuxShares(ctx context.Context, machine hypervisor.Machine, port uint32, shares []run.Share, transport string) error {
 	for _, share := range stateSharesWithoutRoot(shares) {
 		if share.MountPoint == "" {
 			continue
 		}
-		options := ""
-		if share.ReadOnly {
-			options = "-o ro"
+		var script string
+		if transport == "9p" {
+			options := "trans=virtio,version=9p2000.L,msize=65536"
+			if share.ReadOnly {
+				options += ",ro"
+			}
+			script = fmt.Sprintf(`/bin/mkdir -p %s && /bin/mount -t 9p -o %s %s %s`,
+				shellQuote(share.MountPoint), options, shellQuote(share.Tag), shellQuote(share.MountPoint))
+		} else {
+			options := ""
+			if share.ReadOnly {
+				options = "-o ro"
+			}
+			script = fmt.Sprintf(`/bin/mkdir -p %s && /bin/mount -t virtiofs %s %s %s`,
+				shellQuote(share.MountPoint), options, shellQuote(share.Tag), shellQuote(share.MountPoint))
 		}
-		script := fmt.Sprintf(`/bin/mkdir -p %s && /bin/mount -t virtiofs %s %s %s`,
-			shellQuote(share.MountPoint), options, shellQuote(share.Tag), shellQuote(share.MountPoint))
 		agent, err := connectAgent(ctx, machine, port)
 		if err != nil {
 			return fmt.Errorf("mount share %s: %w", share.Tag, err)

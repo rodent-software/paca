@@ -49,4 +49,11 @@ if [ -x "$home/bin/cloud-hypervisor" ]; then
 else
 	echo "amd64 and arm64 use the built-in direct KVM VMM; no cloud-hypervisor needed"
 fi
-echo "virtiofsd is expected from the host package (for example /usr/libexec/virtiofsd)"
+case "$(uname -m)" in
+x86_64 | aarch64 | arm64)
+	echo "amd64 and arm64 serve shares in-process over virtio-9p; no virtiofsd needed"
+	;;
+*)
+	echo "the Cloud Hypervisor fallback expects virtiofsd (for example /usr/libexec/virtiofsd)"
+	;;
+esac

@@ -185,7 +185,7 @@ func (d *virtioBlockDevice) handleRegisterLocked(offset uint64, data []byte, wri
 			}
 		case 0x034:
 			if d.queueSel == 0 {
-				value = virtioFSQueueMax
+				value = virtioQueueMax
 			}
 		case 0x044:
 			if d.queueSel == 0 && d.queue.ready {
@@ -240,7 +240,7 @@ func (d *virtioBlockDevice) handleRegisterLocked(offset uint64, data []byte, wri
 		d.queueSel = value
 	case 0x038:
 		if d.queueSel == 0 {
-			if value == 0 || value > virtioFSQueueMax || value&(value-1) != 0 {
+			if value == 0 || value > virtioQueueMax || value&(value-1) != 0 {
 				return
 			}
 			d.queue.num = uint16(value)

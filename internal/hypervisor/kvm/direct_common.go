@@ -101,8 +101,8 @@ type bootConfig struct {
 	VsockBase    uint64
 	VsockIRQ     uint32
 
-	// Optional virtio-fs shares served by virtiofsd over vhost-user.
-	FSConfigs []fsConfig
+	// Optional virtio-9p shares served by the in-process 9P server.
+	P9Configs []p9Config
 	// Optional raw virtio-blk disk.
 	DiskPath     string
 	DiskReadOnly bool

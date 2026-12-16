@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the product Linux initramfs. The base image contains paca-init, the
-# Linux agent, and the vsock/virtio-fs/overlay modules. The network image adds
+# Linux agent, and the vsock/virtio-fs/virtio-9p/overlay modules. The network image adds
 # paca-net and the TAP module; `paca run --network nat` selects it. Neither
 # image contains busybox or a shell; the rootfs provides /bin/sh after chroot.
 set -eu
@@ -35,7 +35,7 @@ fi
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
 	-o "$out/paca-net" "$root/cmd/paca-net"
 
-base_modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 crc32c_generic libcrc32c mbcache jbd2 ext4 virtio_blk"
+base_modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport fuse virtiofs overlay crc16 crc32c_generic libcrc32c mbcache jbd2 ext4 virtio_blk netfs 9pnet 9p 9pnet_virtio"
 # arm64 VZ exposes virtio over mmio; x86_64 VZ uses virtio-pci, which the
 # Alpine virt kernel builds in. The module manifest only lists loadable modules,
 # so only arm64 needs the extra module.
@@ -48,9 +48,10 @@ amd64) ;;
 	;;
 esac
 # Linux guests on Windows hypervisors boot through HCS and mount the rootfs
-# from a Plan9 share over AF_VSOCK; KVM and VZ keep the virtio transports.
+# from a Plan9 share over AF_VSOCK. Direct KVM uses virtio-9p; VZ keeps
+# virtio-fs.
 if [ "$arch" = amd64 ]; then
-	base_modules="$base_modules hv_sock netfs 9pnet 9pnet_fd 9p"
+	base_modules="$base_modules hv_sock 9pnet_fd"
 fi
 
 add_modules() {

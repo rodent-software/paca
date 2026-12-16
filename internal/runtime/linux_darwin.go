@@ -252,7 +252,7 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 	if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 		return err
 	}
-	if err := mountLinuxShares(ctx, machine, state.AgentPort, state.Shares); err != nil {
+	if err := mountLinuxShares(ctx, machine, state.AgentPort, state.Shares, linuxShareTransport()); err != nil {
 		return err
 	}
 	forwarders, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, nil)

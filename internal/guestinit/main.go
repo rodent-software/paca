@@ -1,8 +1,9 @@
 //go:build linux
 
 // Command paca-init is the product guest init. It runs as PID 1 from Paca's
-// initramfs, loads the virtio-vsock and virtio-fs modules, mounts the shared
-// Paca rootfs, chroots into it, and execs the rootfs's paca-agent.
+// initramfs, loads the virtio-vsock and share modules, mounts the shared Paca
+// rootfs over virtio-fs or virtio-9p, chroots into it, and execs the rootfs's
+// paca-agent.
 package guestinit
 
 import (
@@ -238,6 +239,9 @@ func mountShare(tag string, readOnly, requireEnv bool) (string, error) {
 	if port := cmdlineInt("paca.share_port", 0); port > 0 {
 		return mountPlan9Share(tag, port, readOnly, requireEnv)
 	}
+	if cmdlineString("paca.share_transport", "virtiofs") == "9p" {
+		return mountVirtio9PShare(tag, readOnly, requireEnv)
+	}
 	flags := uintptr(0)
 	if readOnly {
 		flags = unix.MS_RDONLY
@@ -245,6 +249,34 @@ func mountShare(tag string, readOnly, requireEnv bool) (string, error) {
 	var last error
 	for i := 0; i < 50; i++ {
 		last = unix.Mount(tag, shareMount, "virtiofs", flags, "")
+		if last == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if last != nil {
+		return "", last
+	}
+	if requireEnv {
+		if err := requireFileInRoot(shareMount, "usr/bin/env"); err != nil {
+			return "", fmt.Errorf("%s has no usable /usr/bin/env: %w", shareMount, err)
+		}
+	}
+	return shareMount, nil
+}
+
+// mountVirtio9PShare mounts a virtio-9p share whose mount tag is the device's
+// configured tag. The kernel virtio transport matches the mount source against
+// the device tag; no fd or vsock connection is needed.
+func mountVirtio9PShare(tag string, readOnly, requireEnv bool) (string, error) {
+	flags := uintptr(0)
+	if readOnly {
+		flags = unix.MS_RDONLY
+	}
+	options := "trans=virtio,version=9p2000.L,msize=65536"
+	var last error
+	for i := 0; i < 50; i++ {
+		last = unix.Mount(tag, shareMount, "9p", flags, options)
 		if last == nil {
 			break
 		}
