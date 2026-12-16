@@ -1,6 +1,6 @@
 ---
 title: "Support GitHub/GitLab-style forges as remote artifact stores"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T16:50:21Z
 ---

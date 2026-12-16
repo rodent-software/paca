@@ -1,6 +1,6 @@
 ---
 title: "gitlfs: add HTTP Batch API transport for hosted forges"
-state: open
+state: merged
 author: keenan
 base: main
 head: cd8487b995b615e8569c40bdcb132f2a65cbfb93
@@ -8,6 +8,10 @@ head_ref: remote-http-lfs
 closes:
   - 01M9ZW65QEWC1KR84914SRDBJ1
 created: 2026-12-16T16:53:14Z
+merged_base: 013edc35f880f7e64c2b21d2c50f635d76ff0d74
+merged_head: cd8487b995b615e8569c40bdcb132f2a65cbfb93
+merged_by: keenan
+merged_at: 2026-12-16T16:59:53Z
 ---
 ## Summary
 
