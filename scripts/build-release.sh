@@ -4,8 +4,9 @@
 #   scripts/build-release.sh 0.1.0
 #   VERSION=0.1.0 OUT=dist scripts/build-release.sh
 #
-# The host binary embeds the four guest agents, so they are built first into
-# internal/agentbin/bin, where //go:embed finds them. Every binary is built with
+# The host binary embeds the guest agents and Linux init, so they are built
+# first into internal/agentbin/bin, where //go:embed finds them. Every binary is
+# built with
 # -trimpath and an empty build id, and the host carries the release version, so
 # the same tag rebuilds byte for byte.
 #
@@ -15,6 +16,11 @@
 # Darwin, which is what the release workflow's macOS job is for. It builds both
 # arm64 and amd64 and ad-hoc signs each with the entitlements
 # Virtualization.framework requires.
+#
+# On Linux it also builds the Windows host binary and packages it with the
+# Windows guest agent and PowerShell scripts as paca-windows-amd64.zip. The
+# macOS job skips that package so the two release jobs do not publish the same
+# asset.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -37,9 +43,11 @@ if [ "${KEEP_DIST:-0}" != 1 ]; then
 fi
 mkdir -p "$out" internal/agentbin/bin
 
+agent_ldflags="-s -w -buildid= -X rodent.software/paca/internal/agentcmd.version=$version"
+
 build_agent() { # os arch name
 	CGO_ENABLED=0 GOOS=$1 GOARCH=$2 \
-		go build -trimpath -ldflags '-s -w -buildid=' \
+		go build -trimpath -ldflags "$agent_ldflags" \
 		-o "internal/agentbin/bin/$3" ./cmd/paca-agent
 }
 
@@ -62,6 +70,18 @@ Linux)
 			go build -trimpath -tags paca_embedded_agents -ldflags "$host_ldflags" \
 			-o "$out/paca-linux-$arch" ./cmd/paca
 	done
+	windows_tmp=$(mktemp -d)
+	trap 'rm -rf "$windows_tmp"' 0
+	echo "building paca-windows-amd64.zip"
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+		go build -trimpath -tags paca_embedded_agents -ldflags "$host_ldflags" \
+		-o "$windows_tmp/paca.exe" ./cmd/paca
+	go run ./scripts/windows-package \
+		-version "$version" \
+		-paca "$windows_tmp/paca.exe" \
+		-agent internal/agentbin/bin/paca-agent-windows-amd64.exe \
+		-packaging packaging \
+		-out "$out/paca-windows-amd64.zip"
 	;;
 Darwin)
 	for arch in arm64 amd64; do

@@ -213,7 +213,7 @@ detect() {
 		;;
 	Linux) ;;
 	*)
-		die "unsupported operating system '$(uname -s)'; this script installs Paca on Linux and macOS"
+		die "unsupported operating system '$(uname -s)'; this script installs Paca on Linux and macOS (on Windows use install.ps1)"
 		;;
 	esac
 	if [ ! -r "$OS_RELEASE" ]; then
