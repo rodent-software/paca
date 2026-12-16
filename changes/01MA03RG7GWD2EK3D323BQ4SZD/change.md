@@ -2,7 +2,7 @@
 title: "spike: add in-process CoW disk overlay and commit"
 state: open
 author: keenan
-base: issue/158-virtio-net-netstack
+base: main
 head: ab443146d5713079006567191fb770621207b9e7
 head_ref: issue/158-disk-overlay
 created: 2026-12-16T19:02:42Z
