@@ -1,11 +1,15 @@
 ---
 title: "cli: consolidate session commands and flag parsing"
-state: open
+state: merged
 author: keenan
 base: main
 head: 26eb9716a1b423371108fd4c712837e8514ccb41
 head_ref: cli-consolidation
 created: 2026-12-16T04:43:43Z
+merged_base: 35aa59c2d6634464b7b8e0b21bb5672fdffc7501
+merged_head: 26eb9716a1b423371108fd4c712837e8514ccb41
+merged_by: keenan
+merged_at: 2026-12-16T16:13:02Z
 ---
 Stacks on #148.
 
