@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,5 +74,25 @@ func TestHostTar(t *testing.T) {
 func TestGuestEnvironmentHasPath(t *testing.T) {
 	if env := guestEnvironment(); !strings.Contains(env["PATH"], "/bin") {
 		t.Fatalf("env = %v", env)
+	}
+}
+
+func TestCreateRejectsWindowsGuestBeforeBoot(t *testing.T) {
+	homeDir := t.TempDir()
+	imageDir := home.ImageDir(homeDir, "win")
+	if err := os.MkdirAll(imageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "config.json"), []byte(`{"version":1,"os":"windows","arch":"amd64","boot":"disk","diskFormat":"raw","cpuCount":2,"memorySize":2147483648}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(homeDir, "win", CreateOptions{Name: "job"}); err == nil || !strings.Contains(err.Error(), "not supported on Linux") {
+		t.Fatalf("Create = %v", err)
+	}
+	if _, err := Run(context.Background(), homeDir, "win", RunOptions{}, []string{"cmd.exe", "/c", "ver"}); err == nil || !strings.Contains(err.Error(), "not supported on Linux") {
+		t.Fatalf("Run = %v", err)
+	}
+	if _, err := os.Stat(home.RunDir(homeDir, "job")); !os.IsNotExist(err) {
+		t.Fatalf("rejected Windows run left a run directory: %v", err)
 	}
 }

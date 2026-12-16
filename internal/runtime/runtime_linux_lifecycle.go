@@ -22,11 +22,6 @@ import (
 
 // Create prepares a run directory, starts its VM host and waits for the agent.
 func Create(homeDir, imageName string, options CreateOptions) (run.State, error) {
-	if imageName != "" {
-		if img, err := image.Load(home.ImageDir(homeDir, imageName)); err == nil && img.Config.OS == "windows" {
-			return createKVMWindows(homeDir, imageName, options)
-		}
-	}
 	if options.Network == "" {
 		options.Network = "none"
 	}
@@ -166,9 +161,6 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	img, err := image.Load(runDir)
 	if err != nil {
 		return err
-	}
-	if img.Config.OS == "windows" {
-		return daemonKVMWindows(runDir, state, img, bootTimeout)
 	}
 	cpu := img.Config.CPUCount
 	if state.CPUCount != nil && *state.CPUCount > 0 {
@@ -399,13 +391,7 @@ func Copy(homeDir, source, destination string, timeout time.Duration) error {
 		return errors.New("copy needs one host path and one <run>:<guest-path>")
 	}
 	if sourceGuest {
-		if windowsKVMGuestRun(homeDir, sourceRun) {
-			return copyOutWindowsGuest(homeDir, sourceRun, sourcePath, destination, timeout)
-		}
 		return copyOutLinuxGuest(homeDir, sourceRun, sourcePath, destination, timeout)
-	}
-	if windowsKVMGuestRun(homeDir, destRun) {
-		return copyInWindowsGuest(homeDir, destRun, destPath, source, timeout)
 	}
 	return copyInLinuxGuest(homeDir, destRun, destPath, source, timeout)
 }

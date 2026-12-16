@@ -21,7 +21,7 @@ The spike itself remains deliberately small and x86_64-only; it also grew the
 minimal MP table used for x86 SMP. The production implementation adds multiple
 shares, the `hypervisor.Machine` / `GuestNetworkAcceptor` lifecycle, and an
 arm64 backend using a generated flattened device tree, GICv3, PSCI and a PL011
-console. It still has no ACPI/PCI; the follow-up Windows/UEFI spike is documented in [direct-kvm-windows.md](direct-kvm-windows.md).
+console. It still has no ACPI/PCI; Windows guests on Linux are not supported.
 
 ## What the spike implements
 
@@ -303,10 +303,7 @@ until that run is done.
    handling, larger 256 KiB 9P messages, 9P xattrs, ring/device helper tests,
    and start/stop/close fault-injection coverage are in place.
 4. Decide whether snapshots/vTPM/UEFI are in scope for Linux guests; the
-   removed Cloud Hypervisor fallback is no longer an option for them. Windows
-   amd64 disk guests on Linux KVM use a host-provided QEMU compatibility
-   backend (see [windows.md](../windows.md#windows-guests-on-linux-kvm-amd64));
-   the direct VMM remains Linux-rootfs only.
+   removed Cloud Hypervisor fallback is no longer an option for them.
 
 ## virtio-9p migration (current)
 

@@ -24,7 +24,7 @@ network over virtio-vsock both work; `none` remains the default.
 | Host TAP + NAT | No. Requires `CAP_NET_ADMIN`; `TUNSETIFF` is EPERM here and the user-namespace route is blocked. |
 | `passt` vhost-user | No as a default. It is rootless in principle and CH supports vhost-user-net, but passt's own sandbox needs unprivileged namespaces; a locally extracted passt failed with `Failed to detach isolating namespaces`. It is also GPL-2.0+ and one more binary. |
 | `slirp4netns` + a TAP fd | No. Also needs user namespaces and a TAP plumbing path. |
-| QEMU user-mode networking | It works rootless (`-netdev user`: DHCP, DNS, NAT, port forwards), but it forces booting QEMU. Measured Alpine boot was 764 ms p50 / 857 ms p95 vs CH at 354 / 381 ms, so it misses the Linux budget. QEMU is GPL-2.0 and remains the compatibility fallback, not the primary engine. |
+| QEMU user-mode networking | It works rootless (`-netdev user`: DHCP, DNS, NAT, port forwards), but it forces booting QEMU. Measured Alpine boot was 764 ms p50 / 857 ms p95 vs CH at 354 / 381 ms, so it misses the Linux budget. QEMU is GPL-2.0 and was only a historical compatibility comparison, never the production engine. |
 | Port forwarding over the agent/vsock | Yes, as the first step. No external tools; exposes guest loopback services only. |
 | Full user-mode network over virtio-vsock | Yes, recommended. No host privileges and no external daemon; the network stack lives in Paca and the guest forwarder is an initramfs asset. |
 

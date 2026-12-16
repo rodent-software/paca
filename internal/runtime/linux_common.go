@@ -242,6 +242,9 @@ func ensureLinuxImage(homeDir, target string, options RunOptions) (image.Image, 
 }
 
 func validateLinuxGuest(img image.Image) error {
+	if img.Config.OS == "windows" && runtime.GOOS == "linux" {
+		return fmt.Errorf("image %s is windows/%s; Windows guests are not supported on Linux hosts (use Windows Hyper-V/HCS or macOS VZ)", img.Name, img.Config.Arch)
+	}
 	if img.Config.OS == "darwin" {
 		if runtime.GOOS == "darwin" {
 			return fmt.Errorf("%s is a macOS disk image; use `paca create`/`paca exec` for macOS guests", img.Name)

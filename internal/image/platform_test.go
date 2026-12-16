@@ -31,13 +31,9 @@ func TestValidateGuestPlatformMatrix(t *testing.T) {
 		{"windows arm64 vhdx on Windows HCS", Config{OS: "windows", Arch: "arm64", Boot: "disk", DiskFormat: "vhdx"}, "windows", "amd64", "hcs", "amd64 only"},
 		{"windows raw on Windows HCS", windowsRawAmd64, "windows", "amd64", "hcs", "require vhdx"},
 		{"windows vhdx on Windows VZ", windowsVHDXAmd64, "windows", "amd64", "vz", "not supported"},
-		{"windows vhdx on Linux KVM", windowsVHDXAmd64, "linux", "amd64", "kvm", ""},
-		{"windows raw on Linux KVM", windowsRawAmd64, "linux", "amd64", "kvm", ""},
-		{"windows raw on linux/arm64 KVM", windowsRawAmd64, "linux", "arm64", "kvm", "linux/amd64"},
-		{"windows arm64 on Linux KVM", Config{OS: "windows", Arch: "arm64", Boot: "disk", DiskFormat: "raw"}, "linux", "amd64", "kvm", "windows/amd64"},
-		{"windows qcow2 on Linux KVM", Config{OS: "windows", Arch: "amd64", Boot: "disk", DiskFormat: "qcow2"}, "linux", "amd64", "kvm", "raw or vhdx"},
-		{"windows vhdx on Linux HCS", windowsVHDXAmd64, "linux", "amd64", "hcs", "not supported"},
-		{"windows amd64 vTPM+vhdx on Linux KVM", Config{OS: "windows", Arch: "amd64", Boot: "disk", DiskFormat: "vhdx", VTPM: true}, "linux", "amd64", "kvm", ""},
+		{"windows vhdx on Linux KVM", windowsVHDXAmd64, "linux", "amd64", "kvm", "not supported on Linux"},
+		{"windows raw on Linux KVM", windowsRawAmd64, "linux", "amd64", "kvm", "not supported on Linux"},
+		{"windows raw on Linux arm64 KVM", windowsRawAmd64, "linux", "arm64", "kvm", "not supported on Linux"},
 		{"darwin arm64 raw on Apple silicon VZ", Config{OS: "darwin", Arch: "arm64", Boot: "disk", DiskFormat: "raw"}, "darwin", "arm64", "vz", ""},
 		{"darwin arm64 raw on Intel VZ", Config{OS: "darwin", Arch: "arm64", Boot: "disk", DiskFormat: "raw"}, "darwin", "amd64", "vz", "Apple silicon"},
 		{"darwin vTPM on VZ", Config{OS: "darwin", Arch: "arm64", Boot: "disk", DiskFormat: "raw", VTPM: true}, "darwin", "arm64", "vz", "vTPM"},
@@ -75,9 +71,9 @@ func TestWindowsRawDiskArtifactStaysPortable(t *testing.T) {
 		t.Fatalf("vhdx driver = %q", got)
 	}
 	if got := Driver(Config{OS: "windows", Arch: "arm64", DiskFormat: "raw"}); got != "vz" {
-		t.Fatalf("raw windows/arm64 driver = %q", got)
+		t.Fatalf("raw windows driver = %q", got)
 	}
-	if got := Driver(Config{OS: "windows", Arch: "amd64", DiskFormat: "raw"}); got != "kvm" {
-		t.Fatalf("raw windows/amd64 driver = %q", got)
+	if got := Driver(Config{OS: "windows", Arch: "amd64", DiskFormat: "raw"}); got != "unsupported" {
+		t.Fatalf("unsupported raw windows driver = %q", got)
 	}
 }

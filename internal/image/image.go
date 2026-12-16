@@ -190,20 +190,19 @@ type Summary struct {
 	Manifest       *artifact.Manifest `json:"manifest,omitempty"`
 }
 
-// Driver returns the hypervisor driver name for this guest artifact. The
-// driver is a property of the guest payload (Windows VHDX is Hyper-V; a raw
-// windows/arm64 disk is the macOS VZ payload; a raw windows/amd64 disk is the
-// Linux KVM payload), not of the host inspecting it.
+// Driver returns the hypervisor driver name for this guest OS. The driver is a
+// property of the guest artifact (Windows VHDX is Hyper-V; a windows/arm64 raw
+// disk is the macOS VZ payload), not of the host inspecting it.
 func Driver(c Config) string {
 	switch c.OS {
 	case "windows":
 		if c.EffectiveDiskFormat() == "vhdx" {
 			return "hyperv"
 		}
-		if c.Arch == "amd64" {
-			return "kvm"
+		if c.Arch == "arm64" {
+			return "vz"
 		}
-		return "vz"
+		return "unsupported"
 	case "linux":
 		switch runtime.GOOS {
 		case "darwin":

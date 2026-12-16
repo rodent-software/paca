@@ -72,7 +72,7 @@ Host backends:
 
 | Host | Hypervisor | Why |
 |---|---|---|
-| Linux x86_64/arm64 | KVM: in-process direct KVM VMM and virtio-9p file server for Linux rootfs guests (no external VMM or filesystem daemon); Windows amd64 disk guests use a host-provided QEMU compatibility backend under KVM (UEFI/OVMF, optional swtpm, vhost-vsock); see [spikes/direct-kvm.md](spikes/direct-kvm.md) | Direct KVM replaced Cloud Hypervisor on x86_64 and arm64; other Linux architectures are unsupported; arm64 hardware KVM validation still pending; Windows KVM live proof pending; see S0 below |
+| Linux x86_64/arm64 | KVM: in-process direct KVM VMM and virtio-9p file server (no external VMM or filesystem daemon); see [spikes/direct-kvm.md](spikes/direct-kvm.md) | Direct KVM replaced Cloud Hypervisor on x86_64 and arm64; other Linux architectures are unsupported; arm64 hardware KVM validation still pending; see S0 below |
 | macOS on Apple silicon | Virtualization.framework | The only supported and licensed way to run macOS guests, and a supported Linux guest path |
 | macOS on Intel | Virtualization.framework | Supported Linux guest path (`linux/amd64`); Apple's framework has no macOS guest boot loader on x86_64 |
 | Windows 11 Pro/Enterprise/Server | Hyper-V through HCS | The local VM API Microsoft uses for WSL, Windows Sandbox and containers |
@@ -81,7 +81,7 @@ Guest support, and the order it is being built:
 
 | Host \ Guest | Linux | Windows | macOS |
 |---|---|---|---|
-| Linux (KVM) | **implemented** — direct in-process VMM speed proof | **implemented** for `windows/amd64` raw/VHDX disks through the host-provided QEMU compatibility backend (UEFI/OVMF, optional swtpm vTPM, virtio-vsock agent; live Windows boot proof pending) | not supported |
+| Linux (KVM) | **implemented** — direct in-process VMM (9P rootfs, NAT, publish) | not supported | not supported |
 | macOS (VZ) | **implemented** (host-arch rootfs; VZLinuxBootLoader, virtio-fs, vsock NAT) | **implemented** on Apple silicon for Windows 11 arm64 raw disks (VZEFIBootLoader + EFI variable store, virtio-vsock agent; `run`/create/exec/cp, NAT, publish; no vTPM) | **implemented** on Apple silicon (Go/VZ; disk/NVRAM restore and pre-booted warm pool) |
 | Windows (HCS) | **implemented** for `linux/amd64` rootfs (`run`/`create`/`exec`/`cp`/`commit`/`ip`, HCN NAT networking, `--share` via Plan9, `--publish`, warm pool including `--rootfs disk`, Linux Pacafile builds with copy/run/secrets, step caching/`build.caches` and streamed rootfs layers; Linux snapshot restore unsupported by HCS and vTPM/UEFI not offered) | **implemented** (HCS lifecycle, HvSocket agent, VHDX builder with step cache, agent-tunnelled publish, HCN NAT networking, VSMB host shares, warm pool, snapshot restore, opt-in vTPM) | not supported |
 
@@ -98,8 +98,9 @@ raw disk and EFI variable store, a virtio-vsock agent and the guest's
 virtio-net/viosock drivers. Virtualization.framework exposes no vTPM API, so
 Windows VZ guests are vTPM-free and `--vtpm` is refused before boot. A Windows
 VHDX stays a Windows Hyper-V/HCS payload; macOS VZ accepts only a raw Windows
-disk. Everything else in the matrix is a scheduling and engineering problem,
-not a platform limit.
+disk. Windows guests on Linux hosts are intentionally not supported: Linux KVM
+runs Linux rootfs guests only. Everything else in the matrix is a scheduling
+and engineering problem, not a platform limit.
 
 Hosts refuse a guest whose platform does not match a supported cell before a
 VM starts. A refused job is a clear error, not a silently degraded run.
@@ -130,10 +131,11 @@ Hypervisor on `linux/amd64` and `linux/arm64` with Paca's own in-process
 direct-KVM VMM and in-process virtio-9p share server, keeping the same agent
 and NAT paths. The arm64 path is built and its DTB/guest assets boot under QEMU
 TCG, but it still needs a real arm64 KVM hardware run. Cloud Hypervisor and
-`virtiofsd` support has been removed; other Linux architectures are unsupported.
-Linux guest production has no external VMM or filesystem-daemon dependency;
-Windows amd64 disk guests on Linux KVM use a host-provided QEMU compatibility
-backend under KVM until the direct VMM grows firmware/vTPM support.
+`virtiofsd` support has been removed; other Linux architectures are unsupported,
+and x86_64/arm64 production has no external VMM or filesystem-daemon dependency.
+Windows guests on Linux KVM were later dropped from scope as well; the
+Windows-capable direct-VMM spike was removed and Linux KVM remains
+Linux-rootfs only.
 
 Decision criteria, in order: (1) the guests this scope requires, (2) virtio-fs
 rootfs, (3) firmware, vTPM and snapshot/restore, (4) programming interface and
@@ -142,7 +144,8 @@ unless the Linux path is redefined around a block rootfs and Windows guests on
 a KVM host are dropped. QEMU had the widest coverage; Cloud Hypervisor was the
 closest microVM-sized engine that still covers the required guests and
 virtio-fs, and it won on boot cost. The spike chose Cloud Hypervisor and kept
-QEMU as the compatibility fallback. The licensing audit is in
+QEMU as the compatibility fallback; both were later removed from the product,
+QEMU with the dropped Windows-on-Linux cell. The licensing audit is in
 [licensing.md](licensing.md): CH is Apache-2.0 AND BSD-3-Clause, with an
 MPL-2.0 `epoll` dependency that needs a source-availability notice.
 
@@ -177,9 +180,9 @@ changes, the guest artifact shape does not.
 
 ### 2. Disk VM (macOS and Windows)
 
-A full installed OS lives in a disk image: raw disk plus NVRAM on macOS,
-VHDX on Windows. Paca artifacts carry the disk and NVRAM; there are no Tart
-media types. Boot is
+A full installed OS lives in a disk image: raw disk plus NVRAM on macOS and
+Windows arm64 via VZ, VHDX on Windows Hyper-V/HCS. Paca artifacts carry the
+disk and NVRAM; there are no Tart media types. Boot is
 firmware, kernel and userland, so the fast path is:
 
 - a sealed base image that is never written to;
@@ -194,7 +197,9 @@ through the guest agent, so a `--rootfs disk` or memory run commits the same way
 a `--rootfs copy` run does. The Paca artifact envelope is portable; the disk
 payload is platform-specific. A `linux/<arch>` rootfs payload runs on a
 matching-arch KVM host or macOS VZ host, a macOS disk payload is Apple silicon
-VZ-only, and an architecture mismatch or a Windows image is refused before boot.
+VZ-only, a Windows VHDX payload runs on Windows Hyper-V/HCS, a Windows arm64 raw
+disk runs on Apple silicon VZ, and unsupported platform or architecture
+mismatches are refused before boot.
 
 ## Architecture consequences
 
@@ -236,6 +241,7 @@ VZ-only, and an architecture mismatch or a Windows image is refused before boot.
 - Building images from Dockerfiles/Containerfiles. Paca builds Paca artifacts
   from Pacafiles; it is not a Dockerfile builder.
 - Running macOS guests on non-Apple hardware.
+- Running Windows guests on Linux hosts.
 - Emulating one guest OS's shell, paths or signals inside another. A caller
   selects the guest OS it targets; a macOS step is not translated to
   PowerShell, and Windows does not gain Git Bash or WSL to look POSIX.
@@ -251,7 +257,7 @@ microVM track is additive.
 | S0 | Accept this scope; spike the Linux VMM ([runbook](spikes/linux-kvm.md)) | Firecracker, Cloud Hypervisor and QEMU scored on guest coverage, virtio-fs, firmware/vTPM and snapshot; one engine chosen; Linux guest boots to an agent command on KVM | met: CH chosen (later replaced by the direct KVM VMM) |
 | S1 | Linux host, Linux guest, rootfs microVM | A Paca rootfs image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core, measured before the Paca-artifact migration): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
 | S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | met for the runtime and pool: one-job warm claim+first exec p95 273 ms, two concurrent 185 ms; real signing remains #74 |
-| S3 | Windows host and Windows guest on HCS; Windows guest on KVM/VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | Windows HCS runtime, agent-tunnelled `--publish`, HCN NAT networking/`ip`, VSMB host directory shares, Pacafile builder with step cache, warm pool, snapshot restore and opt-in vTPM (`--vtpm`/`build.vtpm`, secure boot + TPM 2.0 verified) met (see [windows.md](windows.md)); warmed claim-to-first-output measured 365–513 ms over 3 smoke samples on `rodent-2`; after overlapping HvSocket dial attempts fixed the ~30 s early-connect stall, Windows cold boot measured 4.5–5.2 s and explicit snapshot restore boot measured p50 1.68 s over 5 samples (max 1.735 s, under the 2 s target; the warm pool remains the fast path); Windows releases ship the reproducible `paca-windows-amd64.zip` package with `install.ps1` and guest `install-agent.ps1`/`uninstall-agent.ps1`, verified live on `rodent-2`; Windows 11 arm64 guests on macOS VZ are implemented for raw disks + EFI variable store with a vsock agent and refusal tests (`scripts/macos-windows-proof.sh`; live Apple silicon timing still to record); Windows amd64 guests on Linux KVM are implemented through the host-provided QEMU compatibility backend (`scripts/linux-kvm-windows-proof.sh`; live Linux KVM boot proof still to record) |
+| S3 | Windows host and Windows guest on HCS; Windows arm64 guest on VZ | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | Windows HCS runtime, agent-tunnelled `--publish`, HCN NAT networking/`ip`, VSMB host directory shares, Pacafile builder with step cache, warm pool, snapshot restore and opt-in vTPM (`--vtpm`/`build.vtpm`, secure boot + TPM 2.0 verified) met (see [windows.md](windows.md)); warmed claim-to-first-output measured 365–513 ms over 3 smoke samples on `rodent-2`; after overlapping HvSocket dial attempts fixed the ~30 s early-connect stall, Windows cold boot measured 4.5–5.2 s and explicit snapshot restore boot measured p50 1.68 s over 5 samples (max 1.735 s, under the 2 s target; the warm pool remains the fast path); Windows releases ship the reproducible `paca-windows-amd64.zip` package with `install.ps1` and guest `install-agent.ps1`/`uninstall-agent.ps1`, verified live on `rodent-2`; Windows 11 arm64 guests on macOS VZ are implemented for raw disks + EFI variable store with a vsock agent and refusal tests (`scripts/macos-windows-proof.sh`; live Apple silicon timing still to record); Windows guests on Linux hosts are intentionally not supported |
 | S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | Linux on macOS met for host architectures: `linux/<host arch>` rootfs runs through `paca run` and create/exec/cp with NAT and publish (`scripts/macos-linux-proof.sh`); Linux on Windows/HCS implemented for `linux/amd64` rootfs: `paca assets install-linux` builds the kernel/initramfs (including SCSI/ext4 modules and bundled mke2fs), `run` booted Alpine in 1.11–1.18 s (1.39–1.50 s with `--rootfs disk`), a Linux Pacafile built from a store-resolved base with copy/run/secrets and produced a streamed rootfs-layer artifact, and the pulled artifact booted again with symlinks/modes/context/tool intact; create/exec/cp/commit verified; HCN NAT and `ip` (`eth0` at 192.168.42.2, DNS/internet and publish verified), Plan9 `--share` read/write/read-only, warm pool fill 1.718 s/claim 187 ms (disk pool claim 180 ms), and `--network nat` Linux boot 1.323 s all passed with zero HCS systems left; `--rootfs disk` wrote 300 MiB in a 256 MiB guest, step caching/`build.caches` hit and reproduced the same digest across cached/cache-hit/`--no-cache` builds; `HcsSaveComputeSystem` on a direct-boot Linux guest returned `Not implemented`, so Linux snapshot restore is unavailable (see [windows.md](windows.md) and [spikes/hyperv.md](spikes/hyperv.md)) |
 | S5 | Vole integration and cutover | One runtime per host, Vole points at it with no feature flag | planned |
 

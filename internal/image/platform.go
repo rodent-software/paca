@@ -11,8 +11,11 @@ import "fmt"
 //     linux/amd64 rootfs on windows/HCS
 //   - darwin/arm64 raw disk on darwin/arm64 VZ
 //   - windows/amd64 vhdx on windows/HCS
-//   - windows/amd64 raw or vhdx on linux/amd64 KVM
 //   - windows/arm64 raw disk (plus EFI variable store) on darwin/arm64 VZ
+//
+// Windows VHDX is accepted only by Windows Hyper-V/HCS and Windows arm64 raw
+// disks only by Apple silicon VZ. Windows guests on Linux hosts are not
+// supported and are refused before boot.
 func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) error {
 	platform := fmt.Sprintf("%s/%s", config.OS, config.Arch)
 	format := config.EffectiveDiskFormat()
@@ -76,11 +79,11 @@ func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) erro
 		if config.Arch == "" {
 			return fmt.Errorf("%s has no guest architecture in its config", platform)
 		}
-		if config.VTPM && !((hostOS == "windows" && backend == "hcs") || (hostOS == "linux" && backend == "kvm")) {
+		if config.VTPM && !(hostOS == "windows" && backend == "hcs") {
 			if hostOS == "darwin" && backend == "vz" {
 				return fmt.Errorf("%s requires a vTPM, but vTPM is not available in Virtualization.framework on macOS", platform)
 			}
-			return fmt.Errorf("%s requires a vTPM, but vTPM is only supported for Windows guests on Windows Hyper-V/HCS or Linux KVM", platform)
+			return fmt.Errorf("%s requires a vTPM, but vTPM is only supported for Windows guests on Windows Hyper-V/HCS", platform)
 		}
 		switch {
 		case hostOS == "windows" && backend == "hcs":
@@ -89,17 +92,6 @@ func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) erro
 			}
 			if format != "vhdx" {
 				return fmt.Errorf("%s has disk format %q; Windows guests on Hyper-V/HCS require vhdx", platform, format)
-			}
-			return nil
-		case hostOS == "linux" && backend == "kvm":
-			if hostArch != "amd64" {
-				return fmt.Errorf("%s: Windows guests on Linux KVM require a linux/amd64 host, got linux/%s", platform, hostArch)
-			}
-			if config.Arch != "amd64" {
-				return fmt.Errorf("%s: Windows guests on Linux KVM require a windows/amd64 image, got windows/%s", platform, config.Arch)
-			}
-			if format != "raw" && format != "vhdx" {
-				return fmt.Errorf("%s has disk format %q; Windows guests on Linux KVM require raw or vhdx", platform, format)
 			}
 			return nil
 		case hostOS == "darwin" && backend == "vz":
@@ -113,6 +105,8 @@ func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) erro
 				return fmt.Errorf("%s has disk format %q; Windows VHDX images are for Windows Hyper-V/HCS, while macOS VZ requires a raw disk (diskFormat: raw)", platform, format)
 			}
 			return nil
+		case hostOS == "linux":
+			return fmt.Errorf("%s: Windows guests are not supported on Linux hosts; use Windows Hyper-V/HCS or, for arm64 raw disks, macOS VZ", platform)
 		default:
 			return fmt.Errorf("%s is not supported on %s/%s (%s)", platform, hostOS, hostArch, backend)
 		}

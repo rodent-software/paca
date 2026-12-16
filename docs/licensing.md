@@ -20,14 +20,11 @@ supported.
 | Component | License | Fit |
 |---|---|---|
 | Cloud Hypervisor v55.0 | `Apache-2.0 AND BSD-3-Clause` | historical S0 engine; removed |
-| QEMU | GPL-2.0 (some LGPL/BSD parts) | host-provided fallback only; do not bundle without GPL compliance |
+| QEMU | GPL-2.0 (some LGPL/BSD parts) | historical S0 comparison and removed Windows-on-Linux spike only; not invoked or shipped |
 | Firecracker | Apache-2.0 | permissive; excluded on technical grounds |
 
-Paca no longer invokes or links Cloud Hypervisor. Linux rootfs guests use the
-in-process direct KVM VMM. Windows amd64 disk guests on Linux KVM invoke a
-host-provided `qemu-system-x86_64` (and `qemu-img`/`swtpm`) only when that
-compatibility cell is used; QEMU remains host-provided and is not bundled. The
-audit below is kept as historical context for the S0 spike artifacts only.
+Paca no longer invokes or links Cloud Hypervisor or QEMU. The audit below is kept
+as historical context for the S0 spike artifacts only.
 
 ## Cloud Hypervisor dependency audit (historical)
 
@@ -96,7 +93,8 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
   [linux-networking.md](linux-networking.md)).
 - **virtiofsd:** removed; the direct KVM backends use the in-process Go
   virtio-9p server and do not ship or require virtiofsd.
-- **vTPM:** `swtpm` and `libtpms` are BSD-3-Clause.
+- **vTPM:** production Windows vTPM is provided by Hyper-V/HCS. Host-provided
+  `swtpm` and `libtpms` (BSD-3-Clause) appeared only in removed Linux spikes.
 - **Guest Linux kernel:** GPL-2.0. The syscall note covers user-space programs,
   not the kernel binary. If Paca distributes a kernel, it must provide the
   corresponding source or a written offer.
@@ -105,8 +103,8 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
   contains `paca-init`, the agent and, in the network variant, `paca-net`;
   neither contains busybox. OCI rootfs images are pulled by the user and are
   not Paca's distribution.
-- **QEMU fallback:** invoke a host-installed QEMU, or treat a bundled QEMU as a
-  GPL-2.0 distribution with the corresponding source obligations.
+- **QEMU:** removed from the product; do not reintroduce a QEMU invocation or
+  bundle without the corresponding GPL-2.0 distribution obligations.
 - **Paca itself:** source code is licensed under Apache-2.0; see `LICENSE` and
   `NOTICE`. CH's permissive licenses remain compatible with that choice.
 
@@ -117,7 +115,7 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
       vendored crate.
 - [ ] Include the Apache-2.0, BSD-3-Clause, and MPL-2.0 texts.
 - [ ] Publish MPL source availability for `epoll` (and `fdt` on aarch64).
-- [ ] Keep QEMU host-provided unless GPL compliance is in place.
+- [ ] Do not reintroduce QEMU unless GPL-2.0 distribution compliance is in place.
 - [ ] Review the guest kernel/initramfs distribution separately.
 - [ ] Generate Go module notices for the host binary, including
       `gvisor-tap-vsock`, gVisor, netlink and their transitive modules.

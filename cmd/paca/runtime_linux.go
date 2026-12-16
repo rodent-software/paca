@@ -3,19 +3,15 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"time"
 
 	"rodent.software/paca/internal/agentbin"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
-	"rodent.software/paca/internal/protocol"
 	"rodent.software/paca/internal/run"
 )
 
@@ -29,34 +25,17 @@ func platformSessionCommand(command string, _ []string) error {
 }
 
 func createCommand(args []string) error {
-	state, err := parseCreateArgs(args, 60, parseLinuxCreateExtra)
+	state, err := parseCreateArgs(args, 60, nil)
 	if err != nil {
 		return err
 	}
 	return finishCreate(state)
 }
 
-func parseLinuxCreateExtra(args []string, index *int, state *createParseState) (bool, error) {
-	arg := args[*index]
-	switch {
-	case arg == "--vtpm":
-		state.Options.VTPM = true
-		return true, nil
-	case strings.HasPrefix(arg, "--vtpm="):
-		value, err := strconv.ParseBool(strings.TrimPrefix(arg, "--vtpm="))
-		if err != nil {
-			return true, fmt.Errorf("--vtpm needs a boolean: %w", err)
-		}
-		state.Options.VTPM = value
-		return true, nil
-	}
-	return false, nil
-}
-
 func imagePrepareCommand(args []string) {
 	var (
 		name, flagHome, agentPath string
-		force, vtpm               bool
+		force                     bool
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -76,25 +55,17 @@ func imagePrepareCommand(args []string) {
 			flagHome = strings.TrimPrefix(args[i], "--home=")
 		case args[i] == "--force":
 			force = true
-		case args[i] == "--vtpm":
-			vtpm = true
-		case strings.HasPrefix(args[i], "--vtpm="):
-			value, err := strconv.ParseBool(strings.TrimPrefix(args[i], "--vtpm="))
-			if err != nil {
-				fail(fmt.Errorf("--vtpm needs a boolean: %w", err))
-			}
-			vtpm = value
 		case strings.HasPrefix(args[i], "-"):
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
 			if name != "" {
-				fail(errors.New("usage: paca image prepare <image> [--agent <path>] [--force] [--vtpm]"))
+				fail(errors.New("usage: paca image prepare <image> [--agent <path>] [--force]"))
 			}
 			name = args[i]
 		}
 	}
 	if name == "" {
-		fail(errors.New("usage: paca image prepare <image> [--agent <path>] [--force] [--vtpm]"))
+		fail(errors.New("usage: paca image prepare <image> [--agent <path>] [--force]"))
 	}
 	dir, err := homeDir(flagHome)
 	if err != nil {
@@ -103,13 +74,6 @@ func imagePrepareCommand(args []string) {
 	img, err := image.Load(home.ImageDir(dir, name))
 	if err != nil {
 		fail(err)
-	}
-	if img.Config.OS == "windows" {
-		prepareWindowsKVMImageMarker(name, img, agentPath, force, vtpm)
-		return
-	}
-	if vtpm {
-		fail(errors.New("--vtpm is only valid for Windows images"))
 	}
 	if !img.IsRootfs() {
 		fail(fmt.Errorf("%s is not a Linux rootfs image", name))
@@ -166,50 +130,4 @@ func parseShare(value string, index int) (run.Share, error) {
 		mount = parts[2]
 	}
 	return run.Share{HostPath: host, Tag: tag, MountPoint: mount, ReadOnly: readOnly}, nil
-}
-
-func prepareWindowsKVMImageMarker(name string, img image.Image, agentPath string, force, vtpm bool) {
-	if _, err := os.Stat(img.DiskPath()); err != nil {
-		fail(fmt.Errorf("%s has no Windows disk: %w", name, err))
-	}
-	guestAgent := agentPath
-	if guestAgent == "" {
-		guestAgent = `C:\Program Files\Paca\paca-agent.exe`
-	}
-	vtpmChanged := false
-	if vtpm && !img.Config.VTPM {
-		img.Config.VTPM = true
-		data, err := json.MarshalIndent(img.Config, "", "  ")
-		if err != nil {
-			fail(err)
-		}
-		if err := os.WriteFile(filepath.Join(img.Dir, "config.json"), data, 0o644); err != nil {
-			fail(err)
-		}
-		vtpmChanged = true
-	}
-	if img.Agent != nil && !force {
-		if vtpmChanged {
-			fmt.Printf("%s is marked for vTPM and already prepared\n", name)
-		} else {
-			fmt.Printf("%s is already prepared; use --force\n", name)
-		}
-		return
-	}
-	marker := image.AgentMarker{
-		ProtocolVersion: protocol.Version,
-		Port:            protocol.DefaultPort,
-		User:            "",
-		InstalledAt:     time.Now().UTC().Format(time.RFC3339),
-		AgentPath:       guestAgent,
-		GuestOS:         "windows",
-	}
-	data, err := json.MarshalIndent(marker, "", "  ")
-	if err != nil {
-		fail(err)
-	}
-	if err := os.WriteFile(filepath.Join(img.Dir, "agent.json"), data, 0o644); err != nil {
-		fail(err)
-	}
-	fmt.Printf("prepared %s (agent %s; the Windows disk must already have it installed as service paca-agent)\n", name, guestAgent)
 }

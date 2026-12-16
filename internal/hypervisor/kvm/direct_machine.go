@@ -33,9 +33,6 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 	if spec.Directory == "" {
 		return nil, errors.New("kvm: run directory is required")
 	}
-	if spec.KVM != nil && spec.KVM.Windows != nil {
-		return newQEMUWindowsMachine(spec)
-	}
 	if spec.Linux == nil || spec.Linux.KernelPath == "" || spec.Linux.InitramfsPath == "" {
 		return nil, errors.New("kvm: kernel and initramfs are required")
 	}

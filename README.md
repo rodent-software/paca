@@ -37,16 +37,16 @@ The same contract covers three very different guests:
 - **macOS** is a full-OS VM: a disk and NVRAM image through
   Virtualization.framework, with a warm pool for jobs that cannot tolerate a
   cold boot.
-- **Windows** uses the same full-OS VM contract through Hyper-V/HCS, with an
-  amd64 disk-image path on Linux KVM through a host-provided QEMU compatibility
-  backend (UEFI/OVMF, optional swtpm vTPM and virtio-vsock).
+- **Windows** uses the same full-OS VM contract through Hyper-V/HCS on Windows
+  hosts and, for Windows 11 arm64 raw disks, through Virtualization.framework on
+  Apple silicon. Windows guests are not supported on Linux hosts.
 
 The artifact envelope is portable, but the payload follows the guest platform.
 A `linux/arm64` rootfs artifact runs on an arm64 KVM host and an Apple silicon
 VZ host; a `linux/amd64` rootfs artifact runs on an amd64 KVM host or an Intel
-Mac VZ host. A macOS disk payload is Apple silicon VZ-only, a Windows raw or VHDX
-disk can run on Windows HCS or Linux KVM as documented, and an architecture
-mismatch is refused before boot.
+Mac VZ host. A macOS disk payload is Apple silicon VZ-only, a Windows VHDX disk
+runs on Windows Hyper-V/HCS, a Windows arm64 raw disk runs on Apple silicon VZ,
+and an unsupported platform or architecture mismatch is refused before boot.
 
 The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 
@@ -56,7 +56,7 @@ The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 |---|---|---|
 | macOS on Apple silicon | macOS, `linux/arm64` rootfs, `windows/arm64` raw disk | macOS: `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish); Windows 11 arm64 guests through VZ (`paca run`, create/exec/cp, NAT, publish; raw disk + EFI variable store, no vTPM) |
 | macOS on Intel | `linux/amd64` rootfs | Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish); no macOS guests |
-| Linux with KVM | Linux rootfs; Windows amd64 disk (`--os windows`) | Linux rootfs: `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push through the in-process direct VMM. Windows amd64 raw/VHDX disks: `run`/`create`/`exec`/`cp`/`ip`/`commit`, NAT and `--publish` through host-provided QEMU/OVMF (optional `swtpm` vTPM, `/dev/vhost-vsock`); shares, snapshots, pools and Windows builds are not implemented on this cell yet |
+| Linux with KVM | Linux rootfs | `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push |
 | Windows with Hyper-V | Windows, `linux/amd64` rootfs | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc`/`ip`, warm pool, opt-in vTPM (`--vtpm`/`build.vtpm`), explicit snapshot restore (`paca snapshot`, `--snapshot`) and Pacafile builds with step caching through HCS and HvSocket; prepared VHDX import only; HCN NAT networking, VSMB host directory shares and agent-tunnelled `--publish`. Linux rootfs guests (`paca assets install-linux`, `run`/`create`/`exec`/`cp`/`commit`, HCN NAT and `ip`, Plan9 `--share`, warm pool, `--rootfs disk`) and Linux Pacafile builds with step caching/`build.caches` run over HCS direct kernel boot with streamed rootfs layers (Linux snapshot restore unsupported by HCS) |
 
 macOS guests require Apple silicon. `paca run` works for `linux/arm64` rootfs
@@ -169,9 +169,8 @@ Paca does not import OCI images, run Docker or Podman containers, emulate one
 guest OS inside another, or run macOS guests off Apple hardware. Build caching
 over a remote store, Linux snapshot restore on Windows HCS (unsupported by
 HCS save state for direct-boot Linux guests; tracked in #124), and Windows
-guests on macOS VZ are implemented for arm64 without a vTPM, and Windows amd64
-guests on Linux KVM use a host-provided QEMU compatibility backend with live
-boot proof still to record (see [windows.md](docs/windows.md)). The project is
+guests on Linux hosts are not supported; Windows 11 arm64 guests on macOS VZ
+are implemented without a vTPM (see [windows.md](docs/windows.md)). The project is
 in public alpha: the macOS, Linux and Windows paths are usable, the interfaces
 can still change, and Windows vTPM and snapshot restore are opt-in while the
 warm pool remains the default fast path.
