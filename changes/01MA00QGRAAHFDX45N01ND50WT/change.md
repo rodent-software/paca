@@ -1,11 +1,15 @@
 ---
 title: "spike: add modern virtio-vsock-pci echo device"
-state: open
+state: merged
 author: keenan
 base: main
 head: 9912c9567ab288573430b64f7e7a357458e9ce94
 head_ref: issue/158-virtio-vsock-pci
 created: 2026-12-16T18:09:44Z
+merged_base: 2df091bef91e1ec429ad5b3d56d4e89c39a58096
+merged_head: 9912c9567ab288573430b64f7e7a357458e9ce94
+merged_by: keenan
+merged_at: 2026-12-16T20:17:09Z
 ---
 Next #158 spike stage, stacked on #164: adds a modern `virtio-vsock-pci` endpoint and proves a Linux `AF_VSOCK` connection through the direct KVM VMM with no QEMU and no `/dev/vhost-vsock`.
 
