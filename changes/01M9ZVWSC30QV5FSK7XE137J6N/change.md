@@ -3,7 +3,7 @@ title: "runtime: add Windows amd64 guests on Linux KVM"
 state: open
 author: keenan
 base: main
-head: a0976b7facd3c99733bbbebb923dac248ed66e86
+head: 413a1d89725928cd4e849903ad514f9c8ce95f58
 head_ref: issue/116-linux-kvm-windows
 created: 2026-12-16T16:45:13Z
 ---
