@@ -1,11 +1,15 @@
 ---
 title: "runtime: add Windows arm64 guests on macOS VZ"
-state: open
+state: merged
 author: keenan
 base: main
 head: 013edc35f880f7e64c2b21d2c50f635d76ff0d74
 head_ref: issue/116-macos-vz-windows
 created: 2026-12-16T16:36:00Z
+merged_base: cb0e6b0a01e38b9ae8d6e736d7e1a92c320a8bb7
+merged_head: 013edc35f880f7e64c2b21d2c50f635d76ff0d74
+merged_by: keenan
+merged_at: 2026-12-16T16:42:27Z
 ---
 Implements the macOS Virtualization.framework side of #116 for Windows 11 arm64 guests.
 
