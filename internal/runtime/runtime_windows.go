@@ -1643,6 +1643,9 @@ func windowsExtractGuestTar(reader io.Reader, hostPath string, isDir, existingIs
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
+			if err := clearWindowsReadOnly(target); err != nil {
+				return err
+			}
 			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 			if err != nil {
 				return err
@@ -1656,6 +1659,23 @@ func windowsExtractGuestTar(reader io.Reader, hostPath string, isDir, existingIs
 			}
 		}
 	}
+}
+
+// clearWindowsReadOnly removes the read-only attribute from an existing file
+// before a copy-out overwrites it. Git pack files and other read-only files
+// would otherwise make os.OpenFile fail with Access is denied.
+func clearWindowsReadOnly(target string) error {
+	info, err := os.Stat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() || info.Mode().Perm()&0o200 != 0 {
+		return nil
+	}
+	return os.Chmod(target, info.Mode().Perm()|0o200)
 }
 
 // Commit copies a run's disk into a new local image. It stops the run,
