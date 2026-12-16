@@ -9,24 +9,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Capabilities is the Windows HCS backend's honest host and guest contract.
-type Capabilities struct {
-	Backend     string   `json:"backend"`
-	OS          string   `json:"os"`
-	Arch        string   `json:"arch"`
-	CPUs        int      `json:"cpus"`
-	MemoryBytes uint64   `json:"memoryBytes"`
-	MaxGuests   int      `json:"maxGuests"`
-	Network     []string `json:"network"`
-	Limits      bool     `json:"limits"`
-	Services    bool     `json:"services"`
-	Root        bool     `json:"root"`
-	Pool        bool     `json:"pool"`
-	Snapshot    bool     `json:"snapshot"`
-	VTPM        bool     `json:"vtpm"`
-	Linux       bool     `json:"linux"`
-}
-
 var procGetPhysicallyInstalledSystemMemory = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetPhysicallyInstalledSystemMemory")
 
 func installedMemoryBytes() uint64 {

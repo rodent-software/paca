@@ -9,21 +9,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Capabilities is the macOS backend's honest host and guest contract.
-type Capabilities struct {
-	Backend     string   `json:"backend"`
-	OS          string   `json:"os"`
-	Arch        string   `json:"arch"`
-	CPUs        int      `json:"cpus"`
-	MemoryBytes uint64   `json:"memoryBytes"`
-	MaxGuests   int      `json:"maxGuests"`
-	Network     []string `json:"network"`
-	Limits      bool     `json:"limits"`
-	Services    bool     `json:"services"`
-	Root        bool     `json:"root"`
-	Pool        bool     `json:"pool"`
-}
-
 // HostCapabilities describes what this Mac can honour. The two-guest cap is an
 // Apple licence and Virtualization.framework limit, not a policy knob.
 func HostCapabilities() Capabilities {

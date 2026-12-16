@@ -38,68 +38,6 @@ import (
 
 const windowsDiskBlockMiB = 32
 
-// CreateOptions are the flags accepted by `paca create` on Windows.
-type CreateOptions struct {
-	Name        string
-	Network     string
-	BootTimeout time.Duration
-	MemoryMiB   int
-	CPUCount    int
-	Shares      []run.Share
-	Publish     []string
-	// VTPM enables the HCS vTPM with per-run guest/runtime state files.
-	VTPM bool
-	// Snapshot restores a saved Windows HCS snapshot by name instead of cold booting.
-	Snapshot string
-	// SnapshotDiskPath, SnapshotStatePath and SnapshotDisks restore a host-local
-	// saved-state snapshot directory (used by the Windows build cache). The chain
-	// is ordered from oldest to newest and ends with SnapshotDiskPath; Commit
-	// flattens it above the base image.
-	SnapshotDiskPath  string
-	SnapshotStatePath string
-	SnapshotDisks     []string
-	Kernel            string
-	Initramfs         string
-	AgentPath         string
-	RootfsMode        string
-	// WatchParent makes the VM host daemon stop the guest if the creating
-	// process exits. Builders use it so a killed build does not leave a VM.
-	WatchParent bool
-	// Pool enables adopting an idle pre-booted warm-pool slot.
-	Pool bool
-	// PoolTarget is the number of idle slots to maintain; zero uses the host
-	// default.
-	PoolTarget int
-	// PoolSlot is set only by the pool filler.
-	PoolSlot string
-}
-
-// ExecOptions are the flags accepted by `paca exec` on Windows.
-type ExecOptions struct {
-	Command  []string
-	Cwd      string
-	User     string
-	Env      []string
-	Timeout  time.Duration
-	Stdin    io.Reader
-	Stdout   io.Writer
-	Stderr   io.Writer
-	OnSignal func(func(int32) error)
-}
-
-func (o ExecOptions) Environment() map[string]string {
-	if len(o.Env) == 0 {
-		return nil
-	}
-	values := make(map[string]string, len(o.Env))
-	for _, entry := range o.Env {
-		if index := strings.IndexByte(entry, '='); index >= 0 {
-			values[entry[:index]] = entry[index+1:]
-		}
-	}
-	return values
-}
-
 // Run boots a Windows VHDX image on Hyper-V/HCS and runs one command through
 // the HvSocket agent. It is the one-shot `paca run` path.
 func Run(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
@@ -1222,15 +1160,6 @@ func Remove(homeDir, name string, force bool) error {
 		startPoolFill(homeDir, state.Image, options, target)
 	}
 	return nil
-}
-
-// ListEntry is the JSON shape `paca ps --format json` exposes.
-type ListEntry struct {
-	ID      string  `json:"id"`
-	PID     int32   `json:"pid"`
-	Status  string  `json:"status"`
-	Bundle  *string `json:"bundle,omitempty"`
-	Created string  `json:"created"`
 }
 
 // List returns all runs.

@@ -8,21 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Capabilities is the Linux KVM backend's honest host contract.
-type Capabilities struct {
-	Backend     string   `json:"backend"`
-	OS          string   `json:"os"`
-	Arch        string   `json:"arch"`
-	CPUs        int      `json:"cpus"`
-	MemoryBytes uint64   `json:"memoryBytes"`
-	MaxGuests   int      `json:"maxGuests"`
-	Network     []string `json:"network"`
-	Limits      bool     `json:"limits"`
-	Services    bool     `json:"services"`
-	Root        bool     `json:"root"`
-	Pool        bool     `json:"pool"`
-}
-
 // HostCapabilities describes what this Linux host can honour. Direct KVM has
 // no fixed guest count cap; practical density is bounded by host resources.
 func HostCapabilities() Capabilities {
