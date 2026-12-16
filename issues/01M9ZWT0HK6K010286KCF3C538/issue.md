@@ -1,6 +1,6 @@
 ---
 title: "Tracking: add a Windows-capable direct KVM VMM and remove the QEMU compatibility fallback"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T17:01:11Z
 labels:

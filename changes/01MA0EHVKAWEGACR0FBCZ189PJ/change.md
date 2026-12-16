@@ -1,6 +1,6 @@
 ---
 title: "runtime: drop Windows amd64 guests on Linux KVM"
-state: open
+state: merged
 author: keenan
 base: main
 head: b671b36d4e9e516f724da5964494c6154195a35a
@@ -8,6 +8,10 @@ head_ref: drop-windows-on-linux
 closes:
   - 01M9ZWT0HK6K010286KCF3C538
 created: 2026-12-16T22:11:18Z
+merged_base: 74ef6fcbf192f2657a3462e5fd164edb09830a7b
+merged_head: b671b36d4e9e516f724da5964494c6154195a35a
+merged_by: keenan
+merged_at: 2026-12-16T22:12:46Z
 ---
 Drops Windows guests on Linux hosts. Linux KVM is now Linux-rootfs only; Windows guest support remains on Windows 11 through Hyper-V/HCS (VHDX) and on Apple silicon through Virtualization.framework (Windows 11 arm64 raw disk + EFI variable store).
 
