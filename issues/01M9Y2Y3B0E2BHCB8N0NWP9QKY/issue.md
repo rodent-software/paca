@@ -1,6 +1,6 @@
 ---
 title: "kvm: decide Linux snapshot/vTPM/UEFI scope and remove leftover Cloud Hypervisor plumbing"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T00:09:48Z
 labels:
