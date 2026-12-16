@@ -1,11 +1,15 @@
 ---
 title: "kvm: remove Cloud Hypervisor support"
-state: open
+state: merged
 author: keenan
 base: main
 head: cb725d0084213556cdf2e80ffb11c25cc9c833f9
 head_ref: remove-cloud-hypervisor
 created: 2026-12-16T04:05:45Z
+merged_base: d79df975177d1f3f1ad921e478e1179982c2162e
+merged_head: cb725d0084213556cdf2e80ffb11c25cc9c833f9
+merged_by: keenan
+merged_at: 2026-12-16T04:34:46Z
 ---
 Removes Cloud Hypervisor support from the product and makes Linux amd64/arm64 the only supported KVM host architectures.
 
