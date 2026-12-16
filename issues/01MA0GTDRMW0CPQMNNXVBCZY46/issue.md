@@ -1,6 +1,6 @@
 ---
 title: "paca cp copy-out to Windows host fails on read-only destination files"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T22:50:56Z
 labels:
