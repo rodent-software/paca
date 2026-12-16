@@ -3,7 +3,7 @@ title: "spike: boot OVMF and Linux EFI-stub on direct KVM"
 state: open
 author: keenan
 base: issue/116-linux-kvm-windows
-head: 981c6eedba3c050670698754ecd6cbe501e1090c
+head: afa3fe62090ff65934283dd16bcab68ac781975c
 head_ref: issue/158-direct-uefi-spike
 created: 2026-12-16T17:35:43Z
 ---
