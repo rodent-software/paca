@@ -3,7 +3,7 @@ title: "kvm: replace Cloud Hypervisor with the direct KVM VMM"
 state: open
 author: keenan
 base: main
-head: d7f5f480305896c1ba0cc040cafd15dde36aa807
+head: cacf10ea2ac9bf951764328c7885a05e2a18d235
 head_ref: direct-kvm
 created: 2026-12-16T00:10:13Z
 ---
