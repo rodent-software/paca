@@ -170,8 +170,8 @@ func Materialize(
 					return Source{}, err
 				}
 				nvramBytes += len(nvram)
-			case artifact.MediaTypeDiskChunk, artifact.MediaTypeVHDXChunk:
-				data, err := readBlob(ctx, store, descriptor)
+			case artifact.MediaTypeDiskChunk, artifact.MediaTypeDiskChunkGzip, artifact.MediaTypeVHDXChunk, artifact.MediaTypeVHDXChunkGzip:
+				data, err := readDiskChunk(ctx, store, descriptor)
 				if err != nil {
 					disk.Close()
 					return Source{}, fmt.Errorf("disk chunk %d: %w", index, err)
@@ -251,6 +251,48 @@ func Materialize(
 
 func readBlob(ctx context.Context, store artifact.BlobStore, descriptor artifact.Descriptor) ([]byte, error) {
 	return artifact.ReadAll(ctx, store, descriptor.Digest, descriptor.Size)
+}
+
+func readDiskChunk(ctx context.Context, store artifact.BlobStore, descriptor artifact.Descriptor) ([]byte, error) {
+	data, err := readBlob(ctx, store, descriptor)
+	if err != nil {
+		return nil, err
+	}
+	switch descriptor.MediaType {
+	case artifact.MediaTypeDiskChunk, artifact.MediaTypeVHDXChunk:
+		return data, nil
+	case artifact.MediaTypeDiskChunkGzip, artifact.MediaTypeVHDXChunkGzip:
+		raw, err := decompressChunk(data)
+		if err != nil {
+			return nil, fmt.Errorf("decompress gzip chunk: %w", err)
+		}
+		sizeText, ok := descriptor.Annotations[artifact.AnnotationUncompressedSize]
+		if !ok {
+			return nil, errors.New("compressed disk chunk has no uncompressed size annotation")
+		}
+		size, err := strconv.ParseInt(sizeText, 10, 64)
+		if err != nil || size <= 0 {
+			return nil, fmt.Errorf("invalid uncompressed size %q", sizeText)
+		}
+		if int64(len(raw)) != size {
+			return nil, fmt.Errorf("chunk decompressed to %d bytes, expected %d", len(raw), size)
+		}
+		digestText, ok := descriptor.Annotations[artifact.AnnotationUncompressedDigest]
+		if !ok {
+			return nil, errors.New("compressed disk chunk has no uncompressed digest annotation")
+		}
+		expected, err := artifact.ParseDigest(digestText)
+		if err != nil {
+			return nil, err
+		}
+		actual := artifact.FromBytes(raw)
+		if actual != expected {
+			return nil, artifact.MismatchError{Expected: expected, Actual: actual}
+		}
+		return raw, nil
+	default:
+		return nil, fmt.Errorf("unsupported disk chunk media type %s", descriptor.MediaType)
+	}
 }
 
 func extractLayer(data []byte, rootDir string) error {

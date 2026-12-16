@@ -12,9 +12,11 @@ func TestMediaTypeContract(t *testing.T) {
 		MediaTypeRootfsIncrementalChunk: "application/vnd.paca.rootfs.incremental.chunk.v1+gzip",
 		MediaTypeCacheSnar:              "application/vnd.paca.cache.snar",
 		MediaTypeDiskChunk:              "application/vnd.paca.disk.chunk.v1",
+		MediaTypeDiskChunkGzip:          "application/vnd.paca.disk.chunk.v1+gzip",
 		MediaTypeNVRAM:                  "application/vnd.paca.nvram.v1",
 		MediaTypeAgent:                  "application/vnd.paca.agent.v1+json",
 		MediaTypeVHDXChunk:              "application/vnd.paca.vhdx.chunk.v1",
+		MediaTypeVHDXChunkGzip:          "application/vnd.paca.vhdx.chunk.v1+gzip",
 	}
 	for mediaType, expected := range want {
 		if string(mediaType) != expected {

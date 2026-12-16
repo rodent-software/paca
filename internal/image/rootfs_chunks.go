@@ -11,7 +11,6 @@ import (
 	"os"
 	"sort"
 	"strconv"
-	"time"
 
 	"rodent.software/paca/artifact"
 )
@@ -125,18 +124,10 @@ func (w *rootfsChunkWriter) emit() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
-	var compressed bytes.Buffer
-	gz := gzip.NewWriter(&compressed)
-	gz.Header.ModTime = time.Time{}
-	gz.Header.OS = 255
-	if _, err := gz.Write(w.buf); err != nil {
-		_ = gz.Close()
+	data, err := compressChunk(w.buf)
+	if err != nil {
 		return err
 	}
-	if err := gz.Close(); err != nil {
-		return err
-	}
-	data := compressed.Bytes()
 	digest := artifact.FromBytes(data)
 	if _, err := w.store.Put(w.ctx, digest, int64(len(data)), bytes.NewReader(data)); err != nil {
 		return err

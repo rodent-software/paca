@@ -168,6 +168,17 @@ func putBytes(ctx context.Context, store artifact.Store, mediaType artifact.Medi
 	return artifact.Descriptor{MediaType: mediaType, Digest: digest, Size: int64(len(data))}, nil
 }
 
+func compressedDiskChunkType(mediaType artifact.MediaType) (artifact.MediaType, error) {
+	switch mediaType {
+	case artifact.MediaTypeDiskChunk:
+		return artifact.MediaTypeDiskChunkGzip, nil
+	case artifact.MediaTypeVHDXChunk:
+		return artifact.MediaTypeVHDXChunkGzip, nil
+	default:
+		return "", fmt.Errorf("unsupported disk chunk media type %s", mediaType)
+	}
+}
+
 func putDiskChunks(ctx context.Context, store artifact.Store, path string, size int64, mediaType artifact.MediaType, log func(string)) ([]artifact.Descriptor, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -188,19 +199,44 @@ func putDiskChunks(ctx context.Context, store artifact.Store, path string, size 
 		if allZero(data, len(data)) {
 			continue
 		}
-		digest := artifact.FromBytes(data)
-		if _, err := store.Put(ctx, digest, int64(len(data)), bytesReader(data)); err != nil {
+		compressedType, err := compressedDiskChunkType(mediaType)
+		if err != nil {
+			return nil, err
+		}
+		rawDigest := artifact.FromBytes(data)
+		annotations := map[string]string{
+			artifact.AnnotationOffset: strconv.FormatInt(offset, 10),
+		}
+		blob := data
+		blobDigest := rawDigest
+		blobSize := int64(len(data))
+		blobType := mediaType
+		compressed, err := compressChunk(data)
+		if err != nil {
+			return nil, err
+		}
+		if len(compressed) < len(data) {
+			blob = compressed
+			blobDigest = artifact.FromBytes(compressed)
+			blobSize = int64(len(compressed))
+			blobType = compressedType
+			annotations[artifact.AnnotationUncompressedSize] = strconv.Itoa(len(data))
+			annotations[artifact.AnnotationUncompressedDigest] = rawDigest.String()
+		}
+		if _, err := store.Put(ctx, blobDigest, blobSize, bytesReader(blob)); err != nil {
 			return nil, err
 		}
 		descriptors = append(descriptors, artifact.Descriptor{
-			MediaType: mediaType,
-			Digest:    digest,
-			Size:      int64(len(data)),
-			Annotations: map[string]string{
-				artifact.AnnotationOffset: strconv.FormatInt(offset, 10),
-			},
+			MediaType:   blobType,
+			Digest:      blobDigest,
+			Size:        blobSize,
+			Annotations: annotations,
 		})
-		log(fmt.Sprintf("disk chunk at %d (%d bytes)", offset, length))
+		if blobType == compressedType {
+			log(fmt.Sprintf("disk chunk at %d (%d bytes -> %d gzip bytes)", offset, length, len(compressed)))
+		} else {
+			log(fmt.Sprintf("disk chunk at %d (%d bytes)", offset, length))
+		}
 	}
 	return descriptors, nil
 }

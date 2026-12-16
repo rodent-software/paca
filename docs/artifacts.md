@@ -50,9 +50,11 @@ an OCI config.
 | `application/vnd.paca.config.v1+json` | Guest/config blob |
 | `application/vnd.paca.rootfs.layer.v1.tar+gzip` | Legacy monolithic Linux rootfs tar, gzip-compressed |
 | `application/vnd.paca.rootfs.chunk.v1+gzip` | Content-defined chunk of a Linux rootfs tar stream, gzip member |
-| `application/vnd.paca.disk.chunk.v1` | Raw disk chunk (macOS and Windows VZ) |
+| `application/vnd.paca.disk.chunk.v1` | Uncompressed raw disk chunk (macOS and Windows VZ) |
+| `application/vnd.paca.disk.chunk.v1+gzip` | Gzip-compressed raw disk chunk (macOS and Windows VZ) |
 | `application/vnd.paca.nvram.v1` | macOS NVRAM or Windows EFI variable store |
-| `application/vnd.paca.vhdx.chunk.v1` | Windows VHDX disk chunk (Hyper-V/HCS) |
+| `application/vnd.paca.vhdx.chunk.v1` | Uncompressed Windows VHDX disk chunk (Hyper-V/HCS) |
+| `application/vnd.paca.vhdx.chunk.v1+gzip` | Gzip-compressed Windows VHDX disk chunk (Hyper-V/HCS) |
 | `application/vnd.paca.agent.v1+json` | Paca guest-agent marker |
 
 The compression suffix is part of the media type. The current writer splits the
@@ -78,11 +80,17 @@ are not valid output image media types:
 - Raw and VHDX disks are split into 64 MiB chunks.
 - All-zero chunks are omitted.
 - A chunk records its byte offset in `org.paca.offset`.
+- Each nonzero chunk is gzip-compressed before storage when compression reduces
+  its size. Compressed chunks use the `+gzip` media type and record their
+  uncompressed size and digest in `org.paca.uncompressed-size` /
+  `org.paca.uncompressed-digest`. Incompressible chunks fall back to the legacy
+  uncompressed media type.
 - The manifest records the full disk size in `org.paca.disk-size`.
 - A macOS image also has an `application/vnd.paca.nvram.v1` blob.
 - A Windows VHDX image (Hyper-V/HCS) uses `application/vnd.paca.vhdx.chunk.v1`
-  chunks; a Windows arm64 raw disk image (macOS VZ) uses disk chunks plus an
-  `application/vnd.paca.nvram.v1` EFI variable store blob.
+  or `application/vnd.paca.vhdx.chunk.v1+gzip` chunks; a Windows arm64 raw disk
+  image (macOS VZ) uses disk chunks plus an `application/vnd.paca.nvram.v1` EFI
+  variable store blob.
 - The envelope, config and digests are host-neutral. The backend accepts only
   its matching payload: VHDX on Hyper-V/HCS, raw disk + EFI variables on macOS
   VZ, and platform/backend mismatches are refused before boot.
@@ -188,7 +196,8 @@ for the LFS API while continuing to use SSH for metadata commits.
 Metadata commits are ordinary Git pushes to the `paca` branch, so the token or
 Git credentials need write access and branch protection must allow the branch.
 Forge storage, bandwidth, and per-object limits also apply; Linux rootfs layers
-are content-defined chunks, while disk images are split into 64 MiB chunks.
+are content-defined chunks, while disk images are split into 64 MiB chunks and
+gzip-compressed per chunk when compression helps.
 
 `paca image push` writes to a configured remote, `paca build --push` pushes its
 output, and `paca image pull` uses the local store for `paca://local/`

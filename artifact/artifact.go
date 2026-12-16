@@ -80,9 +80,11 @@ const (
 	MediaTypeRootfsIncrementalChunk MediaType = "application/vnd.paca.rootfs.incremental.chunk.v1+gzip"
 	MediaTypeCacheSnar              MediaType = "application/vnd.paca.cache.snar"
 	MediaTypeDiskChunk              MediaType = "application/vnd.paca.disk.chunk.v1"
+	MediaTypeDiskChunkGzip          MediaType = "application/vnd.paca.disk.chunk.v1+gzip"
 	MediaTypeNVRAM                  MediaType = "application/vnd.paca.nvram.v1"
 	MediaTypeAgent                  MediaType = "application/vnd.paca.agent.v1+json"
 	MediaTypeVHDXChunk              MediaType = "application/vnd.paca.vhdx.chunk.v1"
+	MediaTypeVHDXChunkGzip          MediaType = "application/vnd.paca.vhdx.chunk.v1+gzip"
 )
 
 const (
