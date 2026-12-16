@@ -1,0 +1,66 @@
+# The documentation site. MkDocs renders docs/ into dist/site, which
+# `vole pages deploy dist/site` publishes as a snapshot.
+#
+# The theme is the local docs-theme/ directory: the same Everforest dark/medium
+# palette and typography as the forge itself, with no third-party theme or CDN
+# in the build. It is the Rodent documentation theme used by Vole.
+site_name: Paca
+site_description: Fast, disposable VMs with the ergonomics of a container.
+docs_dir: docs
+site_dir: dist/site
+use_directory_urls: true
+
+# The repository this site documents. `repo_url` is a stock MkDocs setting; the
+# theme's top bar reads it, so the source link is changed in one place.
+repo_url: https://rodent.software/paca
+repo_name: rodent.software/paca
+
+theme:
+  name: null
+  custom_dir: docs-theme
+  locale: en
+  # MkDocs only renders a template as a static page when it is listed here. The
+  # site is served by Vole pages, which uses the 404 page for a missing path.
+  static_templates:
+    - 404.html
+
+markdown_extensions:
+  - toc:
+      # The docs already link to heading fragments, so every heading needs a
+      # stable id. "#" is the visible permalink rather than a pilcrow.
+      permalink: "#"
+      toc_depth: 2-3
+  - tables
+  - admonition
+  - fenced_code
+  - codehilite:
+      guess_lang: false
+  - attr_list
+  - def_list
+
+plugins:
+  - search
+
+nav:
+  - Overview: index.md
+  - Get started:
+      - Install: install.md
+  - Platforms:
+      - Linux networking: linux-networking.md
+      - Vole macOS jobs: vole-macos.md
+      - Windows on Hyper-V: windows.md
+      - Replacing Tart: tart-parity.md
+  - Reference:
+      - Pacafile: pacafile.md
+      - Artifacts: artifacts.md
+      - Runtime spec: runtime-spec.md
+      - Signing: signing.md
+      - Licensing: licensing.md
+  - Project:
+      - Scope and measurements: scope.md
+  - Spikes:
+      - Linux KVM: spikes/linux-kvm.md
+      - Direct KVM: spikes/direct-kvm.md
+      - Go/VZ: spikes/vz.md
+      - Hyper-V over HCS: spikes/hyperv.md
+      - Windows HCS boot: spikes/windows-boot.md

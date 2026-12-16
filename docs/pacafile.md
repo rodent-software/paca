@@ -287,7 +287,7 @@ digests used for one build.
 ## Base images
 
 This repository publishes the Linux base images Vole workflows use from the
-`paca` branch of the same repository; [images/](../images/README.md) holds their
+`paca` branch of the same repository; [images/](https://rodent.software/paca/blob/main/images/README.md) holds their
 references, digests, and Pacafile examples. Alpine and Debian are bootstrap
 imports because a Pacafile needs an existing Paca base; the Go images are
 Pacafiles layered on the Debian base.

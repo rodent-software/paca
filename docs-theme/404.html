@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="not-found">
+  <p class="not-found-code">404</p>
+  <h1>Page not found</h1>
+  <p>The page you asked for is not in these docs. Start from the <a href="{{ nav.homepage.url|url }}">introduction</a>, or use search.</p>
+</div>
+{% endblock %}

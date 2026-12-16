@@ -1,7 +1,7 @@
 # The image .vole/workflows/verify.yaml runs in. It carries the Go toolchain
 # (with gcc, so -race works), git and the ssh client, python3 for the link,
-# license, and installer checks, and gnupg so the installer check compares the
-# committed key's fingerprint.
+# license, and installer checks, python3-venv for the docs environment, and
+# gnupg so the installer check compares the committed key's fingerprint.
 #
 # The base image carries Go 1.27.4. go.mod's toolchain directive selects
 # 1.27.5, which the job fetches through GOTOOLCHAIN=auto and caches under
@@ -23,7 +23,7 @@ from: paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64@sha256:fa0
 build:
   shell: /bin/sh -c
   steps:
-    - run: apt-get update && apt-get install -y --no-install-recommends build-essential git openssh-client python3 gnupg ca-certificates && rm -rf /var/lib/apt/lists/*
+    - run: apt-get update && apt-get install -y --no-install-recommends build-essential git openssh-client python3 python3-venv gnupg ca-certificates && rm -rf /var/lib/apt/lists/*
     - run: useradd --uid 1000 --create-home --shell /bin/sh ci
 image:
   env:

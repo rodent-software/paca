@@ -479,7 +479,7 @@ are covered by unit tests.
 ## Pacafile builds
 
 A Windows Pacafile builds a bootable VHDX artifact. See
-[examples/windows/Pacafile](../examples/windows/Pacafile) for a working file:
+[examples/windows/Pacafile](https://rodent.software/paca/blob/main/examples/windows/Pacafile) for a working file:
 
 ```yaml
 name: win-example

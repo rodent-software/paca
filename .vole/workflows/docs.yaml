@@ -1,0 +1,39 @@
+# Builds the MkDocs site and publishes it as the repository's website on every
+# push to main. The trigger is main alone: every branch builds the same site in
+# verify.yaml, but only what lands is what a visitor reads.
+#
+# The job reuses the verify image and the pinned requirements.txt, so the page a
+# push passed is the page the deploy publishes. It declares network: bridge for
+# the pip install; the pages deploy itself is performed by the runner after the
+# steps pass, not from inside the guest.
+#
+# Vole refuses a deploy whose run is no longer the newest commit on the branch,
+# so a queued older run cannot roll the site back. mkdocs.yml sets site_dir, and
+# `vole pages deploy dist/site` is the snapshot the job publishes here.
+version: 1
+name: Docs
+on:
+  push:
+    branches: [main]
+jobs:
+  docs:
+    name: Build and publish the site
+    platform: linux
+    architecture: amd64
+    # The verify image carries python3 and python3-venv, and the same base digest
+    # and toolchain a passing push used. See .vole/images/verify.yaml.
+    image-file: verify
+    network: bridge
+    steps:
+      # --strict turns a broken nav entry, template, or relative link into a
+      # failed job, so a partial build never replaces a working site.
+      - name: build
+        run: |
+          set -eu
+          venv="${TMPDIR:-/tmp}/paca-docs-venv"
+          python3 -m venv "$venv"
+          "$venv/bin/pip" install --disable-pip-version-check --quiet --requirement requirements.txt
+          "$venv/bin/mkdocs" build --strict
+        timeout: 10m
+    pages:
+      path: dist/site
