@@ -3,7 +3,7 @@ title: "kvm: serve shares with an in-process virtio-9p backend"
 state: open
 author: keenan
 base: main
-head: 7bc6799c0219e611a69da759df03b58b31f15b3c
+head: 97b5fd3c8331461d1d0a0690d764a48c0448e4c7
 head_ref: kvm-9p
 created: 2026-12-16T03:49:18Z
 ---
