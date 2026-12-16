@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -17,12 +18,25 @@ import (
 
 // LFSOptions configure a Git LFS blob transport.
 type LFSOptions struct {
-	// Remote is the same Git remote used for the metadata branch. The LFS
-	// session is opened over SSH against this remote.
+	// Remote is the same Git remote used for the metadata branch. SSH remotes
+	// use the pure-SSH git-lfs-transfer protocol; HTTP(S) remotes use the Git
+	// LFS HTTP Batch API.
 	Remote string
 	// TempDir holds downloaded objects while a range reader is open. Empty
 	// uses the operating system's temporary directory.
 	TempDir string
+	// Transport forces "ssh" or "http". Empty selects the transport from the
+	// remote URL scheme. With "http", an SSH remote URL is mapped to its HTTPS
+	// repository URL before opening the Batch API.
+	Transport string
+	// Username and Token override HTTP Basic credentials for the Batch API.
+	// When empty, Paca uses PACA_LFS_USERNAME/PACA_LFS_TOKEN, a host token
+	// such as GITHUB_TOKEN or GITLAB_TOKEN, URL credentials, or git's
+	// credential helper.
+	Username string
+	Token    string
+	// HTTPClient overrides the HTTP client used for Batch API requests.
+	HTTPClient *http.Client
 }
 
 // LFSClient implements artifact.BlobStore over the Git LFS pure-SSH transfer
@@ -32,34 +46,80 @@ type LFSOptions struct {
 // the whole object to a temporary file and serves the requested section from
 // there. The temporary file is removed when the reader is closed.
 type LFSClient struct {
-	remote  string
-	tempDir string
-	dial    func(ctx context.Context, op string) (*lfsSession, error)
+	remote        string
+	tempDir       string
+	dial          func(ctx context.Context, op string) (*lfsSession, error)
+	httpTransport *httpLFSClient
 }
 
 var _ artifact.BlobStore = (*LFSClient)(nil)
 
-// NewLFSClient validates the remote and returns a lazy LFS transport. The SSH
-// session starts on the first Stat, Open or Put.
+// NewLFSClient validates the remote and returns a lazy LFS transport. The
+// network session starts on the first Stat, Open or Put.
 func NewLFSClient(options LFSOptions) (*LFSClient, error) {
 	if strings.TrimSpace(options.Remote) == "" {
 		return nil, errors.New("LFS client needs a remote")
 	}
-	if _, _, _, err := parseSSHRemote(options.Remote); err != nil {
-		return nil, err
+	transport := strings.ToLower(strings.TrimSpace(options.Transport))
+	if transport == "" {
+		if isHTTPRemote(options.Remote) {
+			transport = "http"
+		} else {
+			transport = "ssh"
+		}
 	}
-	client := &LFSClient{
-		remote:  options.Remote,
-		tempDir: options.TempDir,
+	switch transport {
+	case "http":
+		remote := options.Remote
+		if !isHTTPRemote(remote) {
+			converted, err := httpRemoteFromSSH(remote)
+			if err != nil {
+				return nil, err
+			}
+			remote = converted
+		}
+		return newHTTPLFSClient(options, remote)
+	case "ssh":
+		if _, _, _, err := parseSSHRemote(options.Remote); err != nil {
+			return nil, err
+		}
+		client := &LFSClient{
+			remote:  options.Remote,
+			tempDir: options.TempDir,
+		}
+		client.dial = func(ctx context.Context, op string) (*lfsSession, error) {
+			return dialSSH(ctx, options.Remote, op)
+		}
+		return client, nil
+	default:
+		return nil, fmt.Errorf("unknown LFS transport %q: want http or ssh", options.Transport)
 	}
-	client.dial = func(ctx context.Context, op string) (*lfsSession, error) {
-		return dialSSH(ctx, options.Remote, op)
+}
+
+func isHTTPRemote(remote string) bool {
+	lower := strings.ToLower(strings.TrimSpace(remote))
+	return strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")
+}
+
+func httpRemoteFromSSH(remote string) (string, error) {
+	host, _, path, err := parseSSHRemote(remote)
+	if err != nil {
+		return "", err
 	}
-	return client, nil
+	if index := strings.LastIndex(host, "@"); index >= 0 {
+		host = host[index+1:]
+	}
+	if host == "" || path == "" {
+		return "", fmt.Errorf("%q does not name a repository", remote)
+	}
+	return "https://" + host + path, nil
 }
 
 // Stat asks the server for a blob's size without downloading it.
 func (c *LFSClient) Stat(ctx context.Context, digest artifact.Digest) (info artifact.BlobInfo, err error) {
+	if c.httpTransport != nil {
+		return c.httpTransport.stat(ctx, digest)
+	}
 	oid, err := digestOID(digest)
 	if err != nil {
 		return artifact.BlobInfo{}, err
@@ -83,6 +143,9 @@ func (c *LFSClient) Stat(ctx context.Context, digest artifact.Digest) (info arti
 // Open downloads a blob and returns the requested byte range. A negative length
 // means "to the end".
 func (c *LFSClient) Open(ctx context.Context, digest artifact.Digest, offset, length int64) (reader io.ReadCloser, err error) {
+	if c.httpTransport != nil {
+		return c.httpTransport.open(ctx, digest, offset, length)
+	}
 	oid, err := digestOID(digest)
 	if err != nil {
 		return nil, err
@@ -142,6 +205,9 @@ func (c *LFSClient) Open(ctx context.Context, digest artifact.Digest, offset, le
 
 // Put uploads a blob. Existing content is reported as not created.
 func (c *LFSClient) Put(ctx context.Context, digest artifact.Digest, size int64, r io.Reader) (created bool, err error) {
+	if c.httpTransport != nil {
+		return c.httpTransport.put(ctx, digest, size, r)
+	}
 	oid, err := digestOID(digest)
 	if err != nil {
 		return false, err
@@ -224,12 +290,26 @@ func (t *tempReadCloser) Close() error {
 // example, ssh://git@forge.example.com/paca/acme.git maps to
 // "forge.example.com/paca/acme".
 func RemotePrefix(remote string) (string, error) {
-	host, _, path, err := parseSSHRemote(remote)
-	if err != nil {
-		return "", err
-	}
-	if index := strings.LastIndex(host, "@"); index >= 0 {
-		host = host[index+1:]
+	var host, path string
+	if isHTTPRemote(remote) {
+		parsed, err := url.Parse(strings.TrimSpace(remote))
+		if err != nil {
+			return "", fmt.Errorf("%q is not a URL: %w", remote, err)
+		}
+		if parsed.Hostname() == "" {
+			return "", fmt.Errorf("%q has no host", remote)
+		}
+		host = parsed.Hostname()
+		path = parsed.Path
+	} else {
+		var err error
+		host, _, path, err = parseSSHRemote(remote)
+		if err != nil {
+			return "", err
+		}
+		if index := strings.LastIndex(host, "@"); index >= 0 {
+			host = host[index+1:]
+		}
 	}
 	path = strings.TrimSuffix(strings.TrimPrefix(path, "/"), ".git")
 	if host == "" || path == "" {

@@ -112,16 +112,52 @@ blobs under `blobs/sha256`, manifests under `manifests/sha256`, and mutable tags
 under `tags`.
 
 Remote distribution uses a Git repository plus Git LFS: the Paca metadata lives
-on a branch and blobs are content-addressed LFS objects. Vole is the first
-supported host; host-specific code maps `paca://` names to repositories and
-provides authentication, ACLs, provisioning and quotas.
+on a branch and blobs are content-addressed LFS objects. The blob transport is
+chosen from the remote URL: HTTP(S) remotes use the Git LFS HTTP Batch API, and
+SSH remotes use the pure-SSH `git-lfs-transfer` protocol (used by Vole).
+Hosted forges such as GitHub, GitLab, Gitea/Forgejo, and Codeberg work through
+the HTTP Batch API; Vole additionally provides host-side provisioning, ACLs,
+and quotas in its own deployment.
 
-The LFS transport speaks the pure-SSH `git-lfs-transfer` protocol. It uses
-`PACA_SSH_COMMAND` or `GIT_SSH_COMMAND` for the SSH invocation, checks host keys
-strictly by default, accepts `PACA_KNOWN_HOSTS` for an alternate known-hosts
-file, and requires an explicit `PACA_INSECURE_HOST_KEY=1` to disable host-key
-checking. That protocol has no range requests, so a ranged `Open` downloads the
-object to a temporary file and serves the requested section from it.
+The SSH transport uses `PACA_SSH_COMMAND` or `GIT_SSH_COMMAND` for the SSH
+invocation, checks host keys strictly by default, accepts `PACA_KNOWN_HOSTS` for
+an alternate known-hosts file, and requires an explicit
+`PACA_INSECURE_HOST_KEY=1` to disable host-key checking. That protocol has no
+range requests, so a ranged `Open` downloads the object to a temporary file and
+serves the requested section from it. The HTTP transport uses standard ranged
+GET requests when the server supports them, follows presigned action URLs
+without forwarding forge credentials to another origin, and verifies TLS.
+
+### Hosted forges (GitHub, GitLab, and others)
+
+Configure an HTTPS remote and a token:
+
+```sh
+export PACA_REMOTE=https://github.com/acme/paca-images.git
+export PACA_LFS_TOKEN=...   # or GITHUB_TOKEN; GitLab also accepts GITLAB_TOKEN
+paca image push alpine --to paca://github.com/acme/paca-images/images/alpine:latest
+```
+
+Reference prefixes are derived from the HTTPS URL the same way as SSH URLs, so
+`https://gitlab.com/group/subgroup/paca-images.git` maps to
+`gitlab.com/group/subgroup/paca-images`.
+
+For HTTP credentials, `PACA_LFS_TOKEN` and `PACA_LFS_USERNAME` override URL
+credentials and `git credential fill`. Host token variables `GITHUB_TOKEN` and
+`GITLAB_TOKEN` are used when no Paca token is set. Without a token, Paca falls
+back to the configured Git credential helper, which is also what the metadata
+branch push uses. Default usernames are `x-access-token` for GitHub hosts,
+`oauth2` for GitLab hosts, and `git` otherwise; set `PACA_LFS_USERNAME` when a
+forge expects a different username.
+
+If the metadata remote is SSH but the forge should serve LFS over HTTPS, set
+`PACA_LFS_TRANSPORT=http`; Paca maps the SSH remote to its HTTPS repository URL
+for the LFS API while continuing to use SSH for metadata commits.
+
+Metadata commits are ordinary Git pushes to the `paca` branch, so the token or
+Git credentials need write access and branch protection must allow the branch.
+Forge storage, bandwidth, and per-object limits also apply; Linux rootfs layers
+are currently one blob, while disk images are split into 64 MiB chunks.
 
 `paca image push` writes to a configured remote, `paca build --push` pushes its
 output, and `paca image pull` uses the local store for `paca://local/`

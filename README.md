@@ -89,8 +89,9 @@ for one job and 185 ms for two concurrent jobs.
   output digest in the lockfile and manifest. `--require-pinned` rejects a tag
   base for release CI.
 - **Local and remote stores.** `paca image save` writes to the local artifact
-  store; `paca image push` and `paca image pull` use Git + LFS. Vole is the first
-  supported host.
+  store; `paca image push` and `paca image pull` use Git + LFS. Vole and hosted
+  Git forges that implement the LFS HTTP Batch API (GitHub, GitLab, Gitea,
+  Forgejo, and others) are supported.
 - **Builds with a real cache.** Pacafiles describe the base, steps, context,
   and secrets. Linux caches incremental rootfs layers; macOS caches APFS
   clones of the disk and NVRAM; Windows caches paused HCS guest state plus

@@ -127,8 +127,9 @@ func newRemoteRepository(homeDir string, spec remoteSpec) (gitlfs.Repository, er
 		return nil, err
 	}
 	client, err := gitlfs.NewLFSClient(gitlfs.LFSOptions{
-		Remote:  spec.URL,
-		TempDir: tempDir,
+		Remote:    spec.URL,
+		TempDir:   tempDir,
+		Transport: strings.TrimSpace(os.Getenv("PACA_LFS_TRANSPORT")),
 	})
 	if err != nil {
 		return nil, err
