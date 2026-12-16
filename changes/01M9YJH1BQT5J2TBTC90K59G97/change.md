@@ -9,7 +9,7 @@ created: 2026-12-16T04:42:17Z
 ---
 Stacks on #147.
 
-- extract `internal/agent/process.go` with the shared pipe setup, PID/stdout/stderr/stdin accessors, Wait, and Close logic; add small Unux/Windows `signalProcess` and `processExitStatus` hooks
+- extract `internal/agent/process.go` with the shared pipe setup, PID/stdout/stderr/stdin accessors, Wait, and Close logic; add small Unix/Windows `signalProcess` and `processExitStatus` hooks
 - share the Unix adapter (`adapter_unix.go`) between Linux and Darwin; platform files now only provide `prepareUnixCommand` and user lookup (`resolveLinuxUser`/`resolveDarwinUser`)
 - simplify the Windows adapter to use the shared process wrapper
 - extract the shared AF_VSOCK listener/address/connection implementation (`listen_vsock.go`); Linux and Darwin platform files now only supply socket creation and deadline behavior
