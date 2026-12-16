@@ -1,11 +1,15 @@
 ---
 title: "spike: boot OVMF and Linux EFI-stub on direct KVM"
-state: open
+state: merged
 author: keenan
 base: main
 head: afa3fe62090ff65934283dd16bcab68ac781975c
 head_ref: issue/158-direct-uefi-spike
 created: 2026-12-16T17:35:43Z
+merged_base: a21daa28c2ecc4f7df4f62ba8c0d2ada25829b4f
+merged_head: afa3fe62090ff65934283dd16bcab68ac781975c
+merged_by: keenan
+merged_at: 2026-12-16T20:16:26Z
 ---
 Spike for #158: boots stock OVMF and a Linux EFI-stub kernel/initramfs on Paca's in-process `/dev/kvm` VMM with no QEMU binary.
 
