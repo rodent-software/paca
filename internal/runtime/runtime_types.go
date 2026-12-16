@@ -101,4 +101,5 @@ type Capabilities struct {
 	Snapshot    bool     `json:"snapshot,omitempty"`
 	VTPM        bool     `json:"vtpm,omitempty"`
 	Linux       bool     `json:"linux,omitempty"`
+	Windows     bool     `json:"windows,omitempty"`
 }

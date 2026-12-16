@@ -16,7 +16,7 @@ import (
 )
 
 func Main() {
-	port := flag.Uint("port", protocol.DefaultPort, "agent port (vsock port; ignored on Windows HvSocket)")
+	port := flag.Uint("port", protocol.DefaultPort, "agent port (vsock port; HvSocket ignores it)")
 	once := flag.Bool("once", false, "serve one connection and exit")
 	showVersion := flag.Bool("version", false, "print the agent version and exit")
 	flag.Parse()

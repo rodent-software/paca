@@ -27,8 +27,8 @@ import (
 	"rodent.software/paca/internal/run"
 )
 
-// Run boots a Linux Paca image and runs one command and returns its exit status.
-func Run(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
+// runLinux boots a Linux Paca image and runs one command and returns its exit status.
+func runLinux(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
 	if options.Snapshot != "" {
 		return 0, errors.New("--snapshot requires a Windows host with Hyper-V")
 	}

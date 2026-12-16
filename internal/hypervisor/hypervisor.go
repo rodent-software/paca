@@ -50,13 +50,15 @@ type KVMConfig struct {
 	GuestCID uint32
 }
 
-// VZConfig holds Virtualization.framework macOS guest options.
+// VZConfig holds Virtualization.framework disk guest options.
 type VZConfig struct {
-	DiskPath      string
-	NVRAMPath     string
-	HardwareModel string
-	ECID          string
-	MACAddress    string
+	DiskPath          string
+	NVRAMPath         string
+	GuestOS           string // darwin (default) or windows
+	HardwareModel     string
+	ECID              string
+	MachineIdentifier string // base64 VZGenericMachineIdentifier (Windows)
+	MACAddress        string
 }
 
 // HCSConfig holds Hyper-V/HCS guest options.

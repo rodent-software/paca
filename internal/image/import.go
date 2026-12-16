@@ -81,6 +81,9 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 			options.DiskFormat = "raw"
 		}
 	}
+	if options.Boot == "disk" && options.DiskFormat != "raw" && options.DiskFormat != "vhdx" {
+		return Image{}, fmt.Errorf("disk format must be raw or vhdx, got %q", options.DiskFormat)
+	}
 
 	target := filepath.Join(homeDir, "vms", options.Name)
 	if existing, err := os.ReadDir(target); err == nil {
@@ -153,7 +156,7 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 		}
 	} else {
 		name := "disk.img"
-		if options.DiskFormat == "vhdx" || options.OS == "windows" {
+		if options.DiskFormat == "vhdx" {
 			name = "disk.vhdx"
 		}
 		if err := copyFile(options.Disk, filepath.Join(tmp, name)); err != nil {

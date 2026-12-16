@@ -177,6 +177,23 @@ type Display struct {
 
 func (c Config) IsMacOS() bool { return c.OS == "darwin" }
 
+// EffectiveDiskFormat returns the configured disk format with the legacy
+// defaults filled in. An explicit format always wins, so a Windows raw disk
+// stays raw while old Windows images with no diskFormat still mean vhdx.
+func (c Config) EffectiveDiskFormat() string {
+	if c.DiskFormat != "" {
+		return c.DiskFormat
+	}
+	switch c.OS {
+	case "windows":
+		return "vhdx"
+	case "linux":
+		return "rootfs"
+	default:
+		return "raw"
+	}
+}
+
 // Validate checks the manifest structure. It does not require every blob to
 // exist; stores validate content when they resolve it.
 func (m Manifest) Validate() error {

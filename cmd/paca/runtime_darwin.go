@@ -24,6 +24,13 @@ func createCommand(args []string) error {
 	pool := os.Getenv("PACA_POOL") != "" && os.Getenv("PACA_POOL") != "0"
 	state, err := parseCreateArgs(args, 180, func(args []string, index *int, state *createParseState) (bool, error) {
 		switch {
+		case args[*index] == "--vtpm" || strings.HasPrefix(args[*index], "--vtpm="):
+			value, err := optionBoolValue(args, index, "--vtpm")
+			if err != nil {
+				return false, err
+			}
+			state.Options.VTPM = value
+			return true, nil
 		case args[*index] == "--pool":
 			state.Options.Pool = true
 			return true, nil

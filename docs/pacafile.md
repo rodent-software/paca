@@ -299,6 +299,9 @@ paca image import base --rootfs ./rootfs --os linux --arch amd64
 paca image import mac-base --disk ./disk.img --nvram ./nvram.bin --os macos --arch arm64
 paca image import win-base --disk ./disk.vhdx --os windows --arch amd64
 paca image prepare win-base
+paca image import win-arm64 --disk ./windows.raw --disk-format raw \
+  --nvram ./efivars.bin --os windows --arch arm64
+paca image prepare win-arm64
 ```
 
 Linux base images on Windows are streamed rootfs layers imported with
@@ -306,13 +309,18 @@ Linux base images on Windows are streamed rootfs layers imported with
 in a guest); `--rootfs <dir>` is rejected because NTFS cannot hold symlinks and
 POSIX modes faithfully. See [windows.md](windows.md).
 
-Windows base images use local VHDX import only for now. The VHDX must already
-have `paca-agent.exe` installed as service `paca-agent`; `paca image prepare`
-records the prepared marker without modifying the disk. See
+Windows base images for Hyper-V/HCS use local VHDX import; the VHDX must
+already have `paca-agent.exe` installed as service `paca-agent`, and
+`paca image prepare` records the prepared marker without modifying the disk.
+A Windows 11 arm64 base for macOS VZ uses a raw disk plus its EFI variable
+store (`--disk-format raw --nvram`), the guest's virtio-net/viosock drivers and
+the agent service; `paca image prepare` records the marker for that image too.
+Windows Pacafile builders remain Hyper-V/HCS-based for now. See
 [windows.md](windows.md).
 
 `--rootfs-tar` accepts a tar (optionally gzip-compressed) instead of a
-directory. Disk imports accept raw or VHDX images; macOS also takes NVRAM.
+directory. Disk imports accept raw or VHDX images; macOS and Windows arm64 VZ
+images also take an EFI variable store with `--nvram`.
 
 Local prepared images with an old OCI or Docker `manifest.json` still load:
 Paca ignores the legacy manifest and `paca image inspect --json` reports

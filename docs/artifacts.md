@@ -42,9 +42,9 @@ an OCI config.
 | `application/vnd.paca.image.v1+json` | Image manifest |
 | `application/vnd.paca.config.v1+json` | Guest/config blob |
 | `application/vnd.paca.rootfs.layer.v1.tar+gzip` | Linux rootfs tar, gzip-compressed |
-| `application/vnd.paca.disk.chunk.v1` | Raw macOS disk chunk |
-| `application/vnd.paca.nvram.v1` | macOS NVRAM blob |
-| `application/vnd.paca.vhdx.chunk.v1` | Windows VHDX disk chunk |
+| `application/vnd.paca.disk.chunk.v1` | Raw disk chunk (macOS and Windows VZ) |
+| `application/vnd.paca.nvram.v1` | macOS NVRAM or Windows EFI variable store |
+| `application/vnd.paca.vhdx.chunk.v1` | Windows VHDX disk chunk (Hyper-V/HCS) |
 | `application/vnd.paca.agent.v1+json` | Paca guest-agent marker |
 
 The compression suffix is part of the media type. The current writer emits the
@@ -68,7 +68,12 @@ are not valid output image media types:
 - A chunk records its byte offset in `org.paca.offset`.
 - The manifest records the full disk size in `org.paca.disk-size`.
 - A macOS image also has an `application/vnd.paca.nvram.v1` blob.
-- A Windows VHDX image uses `application/vnd.paca.vhdx.chunk.v1` chunks.
+- A Windows VHDX image (Hyper-V/HCS) uses `application/vnd.paca.vhdx.chunk.v1`
+  chunks; a Windows arm64 raw disk image (macOS VZ) uses disk chunks plus an
+  `application/vnd.paca.nvram.v1` EFI variable store blob.
+- The envelope, config and digests are host-neutral. The backend accepts only
+  its matching payload: VHDX on Hyper-V/HCS, raw disk + EFI variables on macOS
+  VZ, and platform/backend mismatches are refused before boot.
 
 ## Annotations
 

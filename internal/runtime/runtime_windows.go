@@ -299,6 +299,9 @@ func ensureWindowsImage(homeDir, target string) (image.Image, error) {
 		return image.Image{}, fmt.Errorf("image %s is %s/%s; this Windows host requires a windows/amd64 disk image",
 			img.Name, img.Config.OS, img.Config.Arch)
 	}
+	if err := image.ValidateGuestPlatform(img.Config, runtime.GOOS, runtime.GOARCH, "hcs"); err != nil {
+		return image.Image{}, fmt.Errorf("image %s: %w", img.Name, err)
+	}
 	if img.Config.Arch == "" || img.Config.Arch != runtime.GOARCH {
 		return image.Image{}, fmt.Errorf("image %s is windows/%s; this host can run windows/%s",
 			img.Name, img.Config.Arch, runtime.GOARCH)
@@ -1376,10 +1379,6 @@ func windowsMkdirGuest(state run.State, dir string) error {
 		return fmt.Errorf("prepare guest directory %s failed: %s", dir, strings.TrimSpace(stderr.String()))
 	}
 	return nil
-}
-
-func windowsPSQuote(value string) string {
-	return strings.ReplaceAll(value, "'", "''")
 }
 
 func windowsWriteHostTar(tw *tar.Writer, hostPath, guestPath string, info os.FileInfo) error {

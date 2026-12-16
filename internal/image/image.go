@@ -82,7 +82,7 @@ func (i Image) DiskPath() string {
 		return i.RootfsPath()
 	}
 	name := "disk.img"
-	if i.Config.DiskFormat == "vhdx" || i.Config.OS == "windows" {
+	if i.Config.EffectiveDiskFormat() == "vhdx" {
 		name = "disk.vhdx"
 	}
 	return filepath.Join(i.Dir, name)
@@ -190,11 +190,16 @@ type Summary struct {
 	Manifest       *artifact.Manifest `json:"manifest,omitempty"`
 }
 
-// Driver returns the hypervisor driver name for this guest OS.
-func Driver(osName string) string {
-	switch osName {
+// Driver returns the hypervisor driver name for this guest OS. The driver is a
+// property of the guest artifact (Windows VHDX is Hyper-V; a raw Windows disk
+// is the macOS VZ payload), not of the host inspecting it.
+func Driver(c Config) string {
+	switch c.OS {
 	case "windows":
-		return "hyperv"
+		if c.EffectiveDiskFormat() == "vhdx" {
+			return "hyperv"
+		}
+		return "vz"
 	case "linux":
 		switch runtime.GOOS {
 		case "darwin":
@@ -214,22 +219,12 @@ func (i Image) Summary() Summary {
 		Name:           i.Name,
 		OS:             i.Config.OS,
 		Arch:           i.Config.Arch,
-		Driver:         Driver(i.Config.OS),
-		DiskFormat:     i.Config.DiskFormat,
+		Driver:         Driver(i.Config),
+		DiskFormat:     i.Config.EffectiveDiskFormat(),
 		VTPM:           i.Config.VTPM,
 		Prepared:       i.Prepared(),
 		Manifest:       i.Manifest,
 		LegacyManifest: i.LegacyManifest,
-	}
-	if summary.DiskFormat == "" {
-		switch i.Config.OS {
-		case "windows":
-			summary.DiskFormat = "vhdx"
-		case "linux":
-			summary.DiskFormat = "rootfs"
-		default:
-			summary.DiskFormat = "raw"
-		}
 	}
 	if i.IsRootfs() {
 		if layers, err := i.RootfsLayers(); err == nil && len(layers) > 0 {

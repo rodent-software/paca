@@ -4,9 +4,9 @@
 #   scripts/build-release.sh 0.1.0
 #   VERSION=0.1.0 OUT=dist scripts/build-release.sh
 #
-# The host binary embeds the guest agents and Linux init, so they are built
-# first into internal/agentbin/bin, where //go:embed finds them. Every binary is
-# built with
+# The host binary embeds the guest agents (Darwin, Windows amd64 and arm64, and
+# both Linux architectures) and Linux init, so they are built first into
+# internal/agentbin/bin, where //go:embed finds them. Every binary is built with
 # -trimpath and an empty build id, and the host carries the release version, so
 # the same tag rebuilds byte for byte.
 #
@@ -54,6 +54,7 @@ build_agent() { # os arch name
 echo "building guest agents"
 build_agent darwin arm64 paca-agent-darwin-arm64
 build_agent windows amd64 paca-agent-windows-amd64.exe
+build_agent windows arm64 paca-agent-windows-arm64.exe
 build_agent linux amd64 paca-agent-linux-amd64
 build_agent linux arm64 paca-agent-linux-arm64
 echo "building Linux guest init"

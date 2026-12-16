@@ -126,7 +126,7 @@ func Materialize(
 		}
 	} else {
 		diskName := "disk.img"
-		if config.DiskFormat == "vhdx" || config.OS == "windows" {
+		if config.EffectiveDiskFormat() == "vhdx" {
 			diskName = "disk.vhdx"
 		}
 		diskPath := filepath.Join(tmp, diskName)

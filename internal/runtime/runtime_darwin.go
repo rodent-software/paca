@@ -48,26 +48,45 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		}
 		return createLinux(homeDir, imageName, options)
 	}
-	if img.Config.OS != "darwin" {
-		return run.State{}, fmt.Errorf("image %s is %s/%s; this macOS host runs darwin/arm64 disk images and linux/%s rootfs images",
-			img.Name, img.Config.OS, img.Config.Arch, runtime.GOARCH)
-	}
-	if img.Config.Arch != "arm64" {
-		return run.State{}, fmt.Errorf("image is darwin/%s; macOS guests run only on Apple silicon and use darwin/arm64 disk images", img.Config.Arch)
+	if img.Config.OS != "darwin" && img.Config.OS != "windows" {
+		return run.State{}, fmt.Errorf("image %s is %s/%s; this macOS host runs darwin/arm64 and windows/arm64 disk images and host-architecture linux rootfs images",
+			img.Name, img.Config.OS, img.Config.Arch)
 	}
 	if options.VTPM {
+		if img.Config.OS == "windows" {
+			return run.State{}, errors.New("--vtpm is not available in Virtualization.framework on macOS; vTPM is only supported for Windows guests on Windows Hyper-V/HCS")
+		}
 		return run.State{}, errors.New("--vtpm is only supported for Windows HCS guests")
 	}
-	if options.Network == "bridge" {
-		// Keep the historical bridge alias for macOS disk images. Linux
-		// guests reject it above because the VZ path has no bridge network.
-		options.Network = "nat"
+	if err := image.ValidateGuestPlatform(img.Config, runtime.GOOS, runtime.GOARCH, "vz"); err != nil {
+		return run.State{}, fmt.Errorf("image %s: %w", img.Name, err)
 	}
-	if options.Network == "" {
-		options.Network = "nat"
-	}
-	if options.Network != "none" && options.Network != "nat" {
-		return run.State{}, fmt.Errorf("network must be none or nat")
+	if img.Config.OS == "windows" {
+		if len(options.Shares) > 0 {
+			return run.State{}, errors.New("--share is not supported for Windows guests on macOS VZ yet")
+		}
+		if options.Kernel != "" || options.Initramfs != "" || options.RootfsMode != "" {
+			return run.State{}, errors.New("Linux guest options are not valid for Windows guests")
+		}
+		switch options.Network {
+		case "", "none":
+			options.Network = "none"
+		case "nat":
+		default:
+			return run.State{}, fmt.Errorf("network %q is not supported for Windows guests; use none or nat", options.Network)
+		}
+	} else {
+		if options.Network == "bridge" {
+			// Keep the historical bridge alias for macOS disk images. Linux
+			// guests reject it above because the VZ path has no bridge network.
+			options.Network = "nat"
+		}
+		if options.Network == "" {
+			options.Network = "nat"
+		}
+		if options.Network != "none" && options.Network != "nat" {
+			return run.State{}, fmt.Errorf("network must be none or nat")
+		}
 	}
 	if options.BootTimeout <= 0 {
 		options.BootTimeout = 180 * time.Second
@@ -78,7 +97,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if img.Agent == nil {
 		return run.State{}, fmt.Errorf("%s has no agent; run `paca image prepare %s` first", imageName, imageName)
 	}
-	for _, file := range []string{"config.json", "disk.img", "nvram.bin"} {
+	for _, file := range []string{"config.json", filepath.Base(img.DiskPath()), "nvram.bin"} {
 		if _, err := os.Stat(filepath.Join(imageDir, file)); err != nil {
 			return run.State{}, fmt.Errorf("%s is not an assembled image (missing %s)", imageName, file)
 		}
@@ -222,6 +241,9 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if state.MemoryMiB != nil && *state.MemoryMiB > 0 {
 		memory = uint64(*state.MemoryMiB) << 20
 	}
+	if img.Config.OS == "windows" && len(state.Shares) > 0 {
+		return errors.New("directory shares are not supported for Windows guests on VZ")
+	}
 	shares := make([]hypervisor.Share, 0, len(state.Shares))
 	for _, share := range state.Shares {
 		shares = append(shares, hypervisor.Share{
@@ -236,11 +258,13 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		Shares:      shares,
 		SerialLog:   filepath.Join(runDir, "serial.log"),
 		VZ: &hypervisor.VZConfig{
-			DiskPath:      filepath.Join(runDir, "disk.img"),
-			NVRAMPath:     filepath.Join(runDir, "nvram.bin"),
-			HardwareModel: img.Config.HardwareModel,
-			ECID:          img.Config.ECID,
-			MACAddress:    state.MACAddress,
+			DiskPath:          filepath.Join(runDir, filepath.Base(img.DiskPath())),
+			NVRAMPath:         filepath.Join(runDir, "nvram.bin"),
+			GuestOS:           img.Config.OS,
+			HardwareModel:     img.Config.HardwareModel,
+			ECID:              img.Config.ECID,
+			MachineIdentifier: img.Config.MachineIdentifier,
+			MACAddress:        state.MACAddress,
 		},
 	})
 	if err != nil {
@@ -285,44 +309,61 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 		return err
 	}
-	if network != "none" {
+	if img.Config.OS == "windows" {
+		if network != "none" {
+			address := staticAddress("run:" + state.Name)
+			if err := configureWindowsGuestNetwork(machine, state.AgentPort, address, "192.168.64.1", 24, bootTimeout); err != nil {
+				return err
+			}
+			state.GuestIP = &address
+			_ = state.Save()
+		}
+		state, _ = run.Load(runDir)
+		forwards, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, nil)
+		if err != nil {
+			return err
+		}
+		defer forwards.Close()
+	} else {
+		if network != "none" {
+			agent, err := connectAgent(ctx, machine, state.AgentPort)
+			if err != nil {
+				return err
+			}
+			err = configureNetwork(ctx, agent, state)
+			agent.Close()
+			if err != nil {
+				return err
+			}
+		}
+		state, _ = run.Load(runDir)
+		forwarders, err := startForwards(state)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			for _, closer := range forwarders {
+				_ = closer.Close()
+			}
+		}()
 		agent, err := connectAgent(ctx, machine, state.AgentPort)
 		if err != nil {
 			return err
 		}
-		err = configureNetwork(ctx, agent, state)
+		err = prepareWorkspace(agent, state.Shares)
 		agent.Close()
 		if err != nil {
 			return err
 		}
-	}
-	state, _ = run.Load(runDir)
-	forwarders, err := startForwards(state)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		for _, closer := range forwarders {
-			_ = closer.Close()
+		agent, err = connectAgent(ctx, machine, state.AgentPort)
+		if err != nil {
+			return err
 		}
-	}()
-	agent, err := connectAgent(ctx, machine, state.AgentPort)
-	if err != nil {
-		return err
-	}
-	err = prepareWorkspace(agent, state.Shares)
-	agent.Close()
-	if err != nil {
-		return err
-	}
-	agent, err = connectAgent(ctx, machine, state.AgentPort)
-	if err != nil {
-		return err
-	}
-	err = mountShares(agent, state.Shares)
-	agent.Close()
-	if err != nil {
-		return err
+		err = mountShares(agent, state.Shares)
+		agent.Close()
+		if err != nil {
+			return err
+		}
 	}
 
 	_ = os.Remove(filepath.Join(runDir, run.ReadyName))
@@ -665,10 +706,16 @@ func Copy(homeDir, source, destination string, timeout time.Duration) error {
 		return errors.New("copy needs one host path and one <run>:<guest-path>")
 	}
 	if sourceGuest {
+		if windowsRun(homeDir, sourceRun) {
+			return copyOutWindowsGuest(homeDir, sourceRun, sourcePath, destination, timeout)
+		}
 		if linuxRun(homeDir, sourceRun) {
 			return copyOutLinuxGuest(homeDir, sourceRun, sourcePath, destination, timeout)
 		}
 		return copyOut(homeDir, sourceRun, sourcePath, destination, timeout)
+	}
+	if windowsRun(homeDir, destRun) {
+		return copyInWindowsGuest(homeDir, destRun, destPath, source, timeout)
 	}
 	if linuxRun(homeDir, destRun) {
 		return copyInLinuxGuest(homeDir, destRun, destPath, source, timeout)
@@ -808,10 +855,14 @@ func shutdownGuest(state run.State) {
 		return
 	}
 	defer client.Close()
-	_, _ = client.Exec(protocol.ExecRequest{
-		Command: []string{"/bin/sh", "-c", "/bin/sync; /sbin/shutdown -h now"},
-	}, control.ExecOptions{Timeout: 30 * time.Second})
-	for i := 0; i < 50; i++ {
+	command := []string{"/bin/sh", "-c", "/bin/sync; /sbin/shutdown -h now"}
+	attempts := 50
+	if img, err := image.Load(state.ImageDirectory); err == nil && img.Config.OS == "windows" {
+		command = []string{"shutdown.exe", "/s", "/t", "0"}
+		attempts = 300
+	}
+	_, _ = client.Exec(protocol.ExecRequest{Command: command}, control.ExecOptions{Timeout: 30 * time.Second})
+	for i := 0; i < attempts; i++ {
 		if !state.IsAlive() {
 			return
 		}
@@ -876,7 +927,11 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 			_ = os.RemoveAll(target)
 		}
 	}()
-	for _, file := range []string{"disk.img", "nvram.bin", "config.json", "agent.json"} {
+	img, err := image.Load(state.RunDirectory)
+	if err != nil {
+		return err
+	}
+	for _, file := range []string{filepath.Base(img.DiskPath()), "nvram.bin", "config.json", "agent.json"} {
 		if err := cloneFile(filepath.Join(state.RunDirectory, file), filepath.Join(target, file)); err != nil {
 			return err
 		}

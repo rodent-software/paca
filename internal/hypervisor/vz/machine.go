@@ -39,8 +39,10 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 			config.DiskPath = spec.VZ.DiskPath
 		}
 		config.NVRAMPath = spec.VZ.NVRAMPath
+		config.GuestOS = spec.VZ.GuestOS
 		config.HardwareModel = spec.VZ.HardwareModel
 		config.ECID = spec.VZ.ECID
+		config.MachineIdentifier = spec.VZ.MachineIdentifier
 		config.MACAddress = spec.VZ.MACAddress
 	}
 	machine, err := New(config)

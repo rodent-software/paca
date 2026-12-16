@@ -28,6 +28,9 @@ func HostCapabilities() Capabilities {
 		Services:    false,
 		Root:        false,
 		Pool:        true,
+		Linux:       true,
+		Windows:     runtime.GOARCH == "arm64",
+		VTPM:        false,
 	}
 }
 

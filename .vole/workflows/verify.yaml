@@ -39,11 +39,11 @@ jobs:
         run: go vet ./...
       - name: build
         run: go build ./...
-      # The release builds the guest agents for Darwin, Windows, and both Linux
-      # architectures, embeds them in the host binary, and packages the Windows
-      # host and agent as paca-windows-amd64.zip. Building the same set here
-      # catches a platform or packaging mistake on the push rather than on the
-      # tag.
+      # The release builds the guest agents for Darwin, both Windows and both
+      # Linux architectures, embeds them in the host binary, and packages the
+      # Windows host and agent as paca-windows-amd64.zip. Building the same set
+      # here catches a platform or packaging mistake on the push rather than on
+      # the tag.
       - name: release binaries
         run: ./scripts/build-release.sh 0.0.0 "${TMPDIR:-/tmp}/paca-verify-dist"
         timeout: 20m

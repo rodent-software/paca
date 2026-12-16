@@ -137,7 +137,7 @@ func SaveWithOptions(ctx context.Context, img Image, ref artifact.Reference, sto
 		}
 		manifest.Annotations[artifact.AnnotationDiskSize] = strconv.FormatInt(info.Size(), 10)
 		chunkType := artifact.MediaTypeDiskChunk
-		if img.Config.DiskFormat == "vhdx" || img.Config.OS == "windows" {
+		if img.Config.EffectiveDiskFormat() == "vhdx" {
 			chunkType = artifact.MediaTypeVHDXChunk
 		}
 		chunks, err := putDiskChunks(ctx, store, diskPath, info.Size(), chunkType, log)

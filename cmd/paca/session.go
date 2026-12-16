@@ -76,7 +76,10 @@ func capabilitiesCommand(args []string) error {
 		guests := "guests"
 		switch caps.Backend {
 		case "vz":
-			guests = "macOS guests"
+			guests = "macOS/Linux guests"
+			if caps.Windows {
+				guests = "macOS/Windows/Linux guests"
+			}
 		case "hcs":
 			guests = "Windows/Linux guests"
 		}
@@ -97,6 +100,9 @@ func capabilitiesCommand(args []string) error {
 	}
 	if caps.Linux {
 		fmt.Printf("linux      %v\n", caps.Linux)
+	}
+	if caps.Windows {
+		fmt.Printf("windows    %v\n", caps.Windows)
 	}
 	return nil
 }

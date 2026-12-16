@@ -51,17 +51,19 @@ The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 
 | Host | Guests | Status |
 |---|---|---|
-| macOS on Apple silicon | macOS, `linux/arm64` rootfs | `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish) |
+| macOS on Apple silicon | macOS, `linux/arm64` rootfs, `windows/arm64` raw disk | macOS: `paca create`/`exec`/`cp`/`rm`, warm pool, image build and save; Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish); Windows 11 arm64 guests through VZ (`paca run`, create/exec/cp, NAT, publish; raw disk + EFI variable store, no vTPM) |
 | macOS on Intel | `linux/amd64` rootfs | Linux guests through VZ (`paca run`, create/exec/cp, NAT, publish); no macOS guests |
 | Linux with KVM | Linux rootfs | `paca run`, `create`/`exec`/`cp`, NAT networking, image build and push |
 | Windows with Hyper-V | Windows, `linux/amd64` rootfs | `paca run`, `create`/`exec`/`cp`/`stop`/`rm`/`ps`/`gc`/`ip`, warm pool, opt-in vTPM (`--vtpm`/`build.vtpm`), explicit snapshot restore (`paca snapshot`, `--snapshot`) and Pacafile builds with step caching through HCS and HvSocket; prepared VHDX import only; HCN NAT networking, VSMB host directory shares and agent-tunnelled `--publish`. Linux rootfs guests (`paca assets install-linux`, `run`/`create`/`exec`/`cp`/`commit`, HCN NAT and `ip`, Plan9 `--share`, warm pool, `--rootfs disk`) and Linux Pacafile builds with step caching/`build.caches` run over HCS direct kernel boot with streamed rootfs layers (Linux snapshot restore unsupported by HCS) |
 
 macOS guests require Apple silicon. `paca run` works for `linux/arm64` rootfs
 images on Apple silicon Macs and `linux/amd64` rootfs images on Intel Macs;
-macOS disk images use `paca create` and `paca exec` on Apple silicon. Windows
-support runs on Windows 11 with Hyper-V from the versioned
-`paca-windows-amd64.zip` package (host, guest agent, and guest service scripts)
-or the PowerShell `install.ps1` installer.
+macOS disk images use `paca create` and `paca exec` on Apple silicon. On Apple
+silicon, prepared Windows 11 arm64 raw disk images also run through VZ with a
+vsock agent, NAT and publish (`windows.md`); Windows VHDX stays Hyper-V/HCS-only
+and Windows VZ has no vTPM. Windows support on Hyper-V runs on Windows 11 from
+the versioned `paca-windows-amd64.zip` package (host, guest agent, and guest
+service scripts) or the PowerShell `install.ps1` installer.
 
 Linux is the speed proof. On the pinned development host, cold boot to the first
 command measured p50 395 ms and p95 409 ms, with eight VMs in the density smoke.
@@ -163,7 +165,8 @@ Paca does not import OCI images, run Docker or Podman containers, emulate one
 guest OS inside another, or run macOS guests off Apple hardware. Build caching
 over a remote store, Linux snapshot restore on Windows HCS (unsupported by
 HCS save state for direct-boot Linux guests; tracked in #124), and Windows
-guests on KVM/VZ (#116) are later work. The project is
+guests on Linux KVM (#116) are later work; Windows 11 arm64 guests on macOS VZ
+are implemented without a vTPM (see [windows.md](docs/windows.md)). The project is
 in public alpha: the macOS, Linux and Windows paths are usable, the interfaces
 can still change, and Windows vTPM and snapshot restore are opt-in while the
 warm pool remains the default fast path.

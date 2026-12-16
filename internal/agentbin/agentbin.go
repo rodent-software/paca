@@ -20,10 +20,11 @@ type Platform struct {
 }
 
 var (
-	Darwin     = Platform{OS: "darwin", Arch: "arm64"}
-	Windows    = Platform{OS: "windows", Arch: "amd64"}
-	LinuxAMD64 = Platform{OS: "linux", Arch: "amd64"}
-	LinuxARM64 = Platform{OS: "linux", Arch: "arm64"}
+	Darwin       = Platform{OS: "darwin", Arch: "arm64"}
+	Windows      = Platform{OS: "windows", Arch: "amd64"}
+	WindowsARM64 = Platform{OS: "windows", Arch: "arm64"}
+	LinuxAMD64   = Platform{OS: "linux", Arch: "amd64"}
+	LinuxARM64   = Platform{OS: "linux", Arch: "arm64"}
 )
 
 // Linux returns the agent platform matching the host architecture. Linux
@@ -36,7 +37,7 @@ func Linux() Platform {
 }
 
 // All returns the embedded guest-agent platforms.
-func All() []Platform { return []Platform{Darwin, Windows, LinuxAMD64, LinuxARM64} }
+func All() []Platform { return []Platform{Darwin, Windows, WindowsARM64, LinuxAMD64, LinuxARM64} }
 
 // ErrNotEmbedded means this binary was built without the guest agents.
 var ErrNotEmbedded = errors.New("guest agents are not embedded in this build")
@@ -54,7 +55,7 @@ func (p Platform) String() string { return p.OS + "/" + p.Arch }
 // Validate rejects platforms Paca does not ship agents for.
 func (p Platform) Validate() error {
 	switch p {
-	case Darwin, Windows, LinuxAMD64, LinuxARM64:
+	case Darwin, Windows, WindowsARM64, LinuxAMD64, LinuxARM64:
 		return nil
 	default:
 		return fmt.Errorf("unsupported guest agent platform %s", p)
