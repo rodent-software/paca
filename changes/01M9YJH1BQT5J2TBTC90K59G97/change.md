@@ -1,11 +1,15 @@
 ---
 title: "agent: share process and vsock implementations"
-state: open
+state: merged
 author: keenan
 base: main
 head: 35aa59c2d6634464b7b8e0b21bb5672fdffc7501
 head_ref: agent-dedup
 created: 2026-12-16T04:42:17Z
+merged_base: 733ab7da02d54afa2f769d42f8d6f9a6f2d20578
+merged_head: 35aa59c2d6634464b7b8e0b21bb5672fdffc7501
+merged_by: keenan
+merged_at: 2026-12-16T16:11:36Z
 ---
 Stacks on #147.
 
