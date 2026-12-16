@@ -1,11 +1,15 @@
 ---
 title: "spike: add modern virtio-net-pci Ethernet device"
-state: open
+state: merged
 author: keenan
 base: main
 head: 00e48ddd7d0b1290fdeff985a00bc8134b1aba56
 head_ref: issue/158-virtio-net-pci
 created: 2026-12-16T18:15:01Z
+merged_base: 9912c9567ab288573430b64f7e7a357458e9ce94
+merged_head: 00e48ddd7d0b1290fdeff985a00bc8134b1aba56
+merged_by: keenan
+merged_at: 2026-12-16T20:17:29Z
 ---
 Next #158 spike stage, stacked on #165: adds a modern `virtio-net-pci` endpoint and proves a Linux `virtio_net` driver can bind it and exchange raw Ethernet frames through the direct KVM VMM with no QEMU.
 
