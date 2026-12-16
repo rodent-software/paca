@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS: productize Linux guest runtime"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T21:34:59Z
 labels:
