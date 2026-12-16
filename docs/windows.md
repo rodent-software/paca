@@ -668,6 +668,10 @@ How a Linux HCS boot works:
 - HCS boots the Alpine kernel directly (`Chipset.LinuxKernelDirect`, schema
   2.5) with the product initramfs and one Plan9 transport share containing
   `rootfs.0000.tar.gz` (and later layers) copied from the local image.
+- The host passes its current UTC time in `paca.time` on the kernel command
+  line; `paca-init` sets the guest wall clock before network or rootfs work, so
+  a Windows host whose RTC is local time does not skew guest TLS or apt date
+  checks.
 - The guest `paca-init` mounts the Plan9 share over AF_VSOCK and extracts the
   layers into a guest tmpfs (real symlinks, modes and ownership), or, with
   `--rootfs disk`, into an 8 GiB dynamic VHDX attached as a Hyper-V SCSI disk

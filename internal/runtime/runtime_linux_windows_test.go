@@ -141,7 +141,7 @@ func TestLinuxHCSCmdlineAndExecRequest(t *testing.T) {
 	for _, want := range []string{
 		"console=ttyS0,115200", "rdinit=/init", "paca.agent=1", "paca.vsock_port=1024",
 		"paca.share_tag=paca-root", "paca.share_port=50001",
-		"paca.rootfs_layers=rootfs.0000.tar.gz,rootfs.0001.tar.gz", "paca.net=0", "paca.scratch=0",
+		"paca.rootfs_layers=rootfs.0000.tar.gz,rootfs.0001.tar.gz", "paca.net=0", "paca.scratch=0", "paca.time=",
 	} {
 		if !strings.Contains(cmdline, want) {
 			t.Fatalf("cmdline missing %q: %s", want, cmdline)

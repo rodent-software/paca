@@ -64,6 +64,18 @@ func mustSymlink(t *testing.T, target, path string) {
 	}
 }
 
+func TestParseHostTime(t *testing.T) {
+	seconds, ok := parseHostTime(" 1700000000 ")
+	if !ok || seconds != 1700000000 {
+		t.Fatalf("parseHostTime = %d, %v", seconds, ok)
+	}
+	for _, value := range []string{"", "0", "-1", "soon", "12x"} {
+		if _, ok := parseHostTime(value); ok {
+			t.Errorf("parseHostTime(%q) accepted", value)
+		}
+	}
+}
+
 func TestVirtio9PMountOptions(t *testing.T) {
 	if !strings.Contains(virtio9PMountOptions, "version=9p2000.L") || !strings.Contains(virtio9PMountOptions, "msize=262144") {
 		t.Fatalf("virtio9PMountOptions = %q", virtio9PMountOptions)

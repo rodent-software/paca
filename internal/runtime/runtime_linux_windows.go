@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -316,7 +317,8 @@ func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int, s
 		" paca.agent=1 paca.vsock_port=" + fmt.Sprintf("%d", image.LinuxAgentPort) +
 		" paca.share_tag=paca-root paca.share_port=" + fmt.Sprintf("%d", linuxHCSSharePort) +
 		" paca.scratch=" + scratchValue +
-		" paca.rootfs_layers=" + strings.Join(layers, ",")
+		" paca.rootfs_layers=" + strings.Join(layers, ",") +
+		" paca.time=" + strconv.FormatInt(time.Now().Unix(), 10)
 	if network == "nat" {
 		if prefix <= 0 {
 			prefix = 24
