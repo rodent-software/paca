@@ -35,6 +35,7 @@ func Main() {
 	log.SetPrefix("paca-init: ")
 
 	mountPseudoFilesystems()
+	syncClockFromCmdline()
 	netEnabled := cmdlineString("paca.net", "0") == "1"
 	loadModules(netEnabled)
 	if err := setLoopbackUp(); err != nil {
@@ -533,4 +534,32 @@ func cmdlineInt(key string, fallback int) int {
 		return fallback
 	}
 	return number
+}
+
+// syncClockFromCmdline sets the wall clock from the host UTC time passed in
+// paca.time. The RTC can be local time on the host (notably Windows), and the
+// kernel reads it as UTC, so guests otherwise inherit a timezone-sized skew
+// that breaks TLS and apt date validation.
+func syncClockFromCmdline() {
+	value := cmdlineString("paca.time", "")
+	if value == "" {
+		return
+	}
+	seconds, ok := parseHostTime(value)
+	if !ok {
+		log.Printf("clock: invalid paca.time %q", value)
+		return
+	}
+	timespec := unix.Timespec{Sec: seconds}
+	if err := unix.ClockSettime(unix.CLOCK_REALTIME, &timespec); err != nil {
+		log.Printf("clock: settime: %v", err)
+	}
+}
+
+func parseHostTime(value string) (int64, bool) {
+	seconds, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || seconds <= 0 {
+		return 0, false
+	}
+	return seconds, true
 }

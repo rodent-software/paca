@@ -246,9 +246,9 @@ func (m *machine) Start(ctx context.Context) error {
 	// its default ACL does not include the VM worker account. Grant the guest
 	// access the same way the vTPM state files are granted; without it HCS start
 	// fails to open the attachment with 0x80070005.
-	if m.linux && m.spec.ScratchDiskPath != "" {
-		if err := hcsGrantVmAccess(m.id, m.spec.ScratchDiskPath); err != nil {
-			return fmt.Errorf("hcs: grant scratch disk access %s: %w", m.spec.ScratchDiskPath, err)
+	if m.linux && linuxCfg.ScratchDiskPath != "" {
+		if err := hcsGrantVmAccess(m.id, linuxCfg.ScratchDiskPath); err != nil {
+			return fmt.Errorf("hcs: grant scratch disk access %s: %w", linuxCfg.ScratchDiskPath, err)
 		}
 	}
 

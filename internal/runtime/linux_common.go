@@ -301,7 +301,8 @@ func linuxCmdline(overlay, scratch bool, network string) string {
 		" paca.scratch=" + scratchValue + " paca.net=" + netValue +
 		" paca.net_port=" + strconv.Itoa(guestNetworkPort) +
 		" paca.net_ip=" + guestNetworkIP + "/24 paca.net_gateway=" + guestGatewayIP +
-		" paca.net_dns=" + guestDNS + " paca.share_transport=" + linuxShareTransport()
+		" paca.net_dns=" + guestDNS + " paca.share_transport=" + linuxShareTransport() +
+		" paca.time=" + strconv.FormatInt(time.Now().Unix(), 10)
 }
 
 func stringPtr(value string) *string { return &value }
