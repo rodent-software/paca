@@ -1,11 +1,15 @@
 ---
 title: "kvm: replace Cloud Hypervisor with the direct KVM VMM"
-state: open
+state: merged
 author: keenan
 base: main
 head: cacf10ea2ac9bf951764328c7885a05e2a18d235
 head_ref: direct-kvm
 created: 2026-12-16T00:10:13Z
+merged_base: a686a2f37336675eadab0d985e0ee0e2e04c10e5
+merged_head: cacf10ea2ac9bf951764328c7885a05e2a18d235
+merged_by: keenan
+merged_at: 2026-12-16T00:14:45Z
 ---
 Replaces Cloud Hypervisor with Paca's in-process direct `/dev/kvm` VMM on
 `linux/amd64` and `linux/arm64`. The spike prototype and the production
