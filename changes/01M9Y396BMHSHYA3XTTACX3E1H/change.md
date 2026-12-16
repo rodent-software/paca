@@ -1,11 +1,15 @@
 ---
 title: "kvm: add the arm64 direct KVM boot path"
-state: open
+state: merged
 author: keenan
 base: main
 head: 4db985c0ec6d062b0fdbd5bdaab081d5492a2c1e
 head_ref: direct-kvm-arm64
 created: 2026-12-16T00:15:51Z
+merged_base: d86e4b127cd44901dad8181f41a6f51a63718e70
+merged_head: 4db985c0ec6d062b0fdbd5bdaab081d5492a2c1e
+merged_by: keenan
+merged_at: 2026-12-16T00:21:57Z
 ---
 Adds the arm64 direct KVM boot path on top of main, after the amd64 direct VMM
 change landed and the split cleanup (#140) restored the amd64-only tree.
