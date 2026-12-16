@@ -2,7 +2,7 @@
 title: "kvm: harden vsock, 9P xattrs and device failure paths"
 state: open
 author: keenan
-base: hypervisor-spec
+base: main
 head: 20d23a76dc97077176a2d53878e7b98b9921277a
 head_ref: kvm-hardening
 created: 2026-12-16T16:24:27Z
