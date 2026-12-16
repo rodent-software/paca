@@ -1,6 +1,6 @@
 ---
 title: "windows: package release and add install and agent service scripts"
-state: open
+state: merged
 author: keenan
 base: main
 head: 5c29f9c16f9da7e6554ea870443e133460cca669
@@ -8,6 +8,10 @@ head_ref: windows-release-install
 closes:
   - 01M9XBZXAS4NY0QCAEZZPGNBJC
 created: 2026-12-16T03:59:48Z
+merged_base: 2f3222d41b0263ddf2771ad8bb600591d78b9042
+merged_head: d79df975177d1f3f1ad921e478e1179982c2162e
+merged_by: keenan
+merged_at: 2026-12-16T04:00:37Z
 ---
 Implements #117: Windows now has a versioned release package and supported install/agent-service path.
 

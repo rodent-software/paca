@@ -1,6 +1,6 @@
 ---
 title: "Package Windows Paca binaries and agent installer"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T17:28:50Z
 labels:
