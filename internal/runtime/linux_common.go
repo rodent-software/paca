@@ -27,8 +27,7 @@ import (
 	"rodent.software/paca/internal/run"
 )
 
-// Run boots a Linux Paca image and runs one command. A non-zero guest status is
-// returned as ExitError; the caller decides whether to print it.
+// Run boots a Linux Paca image and runs one command and returns its exit status.
 func Run(ctx context.Context, homeDir, target string, options RunOptions, command []string) (int32, error) {
 	if options.Snapshot != "" {
 		return 0, errors.New("--snapshot requires a Windows host with Hyper-V")
@@ -174,7 +173,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	defer func() { _ = machine.Stop(context.Background()) }()
 	var net *linuxNetwork
 	if network == "nat" {
-		net, err = startLinuxNetwork(ctx, runDir, machine, options.Log)
+		net, err = startLinuxNetwork(ctx, machine, options.Log)
 		if err != nil {
 			return 0, err
 		}

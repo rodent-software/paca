@@ -241,7 +241,7 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 		return err
 	}
 	if network == "nat" {
-		guestNet, err := startLinuxNetwork(ctx, runDir, machine, nil)
+		guestNet, err := startLinuxNetwork(ctx, machine, nil)
 		if err != nil {
 			return err
 		}

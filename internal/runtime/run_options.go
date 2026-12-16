@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"fmt"
 	"io"
 	"time"
 
@@ -34,8 +33,3 @@ type RunOptions struct {
 	Stderr      io.Writer
 	Log         func(string)
 }
-
-// ExitError reports a non-zero guest status without an infrastructure error.
-type ExitError struct{ Status int32 }
-
-func (e ExitError) Error() string { return fmt.Sprintf("command exited with status %d", e.Status) }

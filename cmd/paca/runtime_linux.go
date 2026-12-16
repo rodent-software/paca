@@ -43,6 +43,8 @@ func sessionCommand(command string, args []string) {
 		err = gcCommand(args)
 	case "ip":
 		err = ipCommand(args)
+	case "capabilities":
+		err = capabilitiesCommand(args)
 	case "__vmhost":
 		err = vmhostCommand(args)
 	default:
@@ -51,6 +53,39 @@ func sessionCommand(command string, args []string) {
 	if err != nil {
 		fail(err)
 	}
+}
+
+func capabilitiesCommand(args []string) error {
+	asJSON := false
+	for _, arg := range args {
+		switch {
+		case arg == "--json":
+			asJSON = true
+		case strings.HasPrefix(arg, "-"):
+			return fmt.Errorf("unknown option %q", arg)
+		default:
+			return errors.New("usage: paca capabilities [--json]")
+		}
+	}
+	caps := runtime.HostCapabilities()
+	if asJSON {
+		data, err := json.MarshalIndent(caps, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(data))
+		return nil
+	}
+	fmt.Printf("backend    %s\n", caps.Backend)
+	fmt.Printf("host       %s/%s, %d CPUs, %s memory\n",
+		caps.OS, caps.Arch, caps.CPUs, humanBytes(int64(caps.MemoryBytes)))
+	fmt.Printf("guests     no fixed limit\n")
+	fmt.Printf("network    %s\n", strings.Join(caps.Network, ", "))
+	fmt.Printf("limits     %v (cpu, memory)\n", caps.Limits)
+	fmt.Printf("services   %v\n", caps.Services)
+	fmt.Printf("root       %v\n", caps.Root)
+	fmt.Printf("warm pool  %v\n", caps.Pool)
+	return nil
 }
 
 func nextValue(args []string, index *int, name string) error {

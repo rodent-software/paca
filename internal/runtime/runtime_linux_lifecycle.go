@@ -314,7 +314,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	}
 	var guestNet *linuxNetwork
 	if network == "nat" {
-		guestNet, err = startLinuxNetwork(ctx, runDir, machine, nil)
+		guestNet, err = startLinuxNetwork(ctx, machine, nil)
 		if err != nil {
 			_ = machine.Stop(ctx)
 			return err
@@ -702,14 +702,14 @@ func GC(homeDir string, dryRun bool) error {
 	return nil
 }
 
-// IP prints the configured guest address; Linux networking is not implemented.
+// IP prints the configured guest address.
 func IP(homeDir, name string) (string, error) {
 	state, err := Find(homeDir, name)
 	if err != nil {
 		return "", err
 	}
 	if state.GuestIP == nil || *state.GuestIP == "" {
-		return "", fmt.Errorf("run %q has no guest address; Linux networking is not implemented yet", name)
+		return "", fmt.Errorf("run %q has no guest address", name)
 	}
 	return *state.GuestIP, nil
 }
