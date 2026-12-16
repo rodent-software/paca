@@ -59,7 +59,7 @@ func newFWCFG(cfg config, _ []byte) (*fwcfgDevice, error) {
 		bytes:  make(map[uint16]int),
 	}
 	loaded := make(map[string][]byte)
-	for name, data := range buildNativeFWCFGFiles(cfg.memMB << 20) {
+	for name, data := range buildNativeFWCFGFiles(cfg.memMB<<20, cfg.swtpmSocket != "") {
 		loaded[name] = data
 	}
 	if cfg.fwcfgTree != "" {

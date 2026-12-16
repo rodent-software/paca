@@ -167,6 +167,13 @@ func main() {
 		park()
 	}
 	logf("PACA-PCI-VIRTIO-NET-OK")
+	if v, _ := cmdlineValue("paca.tpm"); v == "1" {
+		if err := checkTPM(); err != nil {
+			logf("TPM: %v", err)
+			park()
+		}
+		logf("PACA-TPM-OK")
+	}
 	logf("PACA-SPIKE-OK")
 	logf("PACA-POWEROFF-REQUEST")
 	unix.Sync()

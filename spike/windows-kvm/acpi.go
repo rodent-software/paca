@@ -12,7 +12,7 @@ const ecamBase = uint64(0xe0000000)
 // linker/loader script that OVMF needs in order to install tables and boot an
 // EFI payload. The set is deliberately small but includes the PCI root bridge
 // and MCFG entry needed for Linux and Windows to enumerate PCI devices.
-func buildNativeFWCFGFiles(memBytes uint64) map[string][]byte {
+func buildNativeFWCFGFiles(memBytes uint64, tpmEnabled bool) map[string][]byte {
 	files := make(map[string][]byte)
 	align := func(v, a int) int { return (v + a - 1) &^ (a - 1) }
 
@@ -22,7 +22,7 @@ func buildNativeFWCFGFiles(memBytes uint64) map[string][]byte {
 	facs[8] = 1 // version
 	facs[12] = 0
 
-	dsdtBody := buildDSDTBody()
+	dsdtBody := buildDSDTBody(tpmEnabled)
 	dsdt := make([]byte, 36+len(dsdtBody))
 	initACPIHeader(dsdt, "DSDT", 2)
 	copy(dsdt[36:], dsdtBody)
@@ -89,8 +89,26 @@ func buildNativeFWCFGFiles(memBytes uint64) map[string][]byte {
 	fadtOff := align(dsdtOff+len(dsdt), 64)
 	madtOff := align(fadtOff+len(fadt), 64)
 	mcfgOff := align(madtOff+len(madt), 64)
-	xsdtOff := align(mcfgOff+len(mcfg), 64)
-	const xsdtEntries = 5
+	var tpm2 []byte
+	tpm2Off := 0
+	if tpmEnabled {
+		tpm2 = make([]byte, 76)
+		initACPIHeader(tpm2, "TPM2", 4)
+		putLE16(tpm2[36:], 0) // platform class: client
+		putLE16(tpm2[38:], 0)
+		putLE64(tpm2[40:], 0) // TIS MMIO uses control address 0
+		putLE32(tpm2[48:], 6) // ACPI_TPM2_MEMORY_MAPPED
+		tpm2Off = align(mcfgOff+len(mcfg), 64)
+	}
+	xsdtEntries := 5
+	if tpmEnabled {
+		xsdtEntries++
+	}
+	xsdtBase := mcfgOff + len(mcfg)
+	if tpmEnabled {
+		xsdtBase = tpm2Off + len(tpm2)
+	}
+	xsdtOff := align(xsdtBase, 64)
 	xsdt := make([]byte, 36+xsdtEntries*8)
 	initACPIHeader(xsdt, "XSDT", 1)
 	putLE64(xsdt[36:], uint64(facsOff))
@@ -98,6 +116,9 @@ func buildNativeFWCFGFiles(memBytes uint64) map[string][]byte {
 	putLE64(xsdt[52:], uint64(fadtOff))
 	putLE64(xsdt[60:], uint64(madtOff))
 	putLE64(xsdt[68:], uint64(mcfgOff))
+	if tpmEnabled {
+		putLE64(xsdt[76:], uint64(tpm2Off))
+	}
 
 	total := xsdtOff + len(xsdt)
 	tables := make([]byte, total)
@@ -106,6 +127,9 @@ func buildNativeFWCFGFiles(memBytes uint64) map[string][]byte {
 	copy(tables[fadtOff:], fadt)
 	copy(tables[madtOff:], madt)
 	copy(tables[mcfgOff:], mcfg)
+	if tpmEnabled {
+		copy(tables[tpm2Off:], tpm2)
+	}
 	copy(tables[xsdtOff:], xsdt)
 	// Relative pointers initially contain offsets within the blob.
 	putLE32(tables[fadtOff+36:], uint32(facsOff))
@@ -148,6 +172,9 @@ func buildNativeFWCFGFiles(memBytes uint64) map[string][]byte {
 	addChecksum(tablesName, uint32(dsdtOff+9), uint32(dsdtOff), uint32(len(dsdt)))
 	addChecksum(tablesName, uint32(madtOff+9), uint32(madtOff), uint32(len(madt)))
 	addChecksum(tablesName, uint32(mcfgOff+9), uint32(mcfgOff), uint32(len(mcfg)))
+	if tpmEnabled {
+		addChecksum(tablesName, uint32(tpm2Off+9), uint32(tpm2Off), uint32(len(tpm2)))
+	}
 
 	files[tablesName] = tables
 	files["etc/table-loader"] = loader
@@ -162,6 +189,9 @@ func buildNativeFWCFGFiles(memBytes uint64) map[string][]byte {
 	}
 	appendE820(0xfeffc000, 0x4000, 2)
 	appendE820(ecamBase, 0x10000000, 2)
+	if tpmEnabled {
+		appendE820(tpmTISBase, tpmTISSize, 2)
+	}
 	appendE820(0, memBytes, 1)
 	files["etc/e820"] = e820
 	files["etc/boot-fail-wait"] = make([]byte, 4)
@@ -171,7 +201,7 @@ func buildNativeFWCFGFiles(memBytes uint64) map[string][]byte {
 // buildDSDTBody emits a minimal DSDT with an ACPI PCI root bridge (PCI0) and
 // its resource windows. The AML is built by hand because Paca has no ASL
 // compiler dependency.
-func buildDSDTBody() []byte {
+func buildDSDTBody(tpmEnabled bool) []byte {
 	crs := pciRootCRS()
 	var pci0 []byte
 	pci0 = append(pci0, amlNameEisaID("_HID", 0x080AD041)...) // PNP0A08
@@ -192,7 +222,11 @@ func buildDSDTBody() []byte {
 	}
 	pci0 = append(pci0, amlNamePackage("_PRT", prtEntries...)...)
 	device := amlOpPkg([]byte{0x5b, 0x82}, append(amlName("PCI0"), pci0...))
-	root := amlOpPkg([]byte{0x10}, append(amlName("_SB_"), device...))
+	sbBody := append([]byte(nil), device...)
+	if tpmEnabled {
+		sbBody = append(sbBody, tpmDSDTDevice()...)
+	}
+	root := amlOpPkg([]byte{0x10}, append(amlName("_SB_"), sbBody...))
 	// ACPI S5 sleep state: SLP_TYPa = SLP_TYPb = 0.
 	root = append(root, amlNamePackage("_S5_", amlInt(0), amlInt(0))...)
 	return root
@@ -222,6 +256,39 @@ func pciRootCRS() []byte {
 	// EndTag with zero checksum.
 	b = append(b, 0x79, 0x00)
 	return b
+}
+
+func tpmDSDTDevice() []byte {
+	// Memory32Fixed descriptor: read/write, base 0x90000000, length 0x5000.
+	base, size := tpmTISBase, tpmTISSize
+	crs := []byte{
+		0x86, 0x09, 0x01,
+		byte(base), byte(base >> 8), byte(base >> 16), byte(base >> 24),
+		byte(size), byte(size >> 8), byte(size >> 16), byte(size >> 24),
+		0x79, 0x00,
+	}
+	var body []byte
+	body = append(body, amlNameString("_HID", "MSFT0101")...)
+	body = append(body, amlNameInt("_STA", 0x0f)...)
+	body = append(body, amlNameInt("_UID", 1)...)
+	body = append(body, amlNameBuffer("_CRS", crs)...)
+	return amlOpPkg([]byte{0x5b, 0x82}, append(amlName("TPM_"), body...))
+}
+
+func amlNameString(name, value string) []byte {
+	out := []byte{0x08}
+	out = append(out, amlName(name)...)
+	out = append(out, 0x0d) // StringPrefix
+	out = append(out, []byte(value)...)
+	out = append(out, 0)
+	return out
+}
+
+func amlNameInt(name string, value uint64) []byte {
+	out := []byte{0x08}
+	out = append(out, amlName(name)...)
+	out = append(out, amlInt(value)...)
+	return out
 }
 
 func appendWordIO(b []byte, min, max, length uint16) []byte {

@@ -1,17 +1,19 @@
 # Direct KVM Windows/UEFI spike (issue #158)
 
 Status: **spike done for firmware, PCI, virtio-blk with in-process overlay +
-commit, virtio-vsock, virtio-net + gVisor netstack NAT, EFI variable
-persistence and ACPI S5 poweroff**, 2026-12-16. The in-process VMM
+commit, virtio-vsock, virtio-net + gVisor netstack NAT, TPM TIS against swtpm,
+EFI variable persistence and ACPI S5 poweroff**; Secure Boot/SMM deferred,
+2026-12-16. The in-process VMM
 in `spike/windows-kvm` boots stock OVMF, enumerates a Q35 PCI root bridge
 through ACPI/MCFG, reads/writes/flushes a modern `virtio-blk-pci` disk, echoes
 an `AF_VSOCK` connection through a modern `virtio-vsock-pci` device, bridges a
 modern `virtio-net-pci` device to the production-style gVisor netstack/NAT,
 resolves PCI INTx routing through `_PRT`, persists the OVMF variable store,
-and shuts down through ACPI S5 from a Linux EFI-stub guest on `/dev/kvm` with
-no QEMU. This de-risks the direct agent transport, storage, network and
-platform lifecycle; Windows drivers, production integration, TPM and Secure
-Boot remain follow-up work.
+exposes a TPM 2.0 TIS device backed by a swtpm data socket, and shuts down
+through ACPI S5 from a Linux EFI-stub guest on `/dev/kvm` with no QEMU. This
+de-risks the direct agent transport, storage, network, TPM and platform
+lifecycle; Windows drivers, production integration and Secure Boot/SMM remain
+follow-up work.
 
 This spike is standalone and experimental. It does not touch the production
 direct VMM yet. It answers the risky questions from issue #158: what firmware
@@ -47,8 +49,11 @@ The run succeeds when the guest reads sectors 0 and 2, writes a marker to sector
 port 1024 to get its payload echoed, then loads the net modules, brings `eth0`
 up, applies static `192.168.127.2/24` + default route via `192.168.127.1`, and
 connects to `192.168.127.254:<port>` (the gVisor `GatewayVirtualIPs`/NAT mapping
-to `127.0.0.1:<port>`), validating the host's `PACA-NET-TCP-PONG` reply. It
-prints `PACA-SPIKE-OK`, requests poweroff through
+to `127.0.0.1:<port>`), validating the host's `PACA-NET-TCP-PONG` reply. When
+TPM is enabled it maps the TIS MMIO window via `/dev/mem`, requests locality 0,
+sends `TPM2_Startup(CLEAR)` and `TPM2_GetCapability(TPM_PT_MANUFACTURER)`, and
+validates the `IBM\0` manufacturer property from swtpm. It prints
+`PACA-SPIKE-OK`, requests poweroff through
 `reboot(LINUX_REBOOT_CMD_POWER_OFF)` (ACPI S5), and the VMM sees the PM1_CNT
 `SLP_EN` write and exits cleanly with `poweroff=true`. The script also verifies
 the disk write reached the host, that Linux found no unresolved PCI interrupts
@@ -79,11 +84,11 @@ handshake/echo and a TCP round trip through the gVisor netstack NAT, commits
 the overlay, saves the changed OVMF variable store, and powers off via ACPI S5
 in about **0.96 s** wall time (kernel timestamps below are ~0.19 s from boot);
 the second boot from the committed image and saved variable store takes about
-the same:
+the same. With the optional TPM TIS/swtpm proof enabled:
 
 ```
-uefi-spike: exits=151745 elapsed=0.960s serial=20033 bytes marker=false poweroff=true varsDirty=true pflash reads=33402 writes=10847 overlayDirty=1 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=6 rx=6 ctrl=0 tcp=1 signals=12 errors=0
-uefi-spike: exits=147816 elapsed=0.951s serial=20033 bytes marker=false poweroff=true varsDirty=true pflash reads=33402 writes=7999 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 net tx=6 rx=6 ctrl=0 tcp=1 signals=12 errors=0
+uefi-spike: exits=149457 elapsed=0.988s serial=20354 bytes marker=false poweroff=true varsDirty=true pflash reads=33402 writes=10847 overlayDirty=1 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 tpm requests=2 net tx=7 rx=6 ctrl=0 tcp=1 signals=13 errors=0
+uefi-spike: exits=147701 elapsed=0.969s serial=20354 bytes marker=false poweroff=true varsDirty=true pflash reads=33402 writes=7999 vsock accepted=1 echoes=1 tx=4 rx=2 signals=6 errors=0 tpm requests=2 net tx=7 rx=6 ctrl=0 tcp=1 signals=13 errors=0
 ```
 
 Relevant guest log lines:
@@ -104,6 +109,7 @@ spike-init: PACA-PCI-VIRTIO-BLK-READ-OK
 spike-init: PACA-PCI-VIRTIO-BLK-WRITE-OK
 spike-init: PACA-PCI-VIRTIO-VSOCK-OK
 spike-init: PACA-PCI-VIRTIO-NET-OK
+spike-init: PACA-TPM-OK
 spike-init: PACA-SPIKE-OK
 spike-init: PACA-POWEROFF-REQUEST
 ACPI: PM: Preparing to enter system sleep state S5
@@ -224,6 +230,19 @@ tracing OVMF and comparing against a QEMU q35 reference run:
      buffers and raise the queue MSI-X/INTx, waking `KVM_RUN` with `SIGUSR2`.
      Control commands are acknowledged with `VIRTIO_NET_OK` and completed. No
      checksum, GSO, MQ, VLAN or filter features are advertised.
+   - `tpm.go`: TPM 2.0 TIS MMIO device at `0x90000000` (0x5000 window) with
+     five localities, ACCESS/INT_ENABLE/INT_STATUS/INTF_CAPS/STS/DATA_FIFO/
+     INTERFACE_ID/DID_VID/RID registers, command reception/FIFO length
+     tracking, `COMMAND_READY`/`GO`/response flow, and a synchronous data
+     channel to swtpm speaking raw TPM command/response bytes. It does not
+     generate interrupts (guest polls) and does not send swtpm control-channel
+     locality/init commands; swtpm is started with
+     `--flags not-need-init,startup-clear`. ACPI adds a `TPM2` table (rev 4,
+     length 76, platform class client, start method 6 = memory mapped, control
+     address 0) and a DSDT `TPM_` device (`_HID MSFT0101`, `_CRS` Memory32Fixed
+     at `0x90000000`/0x5000, `_STA 0xf`, `_UID 1`); E820 reserves the window.
+     `spikeinit/tpm.go` maps it through `/dev/mem` and runs `TPM2_Startup` +
+     `TPM2_GetCapability(TPM_PT_MANUFACTURER)`, checking for `IBM\0`.
    - `netbridge.go`: frames cross the gVisor `VirtualNetwork` switch using its
      QEMU stream framing (4-byte big-endian length + Ethernet frame) over a
      custom `net.Conn`. The network configuration matches Paca's production
@@ -286,6 +305,21 @@ tracing OVMF and comparing against a QEMU q35 reference run:
   boot, 1 host TCP connection). The `SIGUSR2` wake interrupts `KVM_RUN` with
   `EINTR` and the vCPU thread drains host->guest frames before re-entering the
   guest, so guest memory and virtqueue state stay single-threaded.
+- **TPM TIS works against real swtpm** on the direct VMM: the guest's
+  userspace TIS driver requests locality 0, sends two TPM 2.0 commands, and
+  swtpm returns the IBM manufacturer property (`tpm requests=2` per boot). This
+  is a real TPM 2.0 command path over the spike's TIS MMIO registers, not a
+  fake responder; it does not yet include a TCG2 event log, PPI `_DSM`, IRQ
+  delivery or OVMF TPM initialization (OVMF did not drive the TPM during the
+  proof; the guest did).
+- **Secure Boot/SMM finding:** the non-secure `OVMF_CODE_4M.fd` path needs no
+  SMM and boots in ~1 s. `OVMF_CODE_4M.secboot.fd` stalls before any serial
+  output on the direct VMM (only ~20-70 pflash reads, no VGA/serial); a QEMU
+  q35 reference run with `-machine q35,smm=on` reaches OVMF Secure Boot
+  verification, while `smm=off` stalls the same way. The direct spike has no
+  SMM/SMRAM/SMI model, so Secure Boot is explicitly deferred rather than
+  half-implemented; the initial direct-VMM Windows cell should document
+  Secure Boot as unsupported (or keep QEMU fallback) until an SMM milestone.
 - `_PRT` direct-GSI entries replace the previous unresolved PCI INT A warning
   (`ACPI: Using ACPI for IRQ routing` appears in the log). The legacy INTx
   fallback is unit-tested with MSI-X disabled, but the Linux proof negotiates
@@ -328,17 +362,24 @@ tracing OVMF and comparing against a QEMU q35 reference run:
     merged raw image;
   - `_PRT`/legacy INTx only covers slots 4..6 INTA; there is no hotplug AML,
     `_S3_`, GPE/SCI event delivery or full PCI INTx EOI/level tracking;
-  - no Windows drivers (`viostor`/`viosock`/`NetKVM`), overlay/VHDX handling,
-    TPM or Secure Boot.
+  - TPM is TIS/MMIO only: no CRB interface, no IRQ/SCI, no TCG2 event log,
+    no PPI `_DSM`, no OVMF TPM initialization/measurements, no TIS locality
+    control-channel commands, no Windows `tpm.sys` validation, and swtpm is a
+    host prerequisite (the default proof skips it when absent);
+  - no SMM/Secure Boot support; `OVMF_CODE_4M.secboot.fd` requires SMM and is
+    deferred;
+  - no Windows drivers (`viostor`/`viosock`/`NetKVM`), overlay/VHDX
+    compatibility, production TPM integration or Windows validation.
 - Next stages from issue #158:
   - validate Windows boot with `viostor` against this virtio-blk-pci device, the
-    Windows agent over `viosock`, and `NetKVM` against virtio-net-pci (note the
-    guest kernel in this spike has `CONFIG_TCG_TPM` unset, so a TPM proof needs
-    a rebuilt guest kernel or a host/Windows path);
+    Windows agent over `viosock`, and `NetKVM` against virtio-net-pci, plus
+    Windows `tpm.sys` against TIS/swtpm (the guest Linux kernel here has
+    `CONFIG_TCG_TPM` unset, so the TPM proof uses a tiny `/dev/mem` userspace
+    TIS driver in spikeinit);
   - decide whether production uses a raw overlay (this shape), qcow2 or VHDX
     and replace the spike format with the chosen in-process writer;
-  - TPM TIS/CRB against `swtpm` and Secure Boot/SMM validation (the host has no
-    `swtpm` installed yet; the non-secure OVMF image needs no SMM, while
-    `OVMF_CODE_4M.secboot.fd` stalls before serial output without SMM);
-  - fold the validated platform pieces from this spike into
+  - decide Secure Boot scope: implement SMM/SMRAM/SMI for secboot OVMF or defer
+    Secure Boot (recommended for the first direct-VMM milestone);
+  - fold the validated platform pieces (pflash/EFI vars, ACPI/PCI/virtio-pci,
+    TIS+swtpm, netstack bridge, overlay/commit) from this spike into
     `internal/hypervisor/kvm` and remove the QEMU compatibility backend.

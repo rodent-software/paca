@@ -167,6 +167,7 @@ type config struct {
 	diskPath    string
 	diskOverlay string
 	diskCommit  string
+	swtpmSocket string
 	vsockPort   uint
 	vsockCID    uint64
 	netDevice   bool
@@ -193,6 +194,7 @@ func main() {
 	flag.StringVar(&cfg.diskPath, "disk", "", "attach a raw disk as a modern virtio-blk-pci device")
 	flag.StringVar(&cfg.diskOverlay, "disk-overlay", "", "use a new in-process copy-on-write overlay on top of -disk")
 	flag.StringVar(&cfg.diskCommit, "disk-commit", "", "commit the merged -disk-overlay image to this path on exit")
+	flag.StringVar(&cfg.swtpmSocket, "swtpm", "", "attach a TPM TIS device at 0x90000000 backed by this swtpm data socket")
 	flag.UintVar(&cfg.vsockPort, "vsock-port", 0, "attach a modern virtio-vsock-pci device listening on this host port (0 disables)")
 	flag.Uint64Var(&cfg.vsockCID, "vsock-cid", 3, "guest CID for the virtio-vsock-pci device")
 	flag.BoolVar(&cfg.netDevice, "net", false, "attach a modern virtio-net-pci device bridged to the gVisor netstack")
@@ -246,6 +248,15 @@ func run(cfg config) error {
 		defer pflashTrace.Close()
 	}
 
+	var tpmDev *tpmTISDevice
+	if cfg.swtpmSocket != "" {
+		tpmDev, err = newTPMTISDevice(cfg.swtpmSocket)
+		if err != nil {
+			return err
+		}
+		defer tpmDev.Close()
+		cfg.cmdline = strings.TrimSpace(cfg.cmdline + " paca.tpm=1")
+	}
 	var netEcho *tcpEchoServer
 	if cfg.netDevice {
 		netEcho, err = startTCPEcho(cfg.netTestPort)
@@ -391,6 +402,7 @@ func run(cfg config) error {
 		aliasSize:   ovmfAliasSize,
 		aliasStart:  aliasOffset,
 		pci:         pci,
+		tpm:         tpmDev,
 		virtioBlk:   virtioBlk,
 		virtioVsock: virtioVsock,
 		virtioNet:   virtioNet,
@@ -524,6 +536,9 @@ func run(cfg config) error {
 	if m.virtioVsock != nil {
 		fmt.Fprintf(os.Stderr, " vsock accepted=%d echoes=%d tx=%d rx=%d signals=%d errors=%d", m.virtioVsock.accepted, m.virtioVsock.echoes, m.virtioVsock.packetsTx, m.virtioVsock.packetsRx, m.virtioVsock.signalCalls, m.virtioVsock.signalErrors)
 	}
+	if m.tpm != nil {
+		fmt.Fprintf(os.Stderr, " tpm requests=%d", m.tpm.requests)
+	}
 	if m.virtioNet != nil {
 		tcpConns := int64(0)
 		if netEcho != nil {
@@ -565,6 +580,7 @@ type machine struct {
 	aliasSize    int
 	aliasStart   int
 	pci          *pciConfig
+	tpm          *tpmTISDevice
 	virtioBlk    *virtioPCIDevice
 	virtioVsock  *virtioVsockPCIDevice
 	virtioNet    *virtioNetPCIDevice
@@ -804,6 +820,13 @@ func (m *machine) handleMMIO(run []byte) {
 	data := run[kvmRunMMIOOffset+kvmMMIODataOffset : kvmRunMMIOOffset+kvmMMIODataOffset+8]
 	chunk := data[:length]
 	switch {
+	case m.tpm != nil && addr >= tpmTISBase && addr+uint64(length) <= tpmTISBase+tpmTISSize:
+		off := addr - tpmTISBase
+		if write {
+			m.tpm.MMIOWrite(off, chunk)
+		} else {
+			m.tpm.MMIORead(off, chunk)
+		}
 	case addr >= ovmfFirmwareBase && addr+uint64(length) <= ovmfFirmwareBase+uint64(len(m.vars.mem)):
 		off := int(addr - ovmfFirmwareBase)
 		if write {

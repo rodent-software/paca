@@ -9,7 +9,7 @@ import (
 )
 
 func TestNativeFWCFGFiles(t *testing.T) {
-	files := buildNativeFWCFGFiles(512 << 20)
+	files := buildNativeFWCFGFiles(512<<20, false)
 	for _, name := range []string{"etc/acpi/tables", "etc/table-loader", "etc/e820", "etc/boot-fail-wait"} {
 		if _, ok := files[name]; !ok {
 			t.Fatalf("missing fw_cfg file %q", name)
@@ -78,7 +78,7 @@ func TestNativeFWCFGFiles(t *testing.T) {
 func TestNativeACPILoaderSimulated(t *testing.T) {
 	// Simulate the OVMF table-loader pass enough to verify that the
 	// generated pointers and checksums resolve to valid tables.
-	files := buildNativeFWCFGFiles(512 << 20)
+	files := buildNativeFWCFGFiles(512<<20, false)
 	tables := append([]byte(nil), files["etc/acpi/tables"]...)
 	loader := files["etc/table-loader"]
 	const base = uint64(0x1fb00000)
@@ -149,7 +149,7 @@ func TestNativeACPILoaderSimulated(t *testing.T) {
 }
 
 func TestDSDTContainsPCIRoot(t *testing.T) {
-	files := buildNativeFWCFGFiles(512 << 20)
+	files := buildNativeFWCFGFiles(512<<20, false)
 	tables := files["etc/acpi/tables"]
 	for _, needle := range [][]byte{[]byte("PCI0"), []byte("_HID"), []byte("_CRS"), {0x0c, 0x41, 0xd0, 0x0a, 0x08}} {
 		if !bytes.Contains(tables, needle) {
@@ -179,7 +179,7 @@ func trimNUL(b []byte) []byte {
 }
 
 func TestDSDTContainsPRTAndS5(t *testing.T) {
-	dsdt := buildDSDTBody()
+	dsdt := buildDSDTBody(false)
 	if !bytes.Contains(dsdt, []byte{0x08, '_', 'P', 'R', 'T', 0x12}) {
 		t.Fatal("DSDT is missing Name(_PRT, Package(...))")
 	}
@@ -198,5 +198,62 @@ func TestDSDTContainsPRTAndS5(t *testing.T) {
 	}
 	if !bytes.Contains(dsdt, []byte{0x08, '_', 'S', '5', '_', 0x12}) {
 		t.Fatal("DSDT is missing Name(_S5_, Package(...))")
+	}
+}
+
+func TestNativeFWCFGFilesWithTPM(t *testing.T) {
+	files := buildNativeFWCFGFiles(512<<20, true)
+	tables := files["etc/acpi/tables"]
+	off := bytes.Index(tables, []byte("TPM2"))
+	if off < 0 {
+		t.Fatal("missing TPM2 table")
+	}
+	if len(tables[off:]) < 76 {
+		t.Fatal("TPM2 table truncated")
+	}
+	if got := binary.LittleEndian.Uint32(tables[off+4:]); got != 76 {
+		t.Errorf("TPM2 length = %d, want 76", got)
+	}
+	if got := binary.LittleEndian.Uint32(tables[off+48:]); got != 6 {
+		t.Errorf("TPM2 start method = %d, want 6 (memory mapped)", got)
+	}
+	if got := binary.LittleEndian.Uint64(tables[off+40:]); got != 0 {
+		t.Errorf("TPM2 control address = %#x, want 0 for TIS", got)
+	}
+	if !bytes.Contains(tables, []byte("MSFT0101")) {
+		t.Error("DSDT is missing MSFT0101 TPM device")
+	}
+	if !bytes.Contains(tables, []byte("TPM_")) {
+		t.Error("DSDT is missing TPM_ device name")
+	}
+	// TPM MMIO window is reserved in E820.
+	e820 := files["etc/e820"]
+	if len(e820) != 80 {
+		t.Fatalf("e820 length = %d, want 80", len(e820))
+	}
+	found := false
+	for i := 0; i+20 <= len(e820); i += 20 {
+		base := binary.LittleEndian.Uint64(e820[i:])
+		length := binary.LittleEndian.Uint64(e820[i+8:])
+		typ := binary.LittleEndian.Uint32(e820[i+16:])
+		if base == tpmTISBase && length == tpmTISSize && typ == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("e820 is missing reserved TPM TIS window %#x/%#x", tpmTISBase, tpmTISSize)
+	}
+	loader := files["etc/table-loader"]
+	var ptrs, cksums int
+	for i := 0; i < len(loader); i += 128 {
+		switch binary.LittleEndian.Uint32(loader[i:]) {
+		case 2:
+			ptrs++
+		case 3:
+			cksums++
+		}
+	}
+	if ptrs != 8 || cksums != 6 {
+		t.Fatalf("loader commands with TPM: ptrs=%d cksums=%d, want 8/6", ptrs, cksums)
 	}
 }

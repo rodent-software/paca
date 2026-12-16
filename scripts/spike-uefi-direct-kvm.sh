@@ -2,12 +2,14 @@
 # Spike proof for issue #158: boot stock OVMF on Paca's in-process direct KVM
 # VMM, enumerate PCI via ACPI/MCFG, exercise modern virtio-blk-pci,
 # virtio-vsock-pci and virtio-net-pci (bridged to the gVisor netstack/NAT),
-# persist EFI variables, and power off through ACPI S5 from a Linux EFI-stub
-# guest with no QEMU.
+# persist EFI variables, optionally exercise TPM TIS against swtpm, and power
+# off through ACPI S5 from a Linux EFI-stub guest with no QEMU.
 #
 # Requires a linux/amd64 host with /dev/kvm access, OVMF 4M firmware, the built
 # Linux guest kernel under .build/linux-guest, cpio, and gzip. Run
 # scripts/build-linux-initramfs.sh first if the guest module is missing.
+# Set SWTPM=/path/to/swtpm (or have swtpm in PATH) to enable the TPM TIS proof;
+# without it the script skips the TPM check and tests the rest of the platform.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -16,9 +18,16 @@ OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 KERNEL=${KERNEL:-.build/linux-guest/vmlinuz}
 SERIAL=${SERIAL:-/tmp/paca-uefi-spike-serial.log}
 SERIAL2=${SERIAL2:-/tmp/paca-uefi-spike-serial2.log}
+SWTPM=${SWTPM:-$(command -v swtpm || true)}
+SWTPM_PID=""
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/paca-uefi-spike.XXXXXX")
+SWTPM_SOCK=""
 
 cleanup() {
+  if [ -n "$SWTPM_PID" ]; then
+    kill "$SWTPM_PID" 2>/dev/null || true
+    wait "$SWTPM_PID" 2>/dev/null || true
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -72,9 +81,42 @@ printf 'PACA-DIRECT-VIRTIO-BLK-MAGIC\n' | dd of="$DISK" bs=512 conv=notrunc stat
 printf 'PACA-SECTOR2-OK\n' | dd of="$DISK" bs=1 seek=1024 conv=notrunc status=none
 COMMIT="$WORK/committed.img"
 
+if [ -n "$SWTPM" ] && [ -x "$SWTPM" ]; then
+  mkdir -p "$WORK/swtpm-state"
+  "$SWTPM" socket --tpm2 --tpmstate dir="$WORK/swtpm-state" \
+    --server type=unixio,path="$WORK/swtpm-data.sock" \
+    --ctrl type=unixio,path="$WORK/swtpm-ctrl.sock" \
+    --flags not-need-init,startup-clear \
+    --log file="$WORK/swtpm.log",level=20 >"$WORK/swtpm.out" 2>&1 &
+  SWTPM_PID=$!
+  i=0
+  while [ ! -S "$WORK/swtpm-data.sock" ] && [ "$i" -lt 50 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ ! -S "$WORK/swtpm-data.sock" ]; then
+    echo "swtpm did not create its data socket" >&2
+    cat "$WORK/swtpm.out" >&2 2>/dev/null || true
+    cat "$WORK/swtpm.log" >&2 2>/dev/null || true
+    exit 1
+  fi
+  SWTPM_SOCK="$WORK/swtpm-data.sock"
+  echo "TPM proof enabled with $SWTPM" >&2
+else
+  echo "swtpm not found; skipping TPM TIS proof (set SWTPM=/path/to/swtpm to enable)" >&2
+fi
+
+run_spike() {
+  if [ -n "$SWTPM_SOCK" ]; then
+    .build/spike-uefi-direct-kvm "$@" -swtpm "$SWTPM_SOCK"
+  else
+    .build/spike-uefi-direct-kvm "$@"
+  fi
+}
+
 rm -f "$SERIAL" "$SERIAL2"
 RUN1="$WORK/run1.log"
-if ! .build/spike-uefi-direct-kvm \
+if ! run_spike \
   -ovmf-code "$OVMF_CODE" \
   -ovmf-vars "$OVMF_VARS" \
   -ovmf-vars-out "$WORK/vars-after.fd" \
@@ -103,6 +145,10 @@ grep -q 'spike-init: PACA-PCI-VIRTIO-VSOCK-OK' "$SERIAL" || { echo "virtio-vsock
 grep -q 'spike-init: PACA-PCI-VIRTIO-NET-OK' "$SERIAL" || { echo "virtio-net gVisor NAT TCP verification failed" >&2; exit 1; }
 grep -q 'tcp=1' "$RUN1" || { echo "host TCP echo server did not see the guest connection" >&2; exit 1; }
 grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL" || { echo "guest success marker missing" >&2; exit 1; }
+if [ -n "$SWTPM_SOCK" ]; then
+  grep -q 'spike-init: PACA-TPM-OK' "$SERIAL" || { echo "TPM TIS/swtpm verification failed" >&2; exit 1; }
+  grep -q 'tpm requests=' "$RUN1" || { echo "host TPM device saw no requests" >&2; exit 1; }
+fi
 grep -q 'ACPI: PM: Preparing to enter system sleep state S5' "$SERIAL" || { echo "guest did not enter ACPI S5" >&2; exit 1; }
 grep -q 'poweroff=true' "$RUN1" || { echo "guest did not power off through ACPI S5" >&2; exit 1; }
 if grep -qE "can't derive routing|no GSI" "$SERIAL"; then
@@ -139,7 +185,7 @@ if cmp -s "$WORK/vars-after.fd" "$OVMF_VARS"; then
   exit 1
 fi
 RUN2="$WORK/run2.log"
-if ! .build/spike-uefi-direct-kvm \
+if ! run_spike \
   -ovmf-code "$OVMF_CODE" \
   -ovmf-vars "$WORK/vars-after.fd" \
   -kernel "$KERNEL" \
@@ -156,7 +202,14 @@ if ! .build/spike-uefi-direct-kvm \
   exit 1
 fi
 grep -q 'spike-init: PACA-SPIKE-OK' "$SERIAL2" || { echo "second boot with persisted EFI vars failed" >&2; exit 1; }
+if [ -n "$SWTPM_SOCK" ]; then
+  grep -q 'spike-init: PACA-TPM-OK' "$SERIAL2" || { echo "second boot TPM verification failed" >&2; exit 1; }
+fi
 grep -q 'tcp=1' "$RUN2" || { echo "second boot TCP echo connection missing" >&2; exit 1; }
 grep -q 'poweroff=true' "$RUN2" || { echo "second boot did not power off" >&2; exit 1; }
 cat "$RUN2"
-echo "direct-KVM OVMF/PCI/virtio-blk overlay+commit/virtio-vsock/virtio-net/netstack-NAT boot + ACPI S5 poweroff + EFI vars OK (serial: $SERIAL, $SERIAL2)"
+if [ -n "$SWTPM_SOCK" ]; then
+  echo "direct-KVM OVMF/PCI/virtio-blk overlay+commit/virtio-vsock/virtio-net/netstack-NAT/TPM-TIS boot + ACPI S5 poweroff + EFI vars OK (serial: $SERIAL, $SERIAL2)"
+else
+  echo "direct-KVM OVMF/PCI/virtio-blk overlay+commit/virtio-vsock/virtio-net/netstack-NAT boot + ACPI S5 poweroff + EFI vars OK (serial: $SERIAL, $SERIAL2)"
+fi
