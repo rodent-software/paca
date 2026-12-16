@@ -1,11 +1,15 @@
 ---
 title: "runtime: clean up Cloud Hypervisor leftovers"
-state: open
+state: merged
 author: keenan
 base: main
 head: 51aef1dc15db3d5946298684e6af9e91f1fa290a
 head_ref: cleanup-ch-leftovers
 created: 2026-12-16T04:39:09Z
+merged_base: cb725d0084213556cdf2e80ffb11c25cc9c833f9
+merged_head: 51aef1dc15db3d5946298684e6af9e91f1fa290a
+merged_by: keenan
+merged_at: 2026-12-16T16:06:55Z
 ---
 Small cleanup left over after removing Cloud Hypervisor:
 
