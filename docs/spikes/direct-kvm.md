@@ -21,7 +21,7 @@ The spike itself remains deliberately small and x86_64-only; it also grew the
 minimal MP table used for x86 SMP. The production implementation adds multiple
 shares, the `hypervisor.Machine` / `GuestNetworkAcceptor` lifecycle, and an
 arm64 backend using a generated flattened device tree, GICv3, PSCI and a PL011
-console. It still has no ACPI/PCI.
+console. It still has no ACPI/PCI; the follow-up Windows/UEFI spike is documented in [direct-kvm-windows.md](direct-kvm-windows.md).
 
 ## What the spike implements
 

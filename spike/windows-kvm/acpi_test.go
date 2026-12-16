@@ -1,0 +1,148 @@
+//go:build linux && amd64
+
+package main
+
+import (
+	"encoding/binary"
+	"testing"
+)
+
+func TestNativeFWCFGFiles(t *testing.T) {
+	files := buildNativeFWCFGFiles(512 << 20)
+	for _, name := range []string{"etc/acpi/tables", "etc/table-loader", "etc/e820", "etc/boot-fail-wait"} {
+		if _, ok := files[name]; !ok {
+			t.Fatalf("missing fw_cfg file %q", name)
+		}
+	}
+	tables := files["etc/acpi/tables"]
+	for _, sig := range []string{"FACS", "DSDT", "FACP", "APIC", "XSDT"} {
+		found := false
+		for i := 0; i+4 <= len(tables); i++ {
+			if string(tables[i:i+4]) == sig {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("native ACPI tables do not contain %s", sig)
+		}
+	}
+	loader := files["etc/table-loader"]
+	if len(loader) == 0 || len(loader)%128 != 0 {
+		t.Fatalf("table-loader length %d is not a positive multiple of 128", len(loader))
+	}
+	var allocs, ptrs, cksums int
+	for i := 0; i < len(loader); i += 128 {
+		switch binary.LittleEndian.Uint32(loader[i:]) {
+		case 1:
+			allocs++
+			if got := string(trimNUL(loader[i+4 : i+60])); got != "etc/acpi/tables" {
+				t.Errorf("ALLOCATE file = %q", got)
+			}
+		case 2:
+			ptrs++
+		case 3:
+			cksums++
+		default:
+			t.Fatalf("unknown loader command %d at entry %d", binary.LittleEndian.Uint32(loader[i:]), i/128)
+		}
+	}
+	if allocs != 1 || ptrs != 6 || cksums != 4 {
+		t.Fatalf("loader commands: allocs=%d ptrs=%d cksums=%d", allocs, ptrs, cksums)
+	}
+	e820 := files["etc/e820"]
+	if len(e820) != 40 {
+		t.Fatalf("e820 length = %d, want 40", len(e820))
+	}
+	if got := binary.LittleEndian.Uint64(e820[20:]); got != 0 {
+		t.Errorf("e820 RAM base = %#x, want 0", got)
+	}
+	if got := binary.LittleEndian.Uint64(e820[28:]); got != 512<<20 {
+		t.Errorf("e820 RAM length = %#x, want 512 MiB", got)
+	}
+	if got := binary.LittleEndian.Uint32(e820[36:]); got != 1 {
+		t.Errorf("e820 RAM type = %d, want 1", got)
+	}
+}
+
+func TestNativeACPILoaderSimulated(t *testing.T) {
+	// Simulate the OVMF table-loader pass enough to verify that the
+	// generated pointers and checksums resolve to valid tables.
+	files := buildNativeFWCFGFiles(512 << 20)
+	tables := append([]byte(nil), files["etc/acpi/tables"]...)
+	loader := files["etc/table-loader"]
+	const base = uint64(0x1fb00000)
+	for i := 0; i < len(loader); i += 128 {
+		entry := loader[i:]
+		switch binary.LittleEndian.Uint32(entry) {
+		case 1: // allocate; nothing to mutate in the blob
+		case 2:
+			off := int(binary.LittleEndian.Uint32(entry[116:]))
+			size := int(entry[120])
+			switch size {
+			case 4:
+				binary.LittleEndian.PutUint32(tables[off:], binary.LittleEndian.Uint32(tables[off:])+uint32(base))
+			case 8:
+				binary.LittleEndian.PutUint64(tables[off:], binary.LittleEndian.Uint64(tables[off:])+base)
+			default:
+				t.Fatalf("unexpected pointer size %d", size)
+			}
+		case 3:
+			result := int(binary.LittleEndian.Uint32(entry[60:]))
+			start := int(binary.LittleEndian.Uint32(entry[64:]))
+			length := int(binary.LittleEndian.Uint32(entry[68:]))
+			var sum byte
+			for _, b := range tables[start : start+length] {
+				sum += b
+			}
+			tables[result] = byte(-int(sum))
+		}
+	}
+	for _, sig := range []string{"DSDT", "FACP", "APIC", "XSDT"} {
+		off := -1
+		for i := 0; i+4 <= len(tables); i++ {
+			if string(tables[i:i+4]) == sig {
+				off = i
+				break
+			}
+		}
+		if off < 0 {
+			t.Fatalf("missing table %s", sig)
+		}
+		length := int(binary.LittleEndian.Uint32(tables[off+4:]))
+		if off+length > len(tables) {
+			t.Fatalf("%s length %d exceeds blob", sig, length)
+		}
+		var sum byte
+		for _, b := range tables[off : off+length] {
+			sum += b
+		}
+		if sum != 0 {
+			t.Errorf("%s checksum = %#x, want 0", sig, sum)
+		}
+	}
+	fadtOff := -1
+	for i := 0; i+4 <= len(tables); i++ {
+		if string(tables[i:i+4]) == "FACP" {
+			fadtOff = i
+			break
+		}
+	}
+	dsdt := uint64(binary.LittleEndian.Uint32(tables[fadtOff+40:]))
+	if dsdt <= base || dsdt >= base+uint64(len(tables)) {
+		t.Errorf("FADT DSDT pointer %#x is not inside the allocated blob at %#x", dsdt, base)
+	}
+	off := int(dsdt - base)
+	if string(tables[off:off+4]) != "DSDT" {
+		t.Errorf("FADT DSDT pointer does not point at DSDT")
+	}
+}
+
+func trimNUL(b []byte) []byte {
+	for i, c := range b {
+		if c == 0 {
+			return b[:i]
+		}
+	}
+	return b
+}
