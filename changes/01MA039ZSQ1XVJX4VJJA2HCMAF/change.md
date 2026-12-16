@@ -3,7 +3,7 @@ title: "spike: persist EFI vars, ACPI S5 poweroff and PCI _PRT"
 state: open
 author: keenan
 base: issue/158-virtio-net-pci
-head: 325bddda93f00c2bd0d116878ae2def9c644419c
+head: 641abc3be3d769c534aa6fcd49002c0ee987eec6
 head_ref: issue/158-platform-lifecycle
 created: 2026-12-16T18:54:46Z
 ---
