@@ -294,6 +294,15 @@ func (m *machine) AgentConn(ctx context.Context, port uint32, timeout time.Durat
 			return nil, err
 		}
 	}
+	if !linux {
+		dialCtx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		conn, err := hvsocket.Dial(dialCtx, runtimeID)
+		if err != nil {
+			return nil, fmt.Errorf("guest agent did not answer within %s: %w", timeout, err)
+		}
+		return conn, nil
+	}
 	var lastErr error
 	for {
 		if err := ctx.Err(); err != nil {
@@ -303,17 +312,11 @@ func (m *machine) AgentConn(ctx context.Context, port uint32, timeout time.Durat
 			return nil, err
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		var conn net.Conn
-		var err error
-		if linux {
-			portValue := port
-			if portValue == 0 {
-				portValue = 1024
-			}
-			conn, err = hvsocket.DialVsock(attemptCtx, runtimeID, portValue)
-		} else {
-			conn, err = hvsocket.Dial(attemptCtx, runtimeID)
+		portValue := port
+		if portValue == 0 {
+			portValue = 1024
 		}
+		conn, err := hvsocket.DialVsock(attemptCtx, runtimeID, portValue)
 		cancel()
 		if err == nil {
 			return conn, nil

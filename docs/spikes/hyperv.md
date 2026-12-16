@@ -211,7 +211,7 @@ shut down.
 | Secure Boot / vTPM | Secure Boot `MicrosoftWindows` template works; Hyper-V vTPM works for install; HCS `EnableTpm` needs `GuestState` vmgs/vmrs + `GuestStateOnly` (missing files -> 0x80070002; HcsCreateEmptyGuestStateFile needs elevation, runtime state API does not; portable empty VMGS fixture works; omit UEFI BootThis and Memory.Backing on build 26300); image boots without vTPM |
 | Cleanup after each run | 5/5 verified: no HCS compute system, child disk or Hyper-V VM left; no `Virtualization\ComputeSystems` registry key |
 | Killed host process | with `ShouldTerminateOnLastHandleClosed`, VM/HCS entry vanished; child disk + work dir remained until `-cleanup-only` removed them |
-| Cold boot to guest ping | p50 **30.45 s**, p95 **30.47 s** (samples 30.421, 30.432, 30.450, 30.467, 30.474 s) |
+| Cold boot to guest ping | p50 **30.45 s**, p95 **30.47 s** (samples 30.421, 30.432, 30.450, 30.467, 30.474 s). The spike's sequential early dial paid the ~30 s HvSocket connect stall; the product fix and the ~4.5–5.2 s post-fix cold boot are in [windows-boot.md](windows-boot.md) |
 | Ping round trip | 0.6-13.7 ms (mostly ~0.8-2.8 ms) |
 | Terminate + cleanup | p50 **0.592 s**, p95 **0.645 s** |
 
