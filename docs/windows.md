@@ -15,6 +15,41 @@ the ~30 s Windows connect timeout, so `hvsocket.Dial` overlaps attempts every
 restores connect on the first attempt. This is documented in
 [spikes/windows-boot.md](spikes/windows-boot.md).
 
+## Install
+
+Windows releases attach `paca-windows-amd64.zip` with a documented layout:
+
+```
+paca-windows-amd64.zip
+  paca.exe             versioned host CLI, with all guest agents embedded
+  paca-agent.exe       Windows guest agent for prepared VHDX images
+  install-agent.ps1    install/upgrade the paca-agent service inside a guest
+  uninstall-agent.ps1  remove the paca-agent service and its files inside a guest
+  README.txt           quick extract/install notes
+  LICENSE, NOTICE      notices
+```
+
+Install the host binary from the release channel with the PowerShell installer:
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://rodent.software/paca/channels/stable/install.ps1 -OutFile install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+The installer downloads the zip, verifies it against the release
+`SHA256SUMS`, extracts it to `%LOCALAPPDATA%\Paca\bin`, adds that directory to
+the user PATH, and reports `paca.exe version`. Options include
+`-Version v0.1.0` to pin a release, `-InstallDir <dir>`, `-NoPath`, and
+`-Archive <zip> -Sums <SHA256SUMS>` for an offline install. No Go toolchain or
+administrator shell is required on the host; membership in
+`Hyper-V Administrators` is enough. The package is also attached directly to
+the release page; verify `paca-windows-amd64.zip` against `SHA256SUMS` (and
+signed `SHA256SUMS.asc`) as described in [install.md](install.md#verify-a-direct-download).
+
+Upgrading the host is running the installer again (or replacing the extracted
+files); no host service or daemon is installed. The guest agent is provisioned
+inside the base VHDX with `install-agent.ps1`, as described below.
+
 ## Host requirements
 
 - Windows 11 Pro or Enterprise on x86_64 with Hyper-V enabled (`vmcompute` and
@@ -63,16 +98,24 @@ Windows media or automate Windows Setup/licensing.
    is suitable for testing) and install it into a Gen2 VHDX with Secure Boot
    enabled. An 80 GiB dynamic VHDX is enough for the evaluation image. The guest
    does not need a network adapter after installation.
-2. Install the Windows guest agent from a binary built from this tree:
+2. Install the Windows guest agent inside the guest from the release package:
+   copy `paca-agent.exe`, `install-agent.ps1`, and `uninstall-agent.ps1` from
+   the extracted package into the guest, then run in an elevated guest
+   PowerShell:
 
-   ```sh
-   GOOS=windows GOARCH=amd64 go build -o paca-agent.exe ./internal/agentcmd
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install-agent.ps1
    ```
 
-   Copy `paca-agent.exe` into the guest and register it as an automatic
-   `LocalSystem` service named `paca-agent`. The runtime waits for this service
-   to accept the Paca protocol on HvSocket. Shut the guest down cleanly, then
-   copy the VHDX to the host.
+   This installs `C:\Program Files\Paca\paca-agent.exe` as an automatic
+   `LocalSystem` service named `paca-agent`, idempotently upgrading it when
+   re-run. Pass `-Source <path>` or `-InstallDir <dir>` to override the binary or
+   directory. `uninstall-agent.ps1` stops/deletes the service and removes the
+   install directory (use `-KeepFiles` to keep the binary), leaving no service or
+   temporary files behind. The runtime waits for the service to accept the Paca
+   protocol on HvSocket. Check `Get-Service paca-agent`, shut the guest down
+   cleanly, then copy the VHDX to the host. (For a legacy image whose agent lives
+   at `C:\paca-spike\paca-agent.exe`, use `--agent` when preparing it.)
 3. Import and mark the prepared base:
 
    ```sh
@@ -82,8 +125,9 @@ Windows media or automate Windows Setup/licensing.
 
    `paca image prepare` writes the agent marker for the prepared VHDX; it does
    not inject the agent into the disk. The default marker records
-   `C:\paca-spike\paca-agent.exe` as the guest agent path; pass
-   `--agent <guest-path>` if the binary lives elsewhere.
+   `C:\Program Files\Paca\paca-agent.exe` as the guest agent path, matching
+   `install-agent.ps1`; pass `--agent <guest-path>` if the binary lives
+   elsewhere.
 4. Save the base as a Paca artifact before using it in a Pacafile build:
 
    ```sh
@@ -372,13 +416,14 @@ Limitations and fallback:
 - The snapshot profile does not include network adapters, VSMB shares, or vTPM;
   `--vtpm` with `--snapshot` and `paca snapshot create` on a vTPM-default image
   are rejected before boot.
-- Restore is slower than the 2 s scope target and much slower than the warm
-  pool, so `--snapshot` stays explicit and the warm pool remains the default.
-  An explicit snapshot failure is reported; there is no silent cold-boot or
-  warm-pool fallback for a named snapshot.
+- Restore boot measured p50 1.68 s on the test host, under the 2 s target, but
+  it remains slower than the ~0.4–0.5 s warm-pool claim path, so `--snapshot`
+  stays explicit and the warm pool remains the default. An explicit snapshot
+  failure is reported; there is no silent cold-boot or warm-pool fallback for a
+  named snapshot.
 - A saved snapshot is roughly the size of the guest's dirty VHDX plus memory
-  state. For the tested 2 CPU / 2048 MiB prepared image it used about 535 MiB
-  `state.vmrs` and 4.5 GiB `disk.vhdx`.
+  state. For the tested 2 CPU / 2048 MiB prepared image it used about 295 MiB
+  `state.vmrs` and 3.7 GiB `disk.vhdx` after the boot-time fix.
 - Step-level build caching uses the same saved-state primitives in a separate
   store under `<home>/cache/build/snapshots`; it is independent of named
   `paca snapshot` entries and requires `build.network: none`.
@@ -793,3 +838,21 @@ before boot. After `rm`/`gc`, zero HCS compute systems remained and no run
 directories or `vm.vmgs`/`vm.vmrs` files were left under the home directory or
 outside image stores. The builder's vTPM run also left zero HCS systems and no
 build run/cache directories.
+
+### Packaged Windows release validation
+
+The Windows package was built locally from this tree with version
+`0.1.0-test` using the same packager `scripts/build-release.sh` invokes on
+Linux (`paca-windows-amd64.zip`, 14,513,505 bytes). On `rodent-2` from a clean
+`paca` home and extract directory, with the non-elevated
+`Hyper-V Administrators` token and no Go toolchain used after packaging:
+
+| Check | Result |
+| --- | --- |
+| Reproducible package | two packager runs produced identical bytes and SHA-256; archive entries `LICENSE`, `NOTICE`, `README.txt`, `install-agent.ps1`, `uninstall-agent.ps1`, `paca-agent.exe`, `paca.exe` |
+| `install.ps1` | offline `-Archive/-Sums` install and local-HTTP channel download both verified `SHA256SUMS` and installed `paca 0.1.0-test`; bad checksum and pinned-version mismatch were rejected before copying files |
+| Packaged host `capabilities` | `hcs`, `windows/amd64`, 20 CPUs, 32.0 GiB, 2 guests, network none/nat, warm pool/snapshots/vtpm/linux all true |
+| Packaged host lifecycle | `paca run win-pkg` printed `PACKAGED_RUN_OK` (boot 6.1 s, exec 1.05 s); `create`/`exec`/`cp` host↔guest/`rm` preserved payload; `gc` left zero HCS systems |
+| Packaged host warm pool | `pool fill`, `create --pool`, first `exec` (`PACKAGED_POOL_OK`), `rm`, `pool drain` all succeeded; `paca ps` showed no runs and zero HCS systems remained |
+| Packaged guest agent | `install-agent.ps1` installed `paca-agent 0.1.0-test` as Running/Automatic/LocalSystem with quoted `C:\Program Files\Paca\paca-agent.exe` from both a fresh service-free guest and the legacy `C:\paca-spike` service; re-running upgraded in place with one service, one `paca-agent.exe`, and zero `.paca-agent-*.tmp` files; `uninstall-agent.ps1` removed the service and install directory |
+| Prepared image using package agent | an ephemeral guest with the package agent installed (and the legacy `C:\paca-spike\paca-agent.exe` file removed) was committed with `paca image commit`; `paca image prepare` recorded the default agent path and the committed image cold-booted and answered through the packaged agent (`FINAL_PACKAGE_OK`, boot 5.8 s) |

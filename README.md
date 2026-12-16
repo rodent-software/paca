@@ -59,7 +59,9 @@ The CLI and guest agent stay OS-agnostic. The runtime chooses the hypervisor.
 macOS guests require Apple silicon. `paca run` works for `linux/arm64` rootfs
 images on Apple silicon Macs and `linux/amd64` rootfs images on Intel Macs;
 macOS disk images use `paca create` and `paca exec` on Apple silicon. Windows
-support runs from source on Windows 11 with Hyper-V; packaged Windows installers are a follow-up.
+support runs on Windows 11 with Hyper-V from the versioned
+`paca-windows-amd64.zip` package (host, guest agent, and guest service scripts)
+or the PowerShell `install.ps1` installer.
 
 Linux is the speed proof. On the pinned development host, cold boot to the first
 command measured p50 395 ms and p95 409 ms, with eight VMs in the density smoke.
@@ -103,7 +105,7 @@ Virtualization.framework that ships with the OS.
 
 | You want to | Read |
 |---|---|
-| Install a release | [Install](docs/install.md); apt, dnf, pacman, and the macOS installer |
+| Install a release | [Install](docs/install.md); apt, dnf, pacman, the macOS installer, and the Windows package/installer |
 | Cut a release | [Releasing](RELEASING.md); packages, repositories, signatures, and the SBOM |
 | Run and build Linux microVMs | [Scope and measurements](docs/scope.md); the commands are below |
 | Run macOS jobs from Vole | [macOS jobs with Paca](docs/vole-macos.md) |
@@ -115,8 +117,8 @@ Virtualization.framework that ships with the OS.
 | Configure signing and secrets | [Signing](docs/signing.md) |
 | Check the platform matrix and budget | [Scope](docs/scope.md) |
 
-The release is available as apt, dnf, and pacman packages, and as a macOS
-installer:
+The release is available as apt, dnf, and pacman packages, as a macOS
+installer, and as a Windows package with `install.ps1`:
 
 ```sh
 curl -fsSL https://rodent.software/paca/install.sh | sudo sh   # Linux

@@ -9,7 +9,7 @@ described at the end of this page.
 |---|---|
 | Debian, Ubuntu, Fedora, RHEL, Rocky, AlmaLinux, Arch Linux | the packages and repositories below |
 | macOS on Apple silicon or Intel | [the install script](#install-on-macos) |
-| Windows | not part of the first alpha |
+| Windows 11 Pro or Enterprise with Hyper-V | [the Windows package and installer](#install-on-windows) |
 
 ## Linux package repositories
 
@@ -105,6 +105,34 @@ If Homebrew already owns a `paca` installation, the script leaves it alone and
 tells you to upgrade with Homebrew. A tap formula is a separate repository; see
 [RELEASING.md](../RELEASING.md#homebrew) for the bump flow once it exists.
 
+## Install on Windows
+
+Windows releases attach `paca-windows-amd64.zip`, containing the versioned
+`paca.exe`, `paca-agent.exe`, the guest `install-agent.ps1` and
+`uninstall-agent.ps1` scripts, `README.txt`, `LICENSE`, and `NOTICE`. The
+install script downloads that archive, checks it against the release
+`SHA256SUMS`, extracts it, and installs into the current user's
+`%LOCALAPPDATA%\Paca\bin` (adding that directory to the user PATH):
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://rodent.software/paca/channels/stable/install.ps1 -OutFile install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Pin a release with `-Version v0.1.0`, choose a directory with
+`-InstallDir <dir>`, skip PATH editing with `-NoPath`, or install from an
+already-downloaded release zip with `-Archive <zip> -Sums <SHA256SUMS>`. Run
+`paca.exe version` to check the installed version. No Go toolchain, MSI, or
+administrator shell is needed for the host binary; the host only needs
+membership in `Hyper-V Administrators` and Windows 11 with Hyper-V enabled.
+
+Preparing a Windows base VHDX is a guest-side step documented in
+[windows.md](windows.md#base-image-path): install `paca-agent.exe` in the guest
+with the packaged `install-agent.ps1`, shut the guest down, then run
+`paca.exe image import` and `paca.exe image prepare`. The install/uninstall
+scripts for the guest service are included in the package; the host install
+script only installs the host files.
+
 ## Verify a direct download
 
 Every release attaches binaries and packages, plus `SHA256SUMS` and its detached
@@ -124,6 +152,13 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 On macOS, replace `SHA256SUMS` with `SHA256SUMS.darwin`; that list is not
 GPG-signed, so the package-manager path above is the authenticated install.
+On Windows, `install.ps1` verifies `paca-windows-amd64.zip` against
+`SHA256SUMS`; verify the detached signature before trusting a direct download:
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\paca-windows-amd64.zip
+Select-String -Path .\SHA256SUMS -Pattern 'paca-windows-amd64.zip'
+```
 
 A binary or package that does not match a line in the list was not built by the
 release.

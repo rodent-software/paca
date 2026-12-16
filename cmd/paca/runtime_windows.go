@@ -104,7 +104,7 @@ func nextValue(args []string, index *int, name string) error {
 func imagePrepareCommand(args []string) {
 	var (
 		name, flagHome string
-		guestAgent     = `C:\paca-spike\paca-agent.exe`
+		guestAgent     = `C:\Program Files\Paca\paca-agent.exe`
 		force          bool
 		vtpm           bool
 	)
@@ -191,7 +191,7 @@ func imagePrepareCommand(args []string) {
 	if err := os.WriteFile(filepath.Join(img.Dir, "agent.json"), data, 0o644); err != nil {
 		fail(err)
 	}
-	fmt.Printf("prepared %s (Windows base VHDX must already have paca-agent.exe installed as service paca-agent)\n", name)
+	fmt.Printf("prepared %s (agent %s; the Windows base VHDX must already have it installed as service paca-agent)\n", name, guestAgent)
 }
 
 func imageCommitCommand(args []string) {

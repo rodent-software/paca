@@ -1,7 +1,8 @@
 # Builds the release binaries, packages them as .deb, .rpm, and Arch packages,
 # signs the RPM and Arch packages, writes the apt, yum, and pacman repositories
 # their clients read, signs that metadata, writes a bill of materials, attaches
-# the one-command installer, and publishes everything to the tag's release.
+# the Unix and Windows installers, and publishes everything to the tag's
+# release. The Linux job also builds and attaches paca-windows-amd64.zip.
 #
 # A tag push is the trigger, so the release must be an annotated tag with notes
 # (git tag -a v0.1.0 -F notes.md). Every file below lands on that release page
@@ -126,14 +127,15 @@ jobs:
           python3 scripts/sign-release.py repositories --dist dist \
             --epoch "$SOURCE_DATE_EPOCH" --allow-missing-key
         timeout: 10m
-      # The one-command installer is an artifact, not a web page: it lands in
-      # dist/ before the checksum step, so SHA256SUMS covers it and a channel URL
-      # serves it beside the repository. The check also pins its key constants to
-      # the public key this release publishes.
+      # The one-command installers are artifacts, not web pages: they land in
+      # dist/ before the checksum step, so SHA256SUMS covers them and a channel
+      # URL serves them beside the repository and release package. The check also
+      # pins install.sh's key constants to the public key this release publishes.
       - name: install script
         run: |
           set -eu
           install -m 0755 packaging/install.sh dist/install.sh
+          install -m 0644 packaging/install.ps1 dist/install.ps1
           # The installer pins the committed key file. A local run without a key
           # has no exported key to compare; the real release always does.
           if [ -f dist/paca-release-key.asc ]; then

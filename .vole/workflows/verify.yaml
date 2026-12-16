@@ -40,11 +40,36 @@ jobs:
       - name: build
         run: go build ./...
       # The release builds the guest agents for Darwin, Windows, and both Linux
-      # architectures, and embeds them in the host binary. Building the same set
-      # here catches a platform mistake on the push rather than on the tag.
+      # architectures, embeds them in the host binary, and packages the Windows
+      # host and agent as paca-windows-amd64.zip. Building the same set here
+      # catches a platform or packaging mistake on the push rather than on the
+      # tag.
       - name: release binaries
         run: ./scripts/build-release.sh 0.0.0 "${TMPDIR:-/tmp}/paca-verify-dist"
         timeout: 20m
+      # Check the Windows release archive layout produced by build-release on a
+      # real build, in addition to the packager unit tests in the test step.
+      - name: windows package
+        run: |
+          set -eu
+          python3 - "${TMPDIR:-/tmp}/paca-verify-dist/paca-windows-amd64.zip" <<'PY'
+          import sys, zipfile
+          path = sys.argv[1]
+          with zipfile.ZipFile(path) as z:
+              names = sorted(z.namelist())
+              want = sorted([
+                  'LICENSE', 'NOTICE', 'README.txt',
+                  'install-agent.ps1', 'uninstall-agent.ps1',
+                  'paca-agent.exe', 'paca.exe',
+              ])
+              if names != want:
+                  raise SystemExit(f'windows package entries {names!r}, want {want!r}')
+              for name in want:
+                  if z.getinfo(name).date_time != (1980, 1, 1, 0, 0, 0):
+                      raise SystemExit(f'{name} has non-reproducible timestamp {z.getinfo(name).date_time}')
+          print(f'{path}: {len(names)} entries')
+          PY
+        timeout: 5m
       # The Darwin host is cgo and cannot be built on Linux. The agent is pure
       # Go, so at least the guest half of the Darwin path is compiled here; the
       # release workflow's macOS job builds the host.
@@ -52,10 +77,10 @@ jobs:
         run: |
           set -eu
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o "${TMPDIR:-/tmp}/paca-agent-darwin-arm64" ./cmd/paca-agent
-      # Paca publishes no Windows package yet, but the tree has to keep building
-      # for the agent the host embeds. `go vet` type-checks the test files, which
-      # `go build` does not compile, so it catches a unix-only call before it
-      # becomes a port nobody can start.
+      # The Windows host is cross-built and packaged above; live HCS runs are
+      # validated on a Windows host rather than in branch CI. `go vet`
+      # type-checks the test files, which `go build` does not compile, so it
+      # catches a unix-only call before it becomes a port nobody can start.
       - name: windows build
         run: |
           set -eu

@@ -10,15 +10,18 @@ The trigger is an annotated `v*` tag. `.vole/workflows/release.yaml` runs two
 jobs because Paca has two build environments:
 
 - **Linux** (`release`) builds the Linux host binaries with the four guest agents
-  embedded, builds `.deb`, `.rpm`, and Arch packages for amd64 and arm64, signs
-  the RPM and Arch packages, writes the apt, yum, and pacman repository trees,
-  signs that metadata, attaches the installer, generates a CycloneDX SBOM, and
-  writes and signs `SHA256SUMS`.
+  embedded, cross-builds the versioned Windows host binary and packages it with
+  the Windows guest agent and PowerShell scripts as `paca-windows-amd64.zip`,
+  builds `.deb`, `.rpm`, and Arch packages for amd64 and arm64, signs the RPM
+  and Arch packages, writes the apt, yum, and pacman repository trees, signs
+  that metadata, attaches `install.sh` and `install.ps1`, generates a CycloneDX
+  SBOM, and writes and signs `SHA256SUMS`.
 - **macOS** (`macos`) runs on an Apple silicon runner in a prepared guest. The
   Darwin host is a cgo bridge to Virtualization.framework, so it needs the macOS
   SDK and cannot be cross-compiled on Linux. This job builds
   `paca-darwin-arm64` and `paca-darwin-amd64`, ad-hoc signs both with
-  `packaging/macos.entitlements`, and writes `SHA256SUMS.darwin`.
+  `packaging/macos.entitlements`, and writes `SHA256SUMS.darwin`. It skips the
+  Windows package so the two jobs do not publish the same asset.
 
 Vole has no job graph and no shared artifacts between jobs, so the Linux job
 cannot fold the Darwin binary into its `SHA256SUMS`. The release therefore has
@@ -125,7 +128,10 @@ A Paca release includes:
   guest agents embedded;
 - `paca-darwin-arm64` and `paca-darwin-amd64`, built and ad-hoc signed on the
   macOS runner;
-- `install.sh`, the one-command installer;
+- `paca-windows-amd64.zip` — the Windows host `paca.exe`, `paca-agent.exe`,
+  `install-agent.ps1`, `uninstall-agent.ps1`, `README.txt`, `LICENSE`, and
+  `NOTICE`, built reproducibly by `scripts/windows-package`;
+- `install.sh` and `install.ps1`, the one-command Unix and Windows installers;
 - Debian, RPM, and Arch packages for both architectures, at the release root;
 - `apt/` — a flat Debian repository: the packages, `Packages`,
   `Packages.gz`, `Release`, `InRelease`, and `Release.gpg`;
@@ -144,9 +150,16 @@ A Paca release includes:
   `SHA256SUMS` and is not GPG-signed because the macOS job does not install
   GnuPG; the Homebrew formula pins its checksum in Git.
 
-A Windows package is intentionally absent until Paca's Hyper-V runtime exists.
-The tree still cross-builds for Windows in `verify` so the embedded Windows agent
-cannot rot.
+The Windows package is covered by `SHA256SUMS` and its detached signature, and
+is built by the Linux release job on every tag (the macOS job skips it).
+`scripts/build-release.sh` builds `paca-windows-amd64.exe` with the same
+version stamp and deterministic flags as the Linux and Darwin hosts, then
+`scripts/windows-package` zips it with `paca-agent.exe`, the PowerShell guest
+scripts, notices, and a fixed-timestamp sorted manifest so the archive rebuilds
+byte for byte. Branch `verify` runs the same packaging step and the packager
+unit tests. There is no MSI or package repository for Windows yet; live HCS
+smoke validation is run on a Windows 11 host, as recorded in
+[docs/windows.md](docs/windows.md#measurements-on-the-test-host).
 
 The SBOM lists linked Go modules, their versions and `go.sum` hashes, the Go
 toolchain, and detected license evidence. One SBOM covers both architectures and

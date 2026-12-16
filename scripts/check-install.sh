@@ -38,6 +38,13 @@ sha256() {
 [ -f packaging/install.sh ] || fail "packaging/install.sh is missing"
 [ -x packaging/install.sh ] || fail "packaging/install.sh is not executable"
 [ -f packaging/keys/paca-release.asc ] || fail "packaging/keys/paca-release.asc is missing"
+for script in packaging/install.ps1 packaging/install-agent.ps1 packaging/uninstall-agent.ps1; do
+	[ -s "$script" ] || fail "$script is missing or empty"
+done
+grep -q 'paca-windows-amd64.zip' packaging/install.ps1 || fail "install.ps1 does not name the Windows package"
+grep -q 'SHA256SUMS' packaging/install.ps1 || fail "install.ps1 does not check SHA256SUMS"
+grep -q 'paca-agent' packaging/install-agent.ps1 || fail "install-agent.ps1 does not name the agent"
+grep -q 'paca-agent' packaging/uninstall-agent.ps1 || fail "uninstall-agent.ps1 does not name the agent"
 
 sh -n packaging/install.sh || fail "packaging/install.sh has a syntax error"
 

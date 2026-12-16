@@ -18,7 +18,13 @@ import (
 func Main() {
 	port := flag.Uint("port", protocol.DefaultPort, "agent port (vsock port; ignored on Windows HvSocket)")
 	once := flag.Bool("once", false, "serve one connection and exit")
+	showVersion := flag.Bool("version", false, "print the agent version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("paca-agent " + agentBuildVersion())
+		return
+	}
 
 	if handled, err := maybeRunService(uint32(*port), *once); handled {
 		if err != nil {

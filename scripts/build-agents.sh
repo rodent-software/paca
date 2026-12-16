@@ -4,13 +4,17 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out="$root/internal/agentbin/bin"
 mkdir -p "$out"
+agent_ldflags='-s -w'
+if [ -n "${PACA_VERSION:-}" ]; then
+  agent_ldflags="$agent_ldflags -X rodent.software/paca/internal/agentcmd.version=$PACA_VERSION"
+fi
 
 build_agent() {
   os=$1
   arch=$2
   name=$3
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-    go build -trimpath -ldflags '-s -w' -o "$out/$name" ./cmd/paca-agent
+    go build -trimpath -ldflags "$agent_ldflags" -o "$out/$name" ./cmd/paca-agent
 }
 
 cd "$root"
