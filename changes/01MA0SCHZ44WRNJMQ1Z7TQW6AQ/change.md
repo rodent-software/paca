@@ -1,6 +1,6 @@
 ---
 title: "scripts: report cold-boot timing in the Windows arm64 VZ proof"
-state: open
+state: closed
 author: keenan
 base: main
 head: 88fc75383025ae1091284ca5dc6017207583810e
