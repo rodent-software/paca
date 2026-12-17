@@ -1,6 +1,6 @@
 ---
 title: "Allow remote image pulls with one self-contained reference"
-state: open
+state: closed
 author: keenan
 created: 2026-12-17T19:09:58Z
 ---
