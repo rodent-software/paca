@@ -1,7 +1,8 @@
 # Paca artifacts
 
-Paca images are Paca artifacts. They are not OCI images and do not use OCI
-media types, manifests or registries.
+A Paca artifact is a stored image. Its manifest describes the guest
+configuration and identifies the blobs that reconstruct its filesystem or
+disk. For CLI examples, see [Share images](share-images.md).
 
 ## Manifest
 
@@ -61,8 +62,7 @@ The compression suffix is part of the media type. The current writer splits the
 uncompressed rootfs tar stream with content-defined chunking and gzip-compresses
 each chunk as a separate member; concatenating those members in logical order
 is a valid gzip stream that decompresses to the original tar. Readers still
-accept the legacy monolithic `rootfs.layer.v1.tar+gzip` blob. A future zstd
-writer must use a distinct media type; it must not reuse the gzip name.
+accept the legacy monolithic `rootfs.layer.v1.tar+gzip` blob.
 
 ## Cache media types
 
@@ -141,88 +141,3 @@ Cache snapshot manifests additionally use:
 - `org.paca.snapshot.kind`
 - `org.paca.snapshot.parent`
 - `org.paca.snapshot.snar`
-
-## Distribution
-
-The local store is the current implementation of `artifact.Store`. It keeps
-blobs under `blobs/sha256`, manifests under `manifests/sha256`, and mutable tags
-under `tags`.
-
-Remote distribution uses a Git repository plus Git LFS: the Paca metadata lives
-on a branch and blobs are content-addressed LFS objects. The blob transport is
-chosen from the remote URL: HTTP(S) remotes use the Git LFS HTTP Batch API, and
-SSH remotes use the pure-SSH `git-lfs-transfer` protocol (used by Vole).
-Hosted forges such as GitHub, GitLab, Gitea/Forgejo, and Codeberg work through
-the HTTP Batch API; Vole additionally provides host-side provisioning, ACLs,
-and quotas in its own deployment.
-
-The SSH transport uses `PACA_SSH_COMMAND` or `GIT_SSH_COMMAND` for the SSH
-invocation, checks host keys strictly by default, accepts `PACA_KNOWN_HOSTS` for
-an alternate known-hosts file, and requires an explicit
-`PACA_INSECURE_HOST_KEY=1` to disable host-key checking. That protocol has no
-range requests, so a ranged `Open` downloads the object to a temporary file and
-serves the requested section from it. The HTTP transport uses standard ranged
-GET requests when the server supports them, follows presigned action URLs
-without forwarding forge credentials to another origin, and verifies TLS.
-
-### Hosted forges (GitHub, GitLab, and others)
-
-Configure an HTTPS remote and a token:
-
-```sh
-export PACA_REMOTE=https://github.com/acme/paca-images.git
-export PACA_LFS_TOKEN=...   # or GITHUB_TOKEN; GitLab also accepts GITLAB_TOKEN
-paca image push alpine --to paca://github.com/acme/paca-images/images/alpine:latest
-```
-
-Reference prefixes are derived from the HTTPS URL the same way as SSH URLs, so
-`https://gitlab.com/group/subgroup/paca-images.git` maps to
-`gitlab.com/group/subgroup/paca-images`.
-
-For HTTP credentials, `PACA_LFS_TOKEN` and `PACA_LFS_USERNAME` override URL
-credentials and `git credential fill`. Host token variables `GITHUB_TOKEN` and
-`GITLAB_TOKEN` are used when no Paca token is set. Without a token, Paca falls
-back to the configured Git credential helper, which is also what the metadata
-branch push uses. Default usernames are `x-access-token` for GitHub hosts,
-`oauth2` for GitLab hosts, and `git` otherwise; set `PACA_LFS_USERNAME` when a
-forge expects a different username.
-
-If the metadata remote is SSH but the forge should serve LFS over HTTPS, set
-`PACA_LFS_TRANSPORT=http`; Paca maps the SSH remote to its HTTPS repository URL
-for the LFS API while continuing to use SSH for metadata commits.
-
-Metadata commits are ordinary Git pushes to the `paca` branch, so the token or
-Git credentials need write access and branch protection must allow the branch.
-Forge storage, bandwidth, and per-object limits also apply; Linux rootfs layers
-are content-defined chunks, while disk images are split into 64 MiB chunks and
-gzip-compressed per chunk when compression helps.
-
-`paca image push` writes to a configured remote, `paca build --push` pushes its
-output, and `paca image pull` uses the local store for `paca://local/`
-references and a configured remote otherwise.
-Set one repository with `PACA_REMOTE`; the reference prefix is derived from the
-SSH URL. `PACA_PREFIX` overrides it when a short alias is wanted:
-
-```sh
-export PACA_REMOTE=ssh://git@forge.example.com/paca/acme.git
-paca image push alpine --to paca://forge.example.com/paca/acme/images/alpine:latest
-```
-
-For several repositories, map reference prefixes in `<home>/remotes.json`:
-
-```json
-{
-  "remotes": {
-    "forge.example.com/paca/base": "ssh://git@forge.example.com/paca/base.git",
-    "forge.example.com/paca/acme": "ssh://git@forge.example.com/paca/acme.git"
-  }
-}
-```
-
-The longest matching prefix selects the repository; the remainder is the image
-key inside it. `--remote` and `--prefix` override configuration for one command.
-
-Tags are aliases. A Pacafile `from` may be a tag; the build resolves it and
-records the digest in `Pacafile.lock`. Release builds pass `--require-pinned` to
-reject a mutable base. A `-t` publish target may use a tag; the output digest is
-recorded in the lockfile.

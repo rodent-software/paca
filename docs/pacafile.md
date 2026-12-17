@@ -1,32 +1,13 @@
 # Pacafile
 
-A Pacafile declares one Paca image. It is the authoring format for Paca
-artifacts; it is not a Dockerfile and does not use OCI media types. The
-artifact manifest and media types are documented in
-[artifacts.md](artifacts.md).
+A Pacafile is a YAML file that names a base image and the steps that produce
+a new Paca image. Follow [Build images with Pacafiles](build-image.md) to write one
+and try it in a VM.
 
-The format is flat: `name`, `from` and `build` are top-level. A Pacafile is one
-image definition, not a Kubernetes-style resource. Where the image is published
-is an invocation argument (`-t`), not part of the file.
-
-## The smallest useful file
-
-```yaml
-name: ci-linux
-from: paca://forge.example.com/base/debian:bookworm-amd64
-build:
-  steps:
-    - run: echo hello
-```
-
-That is a complete Pacafile. Everything else is optional:
-
-- `platform` defaults to the host.
-- `from` may use a tag; the resolved digest is written to `Pacafile.lock`.
-- the local build target is `paca://local/<name>:latest`; override it with `-t`.
-- `build.shell` defaults to `/bin/sh -ec`.
-- sizes and durations are validated, so a typo fails `--check` instead of
-  silently using a default.
+`name` sets the default output reference, `paca://local/<name>:latest`.
+Override it with `-t` on the command line. `from` selects the base, and
+`build.steps` lists the changes to apply. Paca records the resolved base
+and output digests in `Pacafile.lock`.
 
 ## Full shape
 
@@ -70,7 +51,7 @@ build:
     - run: /usr/bin/true
       cache: true
 
-image:                   # optional runtime defaults; Vole reads env for jobs
+image:                   # optional runtime defaults
   env:
     GOMODCACHE: /cache/go-mod
   workdir: /workspace
@@ -170,8 +151,7 @@ rootfs is normalized and streamed back as a normal Paca rootfs-layer artifact.
 `cache: true` snapshots are exported from the running guest as normalized
 streamed rootfs layers in the local artifact store; `build.caches` host
 directories are mounted into the guest as Plan9 shares and excluded from the
-output. See [windows.md](windows.md) for Linux asset installation, base-image
-preparation, supported step semantics and current limits.
+output. See [Install Paca](install.md#linux-guest-assets) for Linux guest assets.
 
 Build secrets use `--secret id=env:VAR` or `--secret id=file:/path`. They are
 copied to the step target and removed before the next step. Declared caches are
@@ -284,63 +264,7 @@ state, so two otherwise identical builds are content-equivalent but have
 different manifest digests. The Pacafile lock records the exact base and output
 digests used for one build.
 
-## Base images
+## Related guides
 
-This repository publishes the Linux base images Vole workflows use from the
-`paca` branch of the same repository; [images/](https://rodent.software/paca/blob/main/images/README.md) holds their
-references, digests, and Pacafile examples. Alpine and Debian are bootstrap
-imports because a Pacafile needs an existing Paca base; the Go images are
-Pacafiles layered on the Debian base.
-
-There is no OCI import. Create a local base from content you already have:
-
-```sh
-paca image import base --rootfs ./rootfs --os linux --arch amd64
-paca image import mac-base --disk ./disk.img --nvram ./nvram.bin --os macos --arch arm64
-paca image import win-base --disk ./disk.vhdx --os windows --arch amd64
-paca image prepare win-base
-```
-
-Linux base images on Windows are streamed rootfs layers imported with
-`paca image import <name> --os linux --arch amd64 --rootfs-tar <file>` (or built
-in a guest); `--rootfs <dir>` is rejected because NTFS cannot hold symlinks and
-POSIX modes faithfully. See [windows.md](windows.md).
-
-Windows base images for Hyper-V/HCS use local VHDX import; the VHDX must
-already have `paca-agent.exe` installed as service `paca-agent`, and
-`paca image prepare` records the prepared marker without modifying the disk.
-Windows Pacafile builders remain Hyper-V/HCS-based for now. See
-[windows.md](windows.md).
-
-`--rootfs-tar` accepts a tar (optionally gzip-compressed) instead of a
-directory. Disk imports accept raw or VHDX images; macOS disk images also take
-an NVRAM file with `--nvram`.
-
-Local prepared images with an old OCI or Docker `manifest.json` still load:
-Paca ignores the legacy manifest and `paca image inspect --json` reports
-`legacyManifest: true`. Re-save the image to create a Paca artifact:
-
-```sh
-paca image save tahoe-base --to paca://local/tahoe-base:latest
-```
-
-The old manifest can then be removed. Paca does not interpret OCI manifests as
-artifacts.
-
-## Distribution
-
-Paca artifacts are stored through `artifact.Store`. The CLI uses the local
-content-addressed store for `paca://local/` references and a configured
-Git + LFS repository for remote references:
-
-```sh
-export PACA_REMOTE=ssh://git@forge.example.com/paca/acme.git
-
-paca image push ci-macos --to paca://forge.example.com/paca/acme/images/ci-macos:latest
-paca image pull paca://forge.example.com/paca/acme/images/ci-macos:latest --name ci-macos
-```
-
-`<home>/remotes.json` can map several reference prefixes to repositories. Vole is the first supported host. Tags remain useful for
-`-t`, `paca image save`, `paca image push`, `paca image pull` and
-`paca run`; they are aliases, not reproducible build inputs. There is no OCI
-registry, Docker/Podman image compatibility or Tart media type support.
+[Find or import a base image](images.md), [build with a Pacafile](build-image.md),
+or [share the result](share-images.md).

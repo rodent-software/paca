@@ -5,8 +5,16 @@
 # palette and typography as the forge itself, with no third-party theme or CDN
 # in the build. It is the Rodent documentation theme used by Vole.
 site_name: Paca
-site_description: Fast, disposable VMs with the ergonomics of a container.
+site_description: Run workloads in Linux, macOS, and Windows virtual machines.
 docs_dir: docs
+exclude_docs: |
+  /licensing.md
+  /signing.md
+  /vole-macos.md
+  /runtime-spec.md
+  /scope.md
+  /tart-parity.md
+  /spikes/
 site_dir: dist/site
 use_directory_urls: true
 
@@ -44,23 +52,21 @@ plugins:
 nav:
   - Overview: index.md
   - Get started:
-      - Install: install.md
-  - Platforms:
-      - Linux networking: linux-networking.md
-      - Vole macOS jobs: vole-macos.md
-      - Windows on Hyper-V: windows.md
-      - Replacing Tart: tart-parity.md
+      - Install Paca: install.md
+      - Run your first VM: quickstart.md
+  - Work with VMs:
+      - Run and manage VMs: runs.md
+      - Copy and share files: vm-files.md
+      - Network access and ports: linux-networking.md
+      - Warm pools and snapshots: vm-pools.md
+  - Work with images:
+      - Find and manage images: images.md
+      - Build images with Pacafiles: build-image.md
+      - Share images: share-images.md
+  - Prepare disk-based guests:
+      - Prepare a macOS image: macos-image.md
+      - Prepare a Windows image: windows.md
   - Reference:
+      - CLI: cli.md
       - Pacafile: pacafile.md
-      - Artifacts: artifacts.md
-      - Runtime spec: runtime-spec.md
-      - Signing: signing.md
-      - Licensing: licensing.md
-  - Project:
-      - Scope and measurements: scope.md
-  - Spikes:
-      - Linux KVM: spikes/linux-kvm.md
-      - Direct KVM: spikes/direct-kvm.md
-      - Go/VZ: spikes/vz.md
-      - Hyper-V over HCS: spikes/hyperv.md
-      - Windows HCS boot: spikes/windows-boot.md
+      - Artifact format: artifacts.md

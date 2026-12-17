@@ -1,43 +1,98 @@
 # Install Paca
 
-Paca is one executable. It has no daemon, no root requirement of its own, and no
-state outside `~/.paca` unless you point it elsewhere. The release installs the
-host binary and its notices; the Linux guest assets are a separate concern,
-described at the end of this page.
+Install the host CLI for your operating system. If you plan to run Linux
+guests, also [install the Linux guest assets](#linux-guest-assets).
 
-| Host | Install |
-|---|---|
-| Debian, Ubuntu, Fedora, RHEL, Rocky, AlmaLinux, Arch Linux | the packages and repositories below |
-| macOS on Apple silicon or Intel | [the install script](#install-on-macos) |
-| Windows 11 Pro or Enterprise with Hyper-V | [the Windows package and installer](#install-on-windows) |
+| Host | Installation method | VM requirement |
+| --- | --- | --- |
+| Linux | Package repository installer | Access to `/dev/kvm` |
+| macOS | User-level installer script | Apple silicon for macOS guests; Intel or Apple silicon for Linux guests |
+| Windows | PowerShell installer | Windows 11 Pro or Enterprise, Hyper-V, and membership in `Hyper-V Administrators` |
 
-## Linux package repositories
+## Install on Linux
 
-The one-command installer detects the distribution, installs the release key and
-a package source, and hands the install to apt, dnf, or pacman:
+On Debian, Ubuntu, Fedora, RHEL, Rocky, AlmaLinux, or Arch Linux, run the
+installer to configure the stable package repository and install Paca.
 
 ```sh
-curl -fsSL https://rodent.software/paca/install.sh | sudo sh
+curl -fsSL https://rodent.software/paca/channels/stable/install.sh | sudo sh
+paca version
 ```
 
-It follows the `stable` channel. To pin a release, or to write the repository
-without installing:
+To configure the package source without installing Paca, pass
+`--repo-only` with `sudo sh -s -- --repo-only`. Use `--version` to select
+a release or `--dry-run` to preview the install. You can also
+[add the repository manually](#add-the-repository-by-hand).
+
+Running a VM on Linux requires access to `/dev/kvm`. Check that hardware
+virtualization and KVM are available and that your user can open the device.
+
+## Install on macOS
+
+Run the installer on an Apple silicon or Intel Mac.
 
 ```sh
-curl -fsSL https://rodent.software/paca/install.sh | sudo sh -s -- --version v0.1.0
-curl -fsSL https://rodent.software/paca/install.sh | sudo sh -s -- --repo-only
+curl -fsSL https://rodent.software/paca/channels/stable/install.sh | sh
 ```
 
-The script supports `--dry-run`, and `--root <dir>` writes below a directory
-instead of `/` for image builds and tests.
+The script checks the binary against the release's Darwin checksum list and
+installs it in `~/.local/bin`. Add that directory to your shell's `PATH` if
+needed, then run `paca version`. When run as root, the script installs to
+`/usr/local/bin`. If Homebrew owns your existing installation, upgrade it
+through Homebrew.
 
-### Add the repository by hand
+## Install on Windows
 
-The release publishes three repository trees on every tag. A channel gives one
-URL that follows the current stable release:
-`https://rodent.software/paca/channels/stable/`.
+Use Windows 11 Pro or Enterprise on x86-64 with Hyper-V enabled. Your user
+needs to be in the `Hyper-V Administrators` group to start guests.
 
-Debian and Ubuntu:
+```powershell
+powershell -c "irm https://rodent.software/paca/channels/stable/install.ps1 | iex"
+```
+
+The installer does not depend on running from a file. If your PowerShell
+execution policy blocks the in-memory script, download `install.ps1` and run
+it with `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`.
+
+The installer checks the release archive against `SHA256SUMS` and adds
+`%LOCALAPPDATA%\Paca\bin` to your user PATH. Open a new PowerShell session
+and run `paca.exe version`.
+
+Use `-Version` to pin a release, `-InstallDir` to choose a directory, or
+`-NoPath` to skip the PATH change. To install from downloaded files, pass
+`-Archive` and `-Sums`. The package includes the agent and the scripts for
+[preparing a Windows image](windows.md).
+
+## Linux guest assets
+
+Every Linux guest needs a kernel and initramfs. Set up the assets once on the
+host before starting a Linux VM.
+
+On Windows, run `paca assets install-linux`. Then follow the
+[quickstart](quickstart.md).
+
+On Linux or macOS, use a Paca source checkout matching your release. The
+scripts use Go, curl, tar, cpio, and gzip. On arm64 they also use Perl. For
+the scratch disk template, have `mkfs.ext4` and `truncate` on your PATH or
+a Docker daemon available.
+
+From the root of the checkout, build and install the assets for your host
+architecture.
+
+```sh
+scripts/build-linux-guest.sh
+scripts/install-linux-assets.sh
+```
+
+The installer prints the destination, normally `~/.paca/assets/linux`. If you
+set `PACA_HOME`, use the same value for the installer and the CLI. You're
+ready to [run your first VM](quickstart.md).
+
+## Add a Linux repository manually {#add-the-repository-by-hand}
+
+Use the stable channel URL to follow the current release.
+
+### Debian and Ubuntu
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
@@ -49,7 +104,7 @@ sudo apt-get update
 sudo apt-get install paca
 ```
 
-Fedora, RHEL, Rocky, and AlmaLinux:
+### Fedora, RHEL, Rocky, and AlmaLinux
 
 ```sh
 sudo curl -fsSL https://rodent.software/paca/channels/stable/paca-release-key.asc \
@@ -67,7 +122,7 @@ sudo rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-paca
 sudo dnf install paca
 ```
 
-Arch Linux:
+### Arch Linux
 
 ```sh
 curl -fsSL https://rodent.software/paca/channels/stable/paca-release-key.asc |
@@ -87,52 +142,6 @@ The key fingerprint is also published as
 `packaging/keys/paca-release.asc`. Compare it before trusting a key served over
 the network.
 
-## Install on macOS
-
-macOS has no package manager to hand the work to, so the script checks the
-release binary against the Darwin checksum list and installs it itself:
-
-```sh
-curl -fsSL https://rodent.software/paca/channels/stable/install.sh | sh
-```
-
-Running as root installs into `/usr/local/bin`; otherwise the binary goes into
-`~/.local/bin`. The installer selects `paca-darwin-arm64` on Apple silicon and
-`paca-darwin-amd64` on Intel Macs. macOS guest images still require Apple
-silicon; Intel Macs run `linux/amd64` rootfs guests through Virtualization.framework.
-
-If Homebrew already owns a `paca` installation, the script leaves it alone and
-tells you to upgrade with Homebrew. A tap formula is a separate repository; see
-[RELEASING.md](https://rodent.software/paca/blob/main/RELEASING.md#homebrew) for the bump flow once it exists.
-
-## Install on Windows
-
-Windows releases attach `paca-windows-amd64.zip`, containing the versioned
-`paca.exe`, `paca-agent.exe`, the guest `install-agent.ps1` and
-`uninstall-agent.ps1` scripts, `README.txt`, `LICENSE`, and `NOTICE`. The
-install script downloads that archive, checks it against the release
-`SHA256SUMS`, extracts it, and installs into the current user's
-`%LOCALAPPDATA%\Paca\bin` (adding that directory to the user PATH):
-
-```powershell
-Invoke-WebRequest -UseBasicParsing https://rodent.software/paca/channels/stable/install.ps1 -OutFile install.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-Pin a release with `-Version v0.1.0`, choose a directory with
-`-InstallDir <dir>`, skip PATH editing with `-NoPath`, or install from an
-already-downloaded release zip with `-Archive <zip> -Sums <SHA256SUMS>`. Run
-`paca.exe version` to check the installed version. No Go toolchain, MSI, or
-administrator shell is needed for the host binary; the host only needs
-membership in `Hyper-V Administrators` and Windows 11 with Hyper-V enabled.
-
-Preparing a Windows base VHDX is a guest-side step documented in
-[windows.md](windows.md#base-image-path): install `paca-agent.exe` in the guest
-with the packaged `install-agent.ps1`, shut the guest down, then run
-`paca.exe image import` and `paca.exe image prepare`. The install/uninstall
-scripts for the guest service are included in the package; the host install
-script only installs the host files.
-
 ## Verify a direct download
 
 Every release attaches binaries and packages, plus `SHA256SUMS` and its detached
@@ -150,37 +159,22 @@ gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-On macOS, replace `SHA256SUMS` with `SHA256SUMS.darwin`; that list is not
-GPG-signed, so the package-manager path above is the authenticated install.
-On Windows, `install.ps1` verifies `paca-windows-amd64.zip` against
-`SHA256SUMS`; verify the detached signature before trusting a direct download:
+On macOS, use `shasum -a 256 <file>` and compare the result with the
+matching entry in `SHA256SUMS.darwin`. The Darwin list has no detached
+signature.
+
+On Windows, verify the detached signature on `SHA256SUMS` using GPG as
+shown above. Compare the archive hash with the verified list.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\paca-windows-amd64.zip
 Select-String -Path .\SHA256SUMS -Pattern 'paca-windows-amd64.zip'
 ```
 
-A binary or package that does not match a line in the list was not built by the
-release.
+Use the download only if its checksum matches the entry for that file.
 
-## Linux guest assets
+## Next steps
 
-The package installs the host runtime. A Linux microVM also needs a guest
-kernel, initramfs, and scratch disk. Those are host-provided today; they are
-not part of the package because their licenses still need the review recorded
-in [licensing.md](licensing.md). On Linux amd64 and arm64 the direct KVM VMM
-and its in-process virtio-9p file server are built into Paca and need only
-`/dev/kvm`; no Cloud Hypervisor or virtiofsd binary is required. Other Linux
-architectures are not supported. Linux KVM runs Linux rootfs guests only;
-Windows guests require Windows Hyper-V/HCS. From a checkout, build and install
-them with:
-
-```sh
-scripts/build-agents.sh
-scripts/build-linux-guest.sh
-scripts/install-linux-assets.sh
-```
-
-macOS uses the Virtualization.framework that ships with the OS; build the guest
-assets for the host architecture (`linux/arm64` on Apple silicon, `linux/amd64`
-on Intel Macs).
+[Run your first Linux VM](quickstart.md), or prepare a disk-based
+[macOS image](macos-image.md) or [Windows image](windows.md). Use
+`paca capabilities` to check the backend and features available on your host.

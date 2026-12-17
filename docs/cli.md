@@ -1,0 +1,122 @@
+# CLI reference
+
+Run `paca help` to see the command summary for your installed version.
+Use `paca capabilities` to check which features your host supports.
+
+## Command conventions
+
+In the syntax below, angle brackets mark a value you supply and square
+brackets mark an optional argument. Put guest commands after `--` so Paca
+passes their arguments to the guest.
+
+Most commands that read or write Paca state accept `--home <path>` after
+the subcommand. It overrides `PACA_HOME` for that invocation. The default
+is `~/.paca` on Linux and macOS, and `%ProgramData%\Paca` on Windows when
+`ProgramData` is set.
+
+## Run and manage VMs
+
+| Command | Purpose |
+| --- | --- |
+| `paca run <image> [options] -- <command>` | Run one command in a Linux or Windows guest. Paca returns the guest command's exit status and removes the run unless you pass `--keep`. |
+| `paca create <image> [options]` | Start a named VM for subsequent commands. Set the name with `--name <run>`. |
+| `paca exec <run> [options] -- <command>` | Run a command in an existing VM. |
+| `paca cp <source> <destination>` | Copy files or directories. Write the guest side as `<run>:<guest-path>`. |
+| `paca ps [--format json]` | List runs. |
+| `paca ip <run>` | Print the guest address when the run has one. |
+| `paca stop <run>` | Stop a VM and retain its run data. |
+| `paca rm [--force] <run>` | Stop a VM and remove its run data. |
+| `paca gc [--dry-run]` | Reclaim stale run data. Use `--dry-run` to preview cleanup. |
+
+### VM options
+
+Availability depends on the host and guest. See
+[Run and manage VMs](runs.md) for platform examples.
+
+| Option | Commands | Purpose |
+| --- | --- | --- |
+| `--name <run>` | `run`, `create` | Set the run name. |
+| `--cpu <count>`, `--memory <MiB>` | `run`, `create` | Set the guest's virtual CPU count and memory in mebibytes. |
+| `--boot-timeout <seconds>` | `run`, `create` | Limit how long Paca waits for the VM to become ready. |
+| `--timeout <seconds>` | `run`, `exec` | Limit guest command execution time. |
+| `--cwd <path>`, `--user <user>`, `--env K=V` | `run`, `exec` | Set the guest working directory, user, or environment. Repeat `--env` for several variables. User selection depends on the guest. |
+| `--stdin` | `exec` | Forward standard input to the guest command. |
+| `--network <mode>`, `--publish <host-port>:<guest-port>` | `run`, `create` | Choose guest connectivity and publish TCP ports. See [Network access and ports](linux-networking.md). |
+| `--share <host>[:<tag>][:<guest-path>][:ro]` | `create`, Windows guest `run` | Mount a host directory in the VM. See [Copy and share files](vm-files.md). |
+| `--kernel <path>`, `--initramfs <path>` | `run`, `create` | Override the installed Linux guest boot assets. |
+| `--rootfs <mode>` | `run`, `create` | Choose how Paca stores writes to a Linux root filesystem. Values include `memory`, `disk`, and `copy`, depending on the host. |
+| `--agent <path>` | `run`, `create` | Provide a guest agent override where supported. |
+| `--keep`, `--timing` | `run` | Retain run data or report timing, respectively. |
+| `--pool`, `--pool-target <count>` | `create` | Claim from a warm pool and optionally set its idle target. |
+| `--snapshot <name>`, `--vtpm` | `run`, `create` | Restore a named snapshot or enable a virtual TPM on a Windows guest on Hyper-V. These options are mutually exclusive. |
+
+### Warm pools and snapshots
+
+See [Warm pools and snapshots](vm-pools.md) for supported guests and
+compatible VM settings.
+
+| Command | Purpose |
+| --- | --- |
+| `paca pool fill --image <image> [--slots <count>]` | Start idle VMs. Match the intended run with `--cpu`, `--memory`, and `--network` where applicable. |
+| `paca pool status [--json]` | Show pool state. |
+| `paca pool drain` | Stop idle VMs and leave leased VMs running. |
+| `paca snapshot create <image> --name <name> [-- <command>]` | Save a Windows guest after running an optional setup command. Use `--cpu` and `--memory` to set the resources that restores must match. |
+| `paca snapshot list [--json]` | List saved snapshots. |
+| `paca snapshot inspect <name> [--json]` | Show a snapshot's details. |
+| `paca snapshot rm <name>` | Remove a snapshot after all runs that reference it have been removed. |
+
+## Images and stores
+
+An image name identifies a local, runnable image. An artifact reference
+such as `paca://local/alpine:latest` identifies a stored image by tag or
+digest. See [Find and manage images](images.md) and [Share images](share-images.md).
+
+| Command | Purpose |
+| --- | --- |
+| `paca image list` | List local runnable images. |
+| `paca image inspect <image> [--json]` | Show an image's configuration and source information. |
+| `paca image import <name> <source-option>` | Create a local image using one of `--rootfs <dir>`, `--rootfs-tar <file>`, or `--disk <file>`. Set the guest platform with `--os` and `--arch`. Pass `--nvram <file>` with a macOS disk. |
+| `paca image prepare <image>` | Prepare the image's guest agent. The steps differ for [macOS](macos-image.md) and [Windows](windows.md). |
+| `paca image commit <run> <image> [--force]` | Save a VM's changes as a new local image on supported platforms. |
+| `paca image store` | Print the local artifact store path. |
+| `paca image save <image> [--to <reference>]` | Save an artifact in the local store. The default reference is `paca://local/<image>:latest`. |
+| `paca image push <image> [--to <reference>]` | Publish an artifact to a configured remote store. |
+| `paca image pull <reference> [--name <name>] [--force]` | Materialize a stored artifact as a local image. The default name is the last segment of the reference's image path. |
+| `paca image prune [--images] [--age <seconds-or-duration>] [--dry-run]` | Remove unreferenced artifact blobs. With `--images`, also consider old pulled images. |
+
+For `image push` and `image pull`, use `--remote <url>` to select a
+repository and `--prefix <prefix>` to override its inferred reference
+prefix. See [remote configuration](share-images.md#configure-a-remote)
+for persistent settings.
+
+## Pacafile builds
+
+| Command | Purpose |
+| --- | --- |
+| `paca init [path]` | Write a starter Pacafile. The default path is `Pacafile` in the current directory. |
+| `paca build -f <file>` | Build an image from the given Pacafile. |
+| `paca build -f <file> --check` | Validate the Pacafile and its local inputs without starting a VM. |
+| `paca build -f <file> --print-plan` | Print the selected platform, resources, base, and target. |
+| `paca build -f <file> --pin` | Resolve `from` in the local artifact store and rewrite it with the resolved digest. |
+| `paca build --schema` | Print the Pacafile JSON schema. |
+
+| Build option | Purpose |
+| --- | --- |
+| `-t <reference>`, `--tag <reference>` | Set the output reference. The default is `paca://local/<name>:latest`. |
+| `--push` | Publish the output to the remote reference supplied with `-t`. |
+| `--require-pinned` | Require a digest in the base reference. |
+| `--no-cache` | Bypass the step cache. |
+| `--secret <id>=env:<variable>` or `--secret <id>=file:<path>` | Supply a declared build secret from an environment variable or file. |
+
+See the [Pacafile reference](pacafile.md) for file syntax and build behavior.
+
+## Inspect the installation
+
+| Command | Purpose |
+| --- | --- |
+| `paca help` | Print the command summary. |
+| `paca version` | Print the installed version. |
+| `paca capabilities [--json]` | Report host resources, backend, and supported runtime features. |
+| `paca agent list` | List guest-agent targets and show which are embedded. |
+| `paca agent extract <os>/<arch> <path>` | Write an embedded guest agent to a local path. Use a target reported by `paca agent list`. |
+| `paca assets install-linux [--force] [--repo <url>]` | On Windows, install the Linux guest boot assets. |

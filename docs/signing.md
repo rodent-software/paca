@@ -72,15 +72,3 @@ Notarization needs Apple credentials in addition to the signing key. Pass them
 as separate secrets (for example `APPLE_ID`, `APPLE_TEAM_ID` and
 `APPLE_APP_PASSWORD`) and run `notarytool` in the same job. They are not used by
 `scripts/sign-macos.sh` and have no default.
-
-## Verification status
-
-- The temporary-keychain path was exercised in a `tahoe-base` guest: a legacy
-  PKCS#12 imported one identity, `set-key-partition-list` succeeded, and the
-  keychain and temporary files were removed on exit.
-- This host has no Apple code-signing identity, and a self-signed certificate
-  cannot be trusted non-interactively, so a real signed/notarized artifact is
-  still blocked on a Developer ID certificate and Apple notarization
-  credentials. Running `security find-identity -v -p codesigning` on this host
-  reports zero identities.
-- The artifact and identity-source evidence for a real run belongs in #74.
