@@ -1,6 +1,6 @@
 ---
 title: "Use guest slugs in workflow definitions"
-state: open
+state: closed
 author: keenan
 created: 2026-12-17T03:00:44Z
 assignees:
