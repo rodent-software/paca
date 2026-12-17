@@ -157,9 +157,30 @@ host. Preparing it is a host operation, not something a workflow can do:
 
 The `sync` matters: a stop immediately after `xcode-select` can lose the
 selection during promotion. `scripts/build-xcode-image.sh` performs these steps
-in a temporary guest and can save the result to the local Paca store with
-`TARGET=paca://local/macos-xcode:26.6`. The resulting image is about 47 GiB; it
-is never committed, and remote distribution uses the Git + LFS store.
+in a temporary guest:
+
+```sh
+# Local store only:
+TARGET=paca://local/macos-xcode:26.6 scripts/build-xcode-image.sh
+
+# Push to a remote Paca store and pin the printed digest:
+TARGET=paca://forge.example.com/paca/images/macos-xcode:26.6 \
+  REMOTE=ssh://git@forge.example.com/paca/images.git \
+  scripts/build-xcode-image.sh
+```
+
+A runner materializes a published Xcode image by pulling it from the store:
+
+```sh
+paca image pull paca://forge.example.com/paca/images/macos-xcode@sha256:<digest> \
+  --name tahoe-xcode
+```
+
+The prepared image is about 47 GiB (a 50 GB sparse disk image); it is never
+committed to the repository. Building it copies Xcode from the host and takes
+minutes on this M1 Pro host, so it stays a host operation rather than CI work.
+Pushing and pulling use the Git + LFS chunk store; record build and pull times
+on the runner before claiming numbers.
 
 The smoke workflow uses `tahoe-base`. The Xcode workflow names `tahoe-xcode`
 and builds `testdata/macos-xcode` with `xcodebuild`.
