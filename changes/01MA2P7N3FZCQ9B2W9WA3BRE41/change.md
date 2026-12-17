@@ -1,11 +1,15 @@
 ---
 title: "Reorganize documentation for onboarding"
-state: open
+state: merged
 author: keenan
 base: main
 head: b1df5438d8069c6ebb4887fac8468824b74179be
 head_ref: docs-onboarding-flow
 created: 2026-12-17T19:04:01Z
+merged_base: ec4fc6f01aeb5c4d11379bbcadbdd9ec813cb175
+merged_head: b1df5438d8069c6ebb4887fac8468824b74179be
+merged_by: keenan
+merged_at: 2026-12-17T19:10:47Z
 ---
 ## Summary
 
