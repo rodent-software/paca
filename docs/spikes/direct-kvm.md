@@ -3,10 +3,10 @@
 Status: **done in the spike and integrated as the `linux/amd64` and `linux/arm64`
 Paca backends**, 2026-12-15. `internal/hypervisor/kvm` boots the product Linux
 guest directly on `/dev/kvm`; the original harness remains in `spike/kvm` for
-experiments. Cloud Hypervisor is still compiled as the fallback for other Linux
-architectures (`machine_ch.go`). The arm64 KVM path is built and its generated
-DTB/guest assets were boot-tested under QEMU TCG, but it still needs a run on
-real arm64 KVM hardware.
+experiments. Cloud Hypervisor and `virtiofsd` were removed and other Linux
+architectures return an unsupported-architecture error. The arm64 KVM path is
+built and its generated DTB/guest assets were boot-tested under QEMU TCG, but it
+still needs a run on real arm64 KVM hardware.
 
 This spike started from the replacement question: how much of Paca's Linux
 guest path is KVM, and how much is Cloud Hypervisor's device model? A small Go
