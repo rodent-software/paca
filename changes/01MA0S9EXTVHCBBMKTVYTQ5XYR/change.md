@@ -1,11 +1,15 @@
 ---
 title: "kvm: fix arm64 PL011 PrimeCell IDs and GIC redistributor encoding"
-state: open
+state: merged
 author: keenan
 base: main
 head: e924f2539a0fbb9014555ff434adda8ad8973124
 head_ref: fix/arm64-kvm-pl011
 created: 2026-12-17T01:18:57Z
+merged_base: 68dc83270f81413a1fc70e1ba8c472193db1f1d9
+merged_head: e924f2539a0fbb9014555ff434adda8ad8973124
+merged_by: keenan
+merged_at: 2026-12-17T01:36:55Z
 ---
 Fixes arm64 direct-KVM device-model gaps ahead of #134's hardware validation:
 
