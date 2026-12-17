@@ -15,9 +15,9 @@ import (
 )
 
 // agentForwards owns host loopback listeners that tunnel to guest loopback
-// TCP ports through the agent. Linux/VZ and Windows use it for `paca run` and
-// the run daemon, so every accepted host connection gets its own agent
-// connection. On Windows this publishes services without a guest network
+// TCP ports through the agent. Linux guests and Windows HCS use it for
+// `paca run` and the run daemon, so every accepted host connection gets its own
+// agent connection. On Windows this publishes services without a guest network
 // adapter.
 type agentForwards struct {
 	ctx     context.Context

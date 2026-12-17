@@ -93,61 +93,6 @@ func TestSaveAndMaterializeDisk(t *testing.T) {
 	}
 }
 
-func TestSaveAndMaterializeWindowsRawDiskWithEFIVars(t *testing.T) {
-	ctx := context.Background()
-	dir := filepath.Join(t.TempDir(), "source")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(dir, "config.json"), `{"version":1,"os":"windows","arch":"arm64","boot":"disk","diskFormat":"raw","cpuCount":2,"memorySize":4294967296,"macAddress":"02:00:00:00:00:01"}`)
-	write(t, filepath.Join(dir, "disk.img"), "raw-disk")
-	write(t, filepath.Join(dir, "nvram.bin"), "efi-vars")
-	write(t, filepath.Join(dir, "agent.json"), `{"protocolVersion":1,"port":8080,"guestOS":"windows"}`)
-	img, err := Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := artifact.NewLocalStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ref, _ := artifact.ParseReference("paca://example/win-arm:latest")
-	digest, err := Save(ctx, img, ref, store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest, err := store.GetManifest(ctx, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sawDisk, sawVHDX, sawNVRAM := false, false, false
-	for _, blob := range manifest.Blobs {
-		switch blob.MediaType {
-		case artifact.MediaTypeDiskChunk:
-			sawDisk = true
-		case artifact.MediaTypeVHDXChunk:
-			sawVHDX = true
-		case artifact.MediaTypeNVRAM:
-			sawNVRAM = true
-		}
-	}
-	if !sawDisk || sawVHDX || !sawNVRAM {
-		t.Fatalf("blobs = disk:%v vhdx:%v nvram:%v", sawDisk, sawVHDX, sawNVRAM)
-	}
-	out := filepath.Join(t.TempDir(), "out")
-	if _, err := Materialize(ctx, manifest, "out", out, false, store, nil); err != nil {
-		t.Fatal(err)
-	}
-	disk, err := os.ReadFile(filepath.Join(out, "disk.img"))
-	if err != nil || string(disk) != "raw-disk" {
-		t.Fatalf("disk = %q, %v", disk, err)
-	}
-	nvram, err := os.ReadFile(filepath.Join(out, "nvram.bin"))
-	if err != nil || string(nvram) != "efi-vars" {
-		t.Fatalf("nvram = %q, %v", nvram, err)
-	}
-}
-
 func TestSaveRootfsIgnoresMtime(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "source")

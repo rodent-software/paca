@@ -2,7 +2,7 @@
 //
 // The image model is Paca-native: Pacafile definitions, Paca manifests and a
 // generic artifact store. It implements the macOS VZ lifecycle (including
-// Linux and Windows disk guests on VZ) and the Windows HCS runtime.
+// Linux guests on VZ) and the Windows HCS runtime.
 package main
 
 import (
@@ -127,7 +127,7 @@ Usage:
   paca build -f Pacafile --pin [--home <path>]
   paca init [path]
   paca agent list
-  paca agent extract <darwin/arm64|windows/amd64|windows/arm64|linux/amd64|linux/arm64> <path>
+  paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca assets install-linux [--home <path>] [--force] [--repo <url>]
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--rootfs memory|disk|copy] [--cpu <n>]
@@ -151,8 +151,8 @@ Usage:
   paca capabilities [--json]
 
 This Go binary implements the Paca image model, the macOS VZ lifecycle and warm
-pool (macOS, Linux rootfs and Windows 11 arm64 raw-disk guests), the Linux
-rootfs microVM (KVM, arm64 VZ on macOS, and amd64 HCS on Windows), the embedded
+pool (macOS and Linux rootfs guests), the Linux rootfs microVM (KVM, arm64 VZ
+on macOS, and amd64 HCS on Windows), the embedded
 guest agents, and the Windows HCS runtime with its warm pool.`)
 }
 
@@ -437,7 +437,7 @@ func agentCommand(args []string) {
 		}
 	case "extract":
 		if len(args) != 3 {
-			fmt.Fprintln(os.Stderr, "usage: paca agent extract <darwin/arm64|windows/amd64|windows/arm64|linux/amd64|linux/arm64> <path>")
+			fmt.Fprintln(os.Stderr, "usage: paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>")
 			os.Exit(2)
 		}
 		var platform agentbin.Platform
@@ -446,8 +446,6 @@ func agentCommand(args []string) {
 			platform = agentbin.Darwin
 		case "windows/amd64", "windows":
 			platform = agentbin.Windows
-		case "windows/arm64":
-			platform = agentbin.WindowsARM64
 		case "linux/amd64", "linux":
 			platform = agentbin.LinuxAMD64
 		case "linux/arm64":
@@ -765,14 +763,6 @@ func imageImport(args []string) {
 			options.HardwareModel = value
 		case strings.HasPrefix(args[i], "--hardware-model="):
 			options.HardwareModel = strings.TrimPrefix(args[i], "--hardware-model=")
-		case args[i] == "--machine-identifier":
-			value, err := take()
-			if err != nil {
-				fail(err)
-			}
-			options.MachineIdentifier = value
-		case strings.HasPrefix(args[i], "--machine-identifier="):
-			options.MachineIdentifier = strings.TrimPrefix(args[i], "--machine-identifier=")
 		case args[i] == "--force":
 			options.Force = true
 		case strings.HasPrefix(args[i], "-"):

@@ -164,7 +164,7 @@ Paca does not import OCI images, run Docker or Podman containers, emulate one
 guest OS inside another, or run macOS guests off Apple hardware. Build caching
 over a remote store, Linux snapshot restore on Windows HCS (unsupported by
 HCS save state for direct-boot Linux guests; tracked in #124), and Windows
-guests on KVM/VZ (#116) are later work. The project is
+guests on Linux and macOS hosts are not supported. The project is
 in public alpha: the macOS, Linux and Windows paths are usable, the interfaces
 can still change, and Windows vTPM and snapshot restore are opt-in while the
 warm pool remains the default fast path.

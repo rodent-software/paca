@@ -78,21 +78,6 @@ func TestWindowsDiskSelection(t *testing.T) {
 	}
 }
 
-func TestWindowsRawDiskSelection(t *testing.T) {
-	dir := t.TempDir()
-	write(t, filepath.Join(dir, "config.json"), `{"os":"windows","arch":"arm64","boot":"disk","diskFormat":"raw","cpuCount":2,"memorySize":4294967296,"macAddress":"02:00:00:00:00:01"}`)
-	img, err := Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := filepath.Base(img.DiskPath()); got != "disk.img" {
-		t.Fatalf("disk = %s", got)
-	}
-	if got := img.Summary().Driver; got != "vz" {
-		t.Fatalf("driver = %s", got)
-	}
-}
-
 func write(t *testing.T, path, contents string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

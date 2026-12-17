@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -36,10 +35,6 @@ type PrepareOptions struct {
 }
 
 // Prepare installs the guest agent into an image that has no agent yet.
-//
-// For a Windows arm64 raw disk image it records the prepared marker; the
-// Windows guest must already have paca-agent.exe installed and started as a
-// service, as on the Windows HCS path.
 //
 // For a macOS image this is the SSH bootstrap for an image that has no agent
 // yet: boot a throwaway clone with NAT, wait for the DHCP lease, install the
@@ -85,31 +80,7 @@ func Prepare(homeDir, imageName string, options PrepareOptions) error {
 		return image.InstallLinuxAgent(img.Dir, agent, image.LinuxAgentPort)
 	}
 	if img.Config.OS == "windows" {
-		if err := image.ValidateGuestPlatform(img.Config, runtime.GOOS, runtime.GOARCH, "vz"); err != nil {
-			return fmt.Errorf("image %s: %w", img.Name, err)
-		}
-		if _, err := os.Stat(img.DiskPath()); err != nil {
-			return fmt.Errorf("image %s disk: %w", img.Name, err)
-		}
-		if _, err := os.Stat(filepath.Join(img.Dir, "nvram.bin")); err != nil {
-			return fmt.Errorf("image %s has no EFI variable store (nvram.bin): %w", img.Name, err)
-		}
-		agentPath := options.Agent
-		if agentPath == "" {
-			agentPath = `C:\paca-spike\paca-agent.exe`
-		}
-		marker := image.AgentMarker{
-			ProtocolVersion: protocol.Version,
-			Port:            options.Port,
-			InstalledAt:     run.CreatedAtNow(),
-			AgentPath:       agentPath,
-			GuestOS:         "windows",
-		}
-		data, err := json.MarshalIndent(marker, "", "  ")
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(img.Dir, "agent.json"), data, 0o644)
+		return fmt.Errorf("image %s is windows/%s; Windows guests are not supported on macOS hosts; use Windows Hyper-V/HCS", img.Name, img.Config.Arch)
 	}
 	if img.Config.OS != "darwin" || img.Config.Arch != "arm64" {
 		return fmt.Errorf("image is %s/%s, want darwin/arm64", img.Config.OS, img.Config.Arch)

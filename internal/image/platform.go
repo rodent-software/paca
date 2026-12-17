@@ -11,11 +11,9 @@ import "fmt"
 //     linux/amd64 rootfs on windows/HCS
 //   - darwin/arm64 raw disk on darwin/arm64 VZ
 //   - windows/amd64 vhdx on windows/HCS
-//   - windows/arm64 raw disk (plus EFI variable store) on darwin/arm64 VZ
 //
-// Windows VHDX is accepted only by Windows Hyper-V/HCS and Windows arm64 raw
-// disks only by Apple silicon VZ. Windows guests on Linux hosts are not
-// supported and are refused before boot.
+// Windows VHDX is accepted only by Windows Hyper-V/HCS. Windows guests on Linux
+// and macOS hosts are not supported and are refused before boot.
 func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) error {
 	platform := fmt.Sprintf("%s/%s", config.OS, config.Arch)
 	format := config.EffectiveDiskFormat()
@@ -80,9 +78,6 @@ func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) erro
 			return fmt.Errorf("%s has no guest architecture in its config", platform)
 		}
 		if config.VTPM && !(hostOS == "windows" && backend == "hcs") {
-			if hostOS == "darwin" && backend == "vz" {
-				return fmt.Errorf("%s requires a vTPM, but vTPM is not available in Virtualization.framework on macOS", platform)
-			}
 			return fmt.Errorf("%s requires a vTPM, but vTPM is only supported for Windows guests on Windows Hyper-V/HCS", platform)
 		}
 		switch {
@@ -94,19 +89,10 @@ func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) erro
 				return fmt.Errorf("%s has disk format %q; Windows guests on Hyper-V/HCS require vhdx", platform, format)
 			}
 			return nil
-		case hostOS == "darwin" && backend == "vz":
-			if hostArch != "arm64" {
-				return fmt.Errorf("%s: Windows guests on macOS VZ require Apple silicon, host is darwin/%s", platform, hostArch)
-			}
-			if config.Arch != "arm64" {
-				return fmt.Errorf("%s: macOS VZ runs only windows/arm64 guests", platform)
-			}
-			if format != "raw" {
-				return fmt.Errorf("%s has disk format %q; Windows VHDX images are for Windows Hyper-V/HCS, while macOS VZ requires a raw disk (diskFormat: raw)", platform, format)
-			}
-			return nil
+		case hostOS == "darwin":
+			return fmt.Errorf("%s: Windows guests are not supported on macOS hosts; use Windows Hyper-V/HCS", platform)
 		case hostOS == "linux":
-			return fmt.Errorf("%s: Windows guests are not supported on Linux hosts; use Windows Hyper-V/HCS or, for arm64 raw disks, macOS VZ", platform)
+			return fmt.Errorf("%s: Windows guests are not supported on Linux hosts; use Windows Hyper-V/HCS", platform)
 		default:
 			return fmt.Errorf("%s is not supported on %s/%s (%s)", platform, hostOS, hostArch, backend)
 		}
