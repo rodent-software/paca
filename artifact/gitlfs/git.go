@@ -150,9 +150,9 @@ func (g *GitRepository) WriteFiles(ctx context.Context, message string, files ma
 		return nil
 	}
 	if pushConflict(output) {
-		return fmt.Errorf("%w: %s", ErrConflict, strings.TrimSpace(string(output)))
+		return fmt.Errorf("%w: %s", ErrConflict, redactCredentials(strings.TrimSpace(string(output))))
 	}
-	return fmt.Errorf("git push: %w: %s", err, strings.TrimSpace(string(output)))
+	return fmt.Errorf("git push: %w: %s", err, redactCredentials(strings.TrimSpace(string(output))))
 }
 
 func pushConflict(output []byte) bool {
@@ -220,7 +220,7 @@ func (g *GitRepository) gitErr(ctx context.Context, args ...string) error {
 func (g *GitRepository) git(ctx context.Context, args ...string) ([]byte, error) {
 	output, err := g.run(ctx, args...)
 	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+		return nil, fmt.Errorf("git %s: %w: %s", redactCredentials(strings.Join(args, " ")), err, redactCredentials(strings.TrimSpace(string(output))))
 	}
 	return output, nil
 }

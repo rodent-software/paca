@@ -111,18 +111,18 @@ func parseHTTPRemote(remote string) (*url.URL, httpCredential, error) {
 	raw := strings.TrimSpace(remote)
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, httpCredential{}, fmt.Errorf("%q is not a URL: %w", remote, err)
+		return nil, httpCredential{}, fmt.Errorf("%q is not a URL", redactCredentials(remote))
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "https" && scheme != "http" {
-		return nil, httpCredential{}, fmt.Errorf("%q is not an HTTP remote", remote)
+		return nil, httpCredential{}, fmt.Errorf("%q is not an HTTP remote", redactCredentials(remote))
 	}
 	if u.Hostname() == "" {
-		return nil, httpCredential{}, fmt.Errorf("%q has no host", remote)
+		return nil, httpCredential{}, fmt.Errorf("%q has no host", redactCredentials(remote))
 	}
 	path := strings.TrimSuffix(u.Path, "/")
 	if path == "" || path == "." {
-		return nil, httpCredential{}, fmt.Errorf("%q names no repository", remote)
+		return nil, httpCredential{}, fmt.Errorf("%q names no repository", redactCredentials(remote))
 	}
 	if !strings.HasSuffix(path, ".git") {
 		path += ".git"

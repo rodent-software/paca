@@ -23,13 +23,53 @@ paca image save paca-quickstart --to paca://local/alpine:latest
 paca image pull paca://local/alpine:latest --name alpine-copy
 ```
 
+## Use a self-contained locator
+
+A direct Git+LFS locator names the repository and the image in one argument.
+Everything through `.git` is the Git remote; the remainder is the image key with
+its tag or digest.
+
+```sh
+paca image pull \
+  'ssh://git@rodent.software/paca.git/images/alpine:3.22.8-amd64' \
+  --name paca-quickstart
+```
+
+HTTPS remotes use the same form:
+
+```sh
+paca image pull \
+  'https://github.com/acme/paca-images.git/images/alpine:latest' \
+  --name alpine
+```
+
+The reference prefix is derived from the repository URL, so the first locator
+resolves to the logical reference
+`paca://rodent.software/paca/images/alpine:3.22.8-amd64`. Push and build
+outputs accept direct locators too:
+
+```sh
+paca image push paca-quickstart \
+  --to 'ssh://git@forge.example.com/paca/acme.git/images/alpine:latest'
+paca build -f Pacafile --push \
+  -t 'https://forge.example.com:8443/group/paca.git/images/macos-xcode:26.6'
+```
+
+The `.git/` boundary is required because a logical `paca://` reference does not
+say where the repository prefix ends and the image key begins. Paca rejects
+ambiguous remote URLs without that boundary instead of probing repositories.
+
+Paca stores remote image manifests on the `paca` Git branch and image data in
+Git LFS. SSH remotes use the Git LFS SSH protocol by default. HTTPS remotes use
+the Git LFS HTTP Batch API. The reference prefix follows the repository URL, so
+`ssh://git@rodent.software/paca.git` maps to `rodent.software/paca`.
+
 ## Configure a remote
 
-Paca stores remote image manifests on the `paca` Git branch and image
-data in Git LFS. SSH remotes use the Git LFS SSH protocol by default.
-HTTPS remotes use the Git LFS HTTP Batch API. The reference prefix follows
-the repository URL, so `ssh://git@rodent.software/paca.git` maps to
-`rodent.software/paca`.
+Persistent configuration keeps commands short and is useful when the same
+repository is used repeatedly, when a mirror or forged reference prefix must
+stay stable, or when a Pacafile pins a logical `paca://` input. Use
+`PACA_REMOTE` for one repository or `<home>/remotes.json` for several.
 
 ### HTTPS remotes
 
@@ -60,10 +100,6 @@ Metadata commits are ordinary Git pushes to the `paca` branch, so the token or
 Git credentials need write access and branch protection must allow the branch.
 Forge storage, bandwidth, and per-object limits also apply.
 
-`paca image push` writes to a configured remote, `paca build --push` pushes its
-output, and `paca image pull` uses the local store for `paca://local/`
-references and a configured remote otherwise.
-
 ### SSH remotes
 
 Set `PACA_REMOTE` to the repository SSH URL. Use `PACA_PREFIX` to override
@@ -74,9 +110,16 @@ export PACA_REMOTE=ssh://git@forge.example.com/paca/acme.git
 paca image push paca-quickstart --to paca://forge.example.com/paca/acme/images/alpine:latest
 ```
 
+`paca image push` writes to the configured remote when `--to` is omitted,
+`paca build --push` publishes its `-t` target, and `paca image pull` uses the
+local store for `paca://local/` references and the configured remote for other
+logical references. `paca image pull` with `--prefix` overrides the prefix
+derived from `PACA_REMOTE`.
+
 ## Configure several repositories
 
-Map reference prefixes in `<home>/remotes.json`.
+Map reference prefixes in `<home>/remotes.json` when logical references must
+resolve to explicit repositories, for example for mirrors or several stores.
 
 ```json
 {
@@ -88,15 +131,17 @@ Map reference prefixes in `<home>/remotes.json`.
 ```
 
 The longest matching prefix selects the repository; the remainder is the image
-key inside it. `--remote` and `--prefix` override configuration for one command.
+key inside it. Use a direct locator to bypass this mapping for one command.
 
 ## Pull from another host
 
-Configure the same remote on the receiving host, then pull the image by
-tag or digest. This example uses the tag published by the SSH example.
+Pull the image by tag or digest with a direct locator, or configure the same
+remote on the receiving host and use the logical reference. This example uses
+the tag published by the SSH example.
 
 ```sh
-paca image pull paca://forge.example.com/paca/acme/images/alpine:latest --name alpine
+paca image pull 'ssh://git@forge.example.com/paca/acme.git/images/alpine:latest' --name alpine
+paca image pull paca://forge.example.com/paca/acme/images/alpine:latest --name alpine-copy
 ```
 
 To reproduce a specific version, replace `:latest` with `@sha256:<digest>`

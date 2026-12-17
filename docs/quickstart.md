@@ -14,16 +14,18 @@ the local name `paca-quickstart`.
 On an x86-64 Linux PC, an Intel Mac, or Windows:
 
 ```sh
-paca image pull paca://rodent.software/paca/images/alpine:3.22.8-amd64 --remote ssh://git@rodent.software/paca.git --name paca-quickstart
+paca image pull ssh://git@rodent.software/paca.git/images/alpine:3.22.8-amd64 --name paca-quickstart
 ```
 
 On arm64 Linux or an Apple silicon Mac:
 
 ```sh
-paca image pull paca://rodent.software/paca/images/alpine:3.22.8-arm64 --remote ssh://git@rodent.software/paca.git --name paca-quickstart
+paca image pull ssh://git@rodent.software/paca.git/images/alpine:3.22.8-arm64 --name paca-quickstart
 ```
 
-On Windows, run the x86-64 command in PowerShell.
+On Windows, run the x86-64 command in PowerShell. The locator is
+self-contained: the URL through `.git` is the Git+LFS repository and the rest is
+the image key, tag, or digest.
 
 Paca prints the image digest and stores the runnable image as
 `paca-quickstart`. Later commands can use that name without fetching the

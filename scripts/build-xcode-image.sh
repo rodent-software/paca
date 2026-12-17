@@ -8,15 +8,14 @@
 #
 #   scripts/build-xcode-image.sh
 #   TARGET=paca://local/macos-xcode:26.6 scripts/build-xcode-image.sh
-#   TARGET=paca://forge.example.com/paca/images/macos-xcode:26.6 \
-#     REMOTE=ssh://git@forge.example.com/paca/images.git \
+#   TARGET=ssh://git@forge.example.com/paca/images.git/macos-xcode:26.6 \
 #     scripts/build-xcode-image.sh
 #
-# PACA, BASE, NAME, XCODE, TARGET and REMOTE override the defaults. TARGET is a
-# Paca artifact reference: paca://local/... is saved to the local store, and a
-# remote reference is pushed with `paca image push` (using REMOTE when set, or
-# the configured PACA_REMOTE/<home>/remotes.json). The manifest digest printed
-# by `paca image inspect` is what a workflow should pin.
+# PACA, BASE, NAME, XCODE and TARGET override the defaults. TARGET is either a
+# direct Git+LFS locator, which needs no remote configuration, or a Paca
+# artifact reference. paca://local/... is saved to the local store, and a remote
+# paca:// reference is pushed using PACA_REMOTE/<home>/remotes.json. The
+# manifest digest printed by `paca image inspect` is what a workflow should pin.
 set -eu
 
 PACA=${PACA:-.build/paca-go}
@@ -68,11 +67,7 @@ if [ -n "$TARGET" ]; then
     echo "saved to the local Paca store; pin the manifest digest printed above"
     ;;
   *)
-    if [ -n "${REMOTE:-}" ]; then
-      "$PACA" image push "$NAME" --to "$TARGET" --remote "$REMOTE"
-    else
-      "$PACA" image push "$NAME" --to "$TARGET"
-    fi
+    "$PACA" image push "$NAME" --to "$TARGET"
     echo
     echo "pushed to the remote Paca store; pin the manifest digest printed above"
     ;;

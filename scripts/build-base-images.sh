@@ -163,7 +163,7 @@ publish() {
   "$PACA" image prepare "$name" >&2
   log "publishing paca://$PREFIX/images/$ref"
   output=$("$PACA" image push "$name" \
-    --to "paca://$PREFIX/images/$ref" --remote "$PACA_REMOTE")
+    --to "paca://$PREFIX/images/$ref")
   printf '%s\n' "$output" >&2
   digest=$(printf '%s\n' "$output" |
     sed -n 's/^pushed .* as \(sha256:[0-9a-f][0-9a-f]*\)$/\1/p')

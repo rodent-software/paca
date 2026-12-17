@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -110,7 +111,7 @@ func httpRemoteFromSSH(remote string) (string, error) {
 		host = host[index+1:]
 	}
 	if host == "" || path == "" {
-		return "", fmt.Errorf("%q does not name a repository", remote)
+		return "", fmt.Errorf("%q does not name a repository", redactCredentials(remote))
 	}
 	return "https://" + host + path, nil
 }
@@ -286,6 +287,14 @@ func (t *tempReadCloser) Close() error {
 	return removeErr
 }
 
+var urlPasswordPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/@\s:]+):([^/@\s]+)@`)
+
+// redactCredentials masks passwords embedded in URLs before text is included in
+// an error message.
+func redactCredentials(text string) string {
+	return urlPasswordPattern.ReplaceAllString(text, "${1}${2}:xxxxx@")
+}
+
 // RemotePrefix returns the Paca reference prefix for a Git remote. For
 // example, ssh://git@forge.example.com/paca/acme.git maps to
 // "forge.example.com/paca/acme".
@@ -294,10 +303,10 @@ func RemotePrefix(remote string) (string, error) {
 	if isHTTPRemote(remote) {
 		parsed, err := url.Parse(strings.TrimSpace(remote))
 		if err != nil {
-			return "", fmt.Errorf("%q is not a URL: %w", remote, err)
+			return "", fmt.Errorf("%q is not a URL", redactCredentials(remote))
 		}
 		if parsed.Hostname() == "" {
-			return "", fmt.Errorf("%q has no host", remote)
+			return "", fmt.Errorf("%q has no host", redactCredentials(remote))
 		}
 		host = parsed.Hostname()
 		path = parsed.Path
@@ -313,7 +322,7 @@ func RemotePrefix(remote string) (string, error) {
 	}
 	path = strings.TrimSuffix(strings.TrimPrefix(path, "/"), ".git")
 	if host == "" || path == "" {
-		return "", fmt.Errorf("%q does not name a repository", remote)
+		return "", fmt.Errorf("%q does not name a repository", redactCredentials(remote))
 	}
 	return host + "/" + path, nil
 }
@@ -326,23 +335,23 @@ func parseSSHRemote(remote string) (host, port, path string, err error) {
 	if !strings.Contains(remote, "://") {
 		index := strings.Index(remote, ":")
 		if index < 0 {
-			return "", "", "", fmt.Errorf("%q is not an SSH remote", remote)
+			return "", "", "", fmt.Errorf("%q is not an SSH remote", redactCredentials(remote))
 		}
 		user, target := remote[:index], remote[index+1:]
 		if user == "" || target == "" {
-			return "", "", "", fmt.Errorf("%q is not an SSH remote", remote)
+			return "", "", "", fmt.Errorf("%q is not an SSH remote", redactCredentials(remote))
 		}
 		return user, "", "/" + strings.TrimPrefix(target, "/"), nil
 	}
 	u, err := url.Parse(remote)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%q is not a URL: %w", remote, err)
+		return "", "", "", fmt.Errorf("%q is not a URL", redactCredentials(remote))
 	}
 	if u.Scheme != "ssh" {
-		return "", "", "", fmt.Errorf("%q is not an SSH remote: Git LFS transfer uses SSH", remote)
+		return "", "", "", fmt.Errorf("%q is not an SSH remote: Git LFS transfer uses SSH", redactCredentials(remote))
 	}
 	if u.Hostname() == "" {
-		return "", "", "", fmt.Errorf("%q has no host", remote)
+		return "", "", "", fmt.Errorf("%q has no host", redactCredentials(remote))
 	}
 	user := u.User.Username()
 	if user == "" {
@@ -350,7 +359,7 @@ func parseSSHRemote(remote string) (host, port, path string, err error) {
 	}
 	path = u.Path
 	if path == "" {
-		return "", "", "", fmt.Errorf("%q names no repository", remote)
+		return "", "", "", fmt.Errorf("%q names no repository", redactCredentials(remote))
 	}
 	return user + "@" + u.Hostname(), u.Port(), path, nil
 }

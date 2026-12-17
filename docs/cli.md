@@ -80,14 +80,17 @@ digest. See [Find and manage images](images.md) and [Share images](share-images.
 | `paca image commit <run> <image> [--force]` | Save a VM's changes as a new local image on supported platforms. |
 | `paca image store` | Print the local artifact store path. |
 | `paca image save <image> [--to <reference>]` | Save an artifact in the local store. The default reference is `paca://local/<image>:latest`. |
-| `paca image push <image> [--to <reference>]` | Publish an artifact to a configured remote store. |
-| `paca image pull <reference> [--name <name>] [--force]` | Materialize a stored artifact as a local image. The default name is the last segment of the reference's image path. |
+| `paca image push <image> [--to <reference>] [--prefix <prefix>]` | Publish an artifact to a remote store. |
+| `paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>]` | Materialize a stored artifact as a local image. The default name is the last segment of the reference's image path. |
 | `paca image prune [--images] [--age <seconds-or-duration>] [--dry-run]` | Remove unreferenced artifact blobs. With `--images`, also consider old pulled images. |
 
-For `image push` and `image pull`, use `--remote <url>` to select a
-repository and `--prefix <prefix>` to override its inferred reference
-prefix. See [remote configuration](share-images.md#configure-a-remote)
-for persistent settings.
+For `image push --to`, `image pull`, and `build -t`, a reference can be a
+logical `paca://...` name or a self-contained Git+LFS locator whose `.git/`
+separates the repository URL from the image key, for example
+`ssh://git@forge.example.com/paca.git/images/alpine:latest`. Direct locators
+need no remote configuration. `--prefix <prefix>` overrides the prefix derived
+from `PACA_REMOTE`. See [Share images](share-images.md) for direct locators and
+persistent remote configuration.
 
 ## Pacafile builds
 

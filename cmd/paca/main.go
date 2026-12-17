@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"rodent.software/paca/artifact"
+	"rodent.software/paca/artifact/gitlfs"
 	"rodent.software/paca/internal/agentbin"
 	"rodent.software/paca/internal/build"
 	"rodent.software/paca/internal/home"
@@ -118,8 +119,8 @@ Usage:
   paca image prepare <image> [--agent <path>] [--password <password>] [--force] [--vtpm]
   paca image store [--home <path>]
   paca image save <image> [--to <reference>] [--home <path>]
-  paca image push <image> [--to <reference>] [--remote <url>] [--prefix <prefix>] [--home <path>]
-  paca image pull <reference> [--name <name>] [--force] [--remote <url>] [--prefix <prefix>] [--home <path>]
+  paca image push <image> [--to <reference>] [--prefix <prefix>] [--home <path>]
+  paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>] [--vtpm]
   paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]
@@ -245,6 +246,17 @@ func buildCommand(args []string) {
 		return
 	}
 	hostOS, hostArch := pacafile.HostPlatform()
+	var buildLocator *directLocator
+	if tag != "" {
+		locator, ok, err := parseDirectLocator(tag)
+		if err != nil {
+			fail(err)
+		}
+		if ok {
+			buildLocator = &locator
+			tag = locator.Ref.String()
+		}
+	}
 	plan, err := pacafile.ResolveWithOptions(definition, hostOS, hostArch, pacafile.ResolveOptions{
 		RequirePinned: requirePinned,
 		Target:        tag,
@@ -286,17 +298,32 @@ func buildCommand(args []string) {
 		if err != nil {
 			fail(err)
 		}
-		if isLocalReference(out) {
-			fail(errors.New("--push needs a remote -t, not a local reference"))
-		}
-		if _, _, err := remoteStoreFor(out, dir, "", ""); err != nil {
-			fail(err)
+		if buildLocator != nil {
+			if _, _, err := directStoreFor(*buildLocator, dir); err != nil {
+				fail(err)
+			}
+		} else {
+			if isLocalReference(out) {
+				fail(errors.New("--push needs a remote -t, not a local reference"))
+			}
+			if _, _, err := remoteStoreFor(out, dir, ""); err != nil {
+				fail(err)
+			}
 		}
 	}
 	buildOptions := build.Options{
 		Log:    os.Stderr,
 		Output: os.Stdout,
 		PushOutput: func(ctx context.Context, built image.Image, out artifact.Reference, options image.SaveOptions) (artifact.Digest, error) {
+			if buildLocator != nil {
+				store, rewritten, err := directStoreFor(*buildLocator, dir)
+				if err != nil {
+					return "", err
+				}
+				logical := buildLocator.Ref
+				options.Reference = &logical
+				return image.SaveWithOptions(ctx, built, rewritten, store, options)
+			}
 			return pushBuildOutput(ctx, dir, built, out, options)
 		},
 	}
@@ -853,7 +880,7 @@ func imageSave(args []string) {
 func imagePull(args []string) {
 	var (
 		reference, name, flagHome string
-		remoteURL, prefix         string
+		prefix                    string
 		force                     bool
 	)
 	for i := 0; i < len(args); i++ {
@@ -866,14 +893,8 @@ func imagePull(args []string) {
 			name = args[i]
 		case strings.HasPrefix(args[i], "--name="):
 			name = strings.TrimPrefix(args[i], "--name=")
-		case args[i] == "--remote":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--remote needs a URL"))
-			}
-			i++
-			remoteURL = args[i]
-		case strings.HasPrefix(args[i], "--remote="):
-			remoteURL = strings.TrimPrefix(args[i], "--remote=")
+		case args[i] == "--remote" || strings.HasPrefix(args[i], "--remote="):
+			fail(errors.New("--remote has been removed; use a self-contained locator such as ssh://git@host/repo.git/images/name:tag, or configure PACA_REMOTE or <home>/remotes.json"))
 		case args[i] == "--prefix":
 			if i+1 >= len(args) {
 				fail(fmt.Errorf("--prefix needs a value"))
@@ -902,11 +923,26 @@ func imagePull(args []string) {
 		}
 	}
 	if reference == "" {
-		fail(fmt.Errorf("usage: paca image pull <reference> [--name <name>] [--force] [--remote <url>] [--prefix <prefix>]"))
+		fail(fmt.Errorf("usage: paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>]"))
 	}
-	ref, err := artifact.ParseReference(reference)
-	if err != nil {
+	var locator *directLocator
+	if parsed, ok, err := parseDirectLocator(reference); err != nil {
 		fail(err)
+	} else if ok {
+		if prefix != "" {
+			fail(errors.New("--prefix cannot be combined with a direct locator; the locator already names the remote prefix"))
+		}
+		locator = &parsed
+	}
+	var ref artifact.Reference
+	if locator != nil {
+		ref = locator.Ref
+	} else {
+		var err error
+		ref, err = artifact.ParseReference(reference)
+		if err != nil {
+			fail(err)
+		}
 	}
 	if name == "" {
 		name = path.Base(ref.Name)
@@ -923,16 +959,23 @@ func imagePull(args []string) {
 		store      artifact.Store
 		resolvedAt = ref
 	)
-	if isLocalReference(ref) {
+	if locator != nil {
+		remote, rewritten, err := directStoreFor(*locator, dir)
+		if err != nil {
+			fail(err)
+		}
+		store = remote
+		resolvedAt = rewritten
+	} else if isLocalReference(ref) {
 		local, err := artifact.NewLocalStore(home.Store(dir))
 		if err != nil {
 			fail(err)
 		}
 		store = local
 	} else {
-		remote, rewritten, err := remoteStoreFor(ref, dir, remoteURL, prefix)
+		remote, rewritten, err := remoteStoreFor(ref, dir, prefix)
 		if err != nil {
-			fail(fmt.Errorf("%w; configure a remote with --remote, PACA_REMOTE, or <home>/remotes.json", err))
+			fail(fmt.Errorf("%w; use a direct locator, or configure a remote with PACA_REMOTE or <home>/remotes.json", err))
 		}
 		store = remote
 		resolvedAt = rewritten
@@ -954,7 +997,7 @@ func imagePull(args []string) {
 func imagePush(args []string) {
 	var (
 		imageName, to, flagHome string
-		remoteURL, prefix       string
+		prefix                  string
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -966,14 +1009,8 @@ func imagePush(args []string) {
 			to = args[i]
 		case strings.HasPrefix(args[i], "--to="):
 			to = strings.TrimPrefix(args[i], "--to=")
-		case args[i] == "--remote":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--remote needs a URL"))
-			}
-			i++
-			remoteURL = args[i]
-		case strings.HasPrefix(args[i], "--remote="):
-			remoteURL = strings.TrimPrefix(args[i], "--remote=")
+		case args[i] == "--remote" || strings.HasPrefix(args[i], "--remote="):
+			fail(errors.New("--remote has been removed; use a self-contained locator such as ssh://git@host/repo.git/images/name:tag, or configure PACA_REMOTE or <home>/remotes.json"))
 		case args[i] == "--prefix":
 			if i+1 >= len(args) {
 				fail(fmt.Errorf("--prefix needs a value"))
@@ -994,36 +1031,57 @@ func imagePush(args []string) {
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
 			if imageName != "" {
-				fail(fmt.Errorf("usage: paca image push <image> [--to <reference>] [--remote <url>] [--prefix <prefix>]"))
+				fail(fmt.Errorf("usage: paca image push <image> [--to <reference>] [--prefix <prefix>]"))
 			}
 			imageName = args[i]
 		}
 	}
 	if imageName == "" {
-		fail(fmt.Errorf("usage: paca image push <image> [--to <reference>] [--remote <url>] [--prefix <prefix>]"))
+		fail(fmt.Errorf("usage: paca image push <image> [--to <reference>] [--prefix <prefix>]"))
 	}
 	dir, err := homeDir(flagHome)
 	if err != nil {
 		fail(err)
 	}
 	if to == "" {
-		to, err = defaultPushReference(dir, imageName, remoteURL, prefix)
+		to, err = defaultPushReference(dir, imageName, prefix)
 		if err != nil {
 			fail(err)
 		}
 	}
-	ref, err := artifact.ParseReference(to)
-	if err != nil {
+	var locator *directLocator
+	if parsed, ok, err := parseDirectLocator(to); err != nil {
 		fail(err)
+	} else if ok {
+		if prefix != "" {
+			fail(errors.New("--prefix cannot be combined with a direct locator; the locator already names the remote prefix"))
+		}
+		locator = &parsed
 	}
-	if isLocalReference(ref) {
-		fail(fmt.Errorf("paca image push needs a remote paca:// reference, not %s", to))
+	var ref artifact.Reference
+	if locator != nil {
+		ref = locator.Ref
+	} else {
+		var err error
+		ref, err = artifact.ParseReference(to)
+		if err != nil {
+			fail(err)
+		}
+		if isLocalReference(ref) {
+			fail(fmt.Errorf("paca image push needs a remote reference, not %s", to))
+		}
 	}
 	img, err := image.Load(home.ImageDir(dir, imageName))
 	if err != nil {
 		fail(err)
 	}
-	store, rewritten, err := remoteStoreFor(ref, dir, remoteURL, prefix)
+	var store *gitlfs.Store
+	var rewritten artifact.Reference
+	if locator != nil {
+		store, rewritten, err = directStoreFor(*locator, dir)
+	} else {
+		store, rewritten, err = remoteStoreFor(ref, dir, prefix)
+	}
 	if err != nil {
 		fail(err)
 	}
