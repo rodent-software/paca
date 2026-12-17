@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,10 +53,35 @@ func TestCreateRejectsLinuxBridgeNetwork(t *testing.T) {
 }
 
 func TestCreateRejectsWindowsGuest(t *testing.T) {
+	for name, config := range map[string]string{
+		"arm64 raw":  `{"version":1,"os":"windows","arch":"arm64","boot":"disk","diskFormat":"raw","cpuCount":2,"memorySize":2147483648}`,
+		"amd64 vhdx": `{"version":1,"os":"windows","arch":"amd64","boot":"disk","diskFormat":"vhdx","cpuCount":2,"memorySize":2147483648}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			homeDir := t.TempDir()
+			writeTestImageConfig(t, homeDir, "win", config)
+			_, err := Create(homeDir, "win", CreateOptions{Name: "job"})
+			if err == nil || !strings.Contains(err.Error(), "not supported on macOS") {
+				t.Fatalf("Create = %v", err)
+			}
+		})
+	}
+}
+
+func TestRunRejectsWindowsGuestOnMacOS(t *testing.T) {
 	homeDir := t.TempDir()
-	writeTestImageConfig(t, homeDir, "win", `{"version":1,"os":"windows","arch":"amd64","boot":"disk","diskFormat":"vhdx","cpuCount":2,"memorySize":2147483648}`)
-	_, err := Create(homeDir, "win", CreateOptions{Name: "job"})
-	if err == nil || !strings.Contains(err.Error(), "windows/amd64") {
-		t.Fatalf("Create = %v", err)
+	writeTestImageConfig(t, homeDir, "win", `{"version":1,"os":"windows","arch":"arm64","boot":"disk","diskFormat":"raw","cpuCount":2,"memorySize":2147483648}`)
+	_, err := Run(context.Background(), homeDir, "win", RunOptions{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "not supported on macOS") {
+		t.Fatalf("Run = %v", err)
+	}
+}
+
+func TestPrepareRejectsWindowsGuestOnMacOS(t *testing.T) {
+	homeDir := t.TempDir()
+	writeTestImageConfig(t, homeDir, "win", `{"version":1,"os":"windows","arch":"arm64","boot":"disk","diskFormat":"raw","cpuCount":2,"memorySize":2147483648}`)
+	err := Prepare(homeDir, "win", PrepareOptions{})
+	if err == nil || !strings.Contains(err.Error(), "not supported on macOS") {
+		t.Fatalf("Prepare = %v", err)
 	}
 }

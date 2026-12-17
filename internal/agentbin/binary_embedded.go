@@ -10,9 +10,6 @@ var darwinAgent []byte
 //go:embed bin/paca-agent-windows-amd64.exe
 var windowsAgent []byte
 
-//go:embed bin/paca-agent-windows-arm64.exe
-var windowsARM64Agent []byte
-
 //go:embed bin/paca-agent-linux-amd64
 var linuxAMD64Agent []byte
 
@@ -28,8 +25,6 @@ func binary(platform Platform) ([]byte, error) {
 		return darwinAgent, nil
 	case Windows:
 		return windowsAgent, nil
-	case WindowsARM64:
-		return windowsARM64Agent, nil
 	case LinuxAMD64:
 		return linuxAMD64Agent, nil
 	case LinuxARM64:

@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build windows
 
 package runtime
 
@@ -20,7 +20,7 @@ func windowsPSQuote(value string) string {
 
 // configureWindowsGuestNetwork configures the guest's connected adapter with a
 // static IPv4 address, gateway, DNS and Private network profile through the
-// agent. The same script serves HCS and VZ guests.
+// agent for Windows HCS guests.
 func configureWindowsGuestNetwork(machine hypervisor.Machine, agentPort uint32, ip, gateway string, prefix int, timeout time.Duration) error {
 	if timeout <= 0 {
 		timeout = 60 * time.Second

@@ -8,9 +8,8 @@ host directories with HCS VirtualSmb and guest Bindflt. The guest agent is
 the stable HvSocket service GUID documented in
 [spikes/hyperv.md](spikes/hyperv.md).
 
-Windows guests are not supported on Linux hosts. On macOS, Windows 11 arm64
-raw disks run through Virtualization.framework as described below; VHDX images
-stay on Windows Hyper-V/HCS.
+Windows guests are supported only on Windows hosts through Hyper-V/HCS; they are
+not supported on Linux or macOS hosts.
 
 Windows cold boot reaches the guest agent in about 4–5 s on the test host.
 An HvSocket connect attempted before the guest listener exists stalls until
@@ -139,7 +138,7 @@ Windows media or automate Windows Setup/licensing.
    ```
 
 Prepared images are local artifacts only; the VHDX payload is Windows-host
-specific and cannot run on macOS VZ. It is also not supported on Linux hosts.
+specific and cannot run on Linux or macOS hosts.
 
 ## Runtime commands
 
@@ -793,91 +792,6 @@ Administrators`) with the Alpine 3.22 `linux-virt` 6.12.122-r0 kernel:
   while seeing the persisted cache file. The first cached build, the cache-hit
   build and a `--no-cache` build all produced the same manifest digest
   (`sha256:aaa730de...`); every run left zero HCS systems.
-
-## Windows guests on macOS Virtualization.framework (arm64)
-
-Paca can run Windows 11 arm64 guests on Apple silicon through
-Virtualization.framework. This is a disk guest with EFI firmware and a
-virtio-vsock agent; it does not use HCS, VHDX or HvSocket.
-
-Host and guest requirements:
-
-- An Apple silicon Mac (arm64) with macOS 13 or later, signed with the
-  Virtualization entitlement from `scripts/build-agents.sh`. Intel Macs cannot
-  run Windows arm64 guests and are refused before boot.
-- Licensed Windows 11 arm64 media installed on a raw disk image and with its
-  EFI variable store (for example `nvram.bin`/`efivars.bin`) captured from the
-  installation. Paca does not redistribute Windows media or automate Setup,
-  licensing, activation or the TPM check. The guest needs the virtio-win
-  block, network (`virtio-net`) and viosock (virtio-vsock) drivers; without
-  viosock the agent cannot answer the host on vsock.
-- `paca-agent.exe` built for `windows/arm64` from this tree (or extracted
-  from a release build with `paca agent extract windows/arm64 paca-agent.exe`):
-
-  ```sh
-  GOOS=windows GOARCH=arm64 go build -o paca-agent.exe ./internal/agentcmd
-  ```
-
-  Install it in the guest as the automatic `LocalSystem` service
-  `paca-agent` (port 8080 by default). The same Windows agent listens on
-  HvSocket when available and otherwise falls back to AF_VSOCK through the
-  viosock driver, so one image works for the HCS path and the VZ path.
-- The guest disk must be a raw disk, not VHDX: VHDX is only supported by
-  Windows Hyper-V/HCS. Import the raw disk and its EFI variable store as one
-  portable Paca artifact:
-
-  ```sh
-  paca image import win-arm64 --os windows --arch arm64 \
-    --disk windows.raw --disk-format raw --nvram efivars.bin
-  paca image prepare win-arm64
-  paca image save win-arm64 --to paca://local/win-arm64:latest
-  ```
-
-  The artifact uses the ordinary raw disk chunk media type plus the NVRAM blob
-  for the EFI variable store; its config records `os: windows`, `arch: arm64`,
-  `boot: disk` and `diskFormat: raw`. `paca image inspect` reports driver `vz`.
-  `--machine-identifier <base64>` on import pins a `VZGenericMachineIdentifier`;
-  when omitted each VM gets a fresh identifier.
-
-Runtime commands:
-
-```sh
-paca run win-arm64 --network none -- cmd.exe /c echo hello
-paca run win-arm64 --network nat -- powershell.exe -NoProfile -Command Get-NetIPAddress
-paca create win-arm64 --name win --network nat --publish 8080:80
-paca exec win -- cmd.exe /c ver
-paca cp ./payload.txt 'win:C:\Windows\Temp\payload.txt'
-paca cp 'win:C:\Windows\Temp\payload.txt' ./payload.txt
-paca ip win
-paca stop win
-paca rm win
-```
-
-The VZ Windows path uses `VZEFIBootLoader` with a generic platform
-configuration, attaches the raw disk read/write, clones the EFI variable store
-per run, and connects to the agent over the virtio-vsock device. `--network
-none` is the default; `--network nat` configures the guest adapter with the same
-static-address PowerShell path as HCS, and `paca ip` returns the address.
-`--publish` uses the agent-tunnelled forwarder and works with loopback even
-without a guest network adapter. `paca image commit` shuts the Windows guest
-down cleanly and copies its raw disk and EFI variable store into a new image.
-
-Refusals and limitations:
-
-- Virtualization.framework has no vTPM API. `--vtpm`, or a Windows image with
-  `"vtpm": true`, is rejected before a run directory is created. Prepare a
-  Windows 11 arm64 image that does not require a TPM (or use Windows HCS when a
-  vTPM/Secure Boot verification is required).
-- Windows VHDX images are refused on macOS VZ before boot; use a raw disk plus
-  EFI variable store. Conversely, a raw Windows disk is refused on Hyper-V/HCS.
-- `--share` is rejected for Windows guests on macOS VZ for now. Snapshots and
-  the Pacafile Windows builder are also not implemented on this cell; use
-  Windows HCS for VHDX builds and snapshots. The warm pool uses the same VZ
-  guest boot but has not been measured for Windows on this cell.
-- The runnable proof is `scripts/macos-windows-proof.sh`. It checks the vTPM
-  refusal, one-shot run and exit status, create/exec, NAT addressing, `cp`
-  in/out and cleanup. The script was added with the runtime and must be run on
-  Apple silicon to record the cold-boot measurement before publishing numbers.
 
 ## Measurements on the test host
 

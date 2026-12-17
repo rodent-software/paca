@@ -191,16 +191,13 @@ type Summary struct {
 }
 
 // Driver returns the hypervisor driver name for this guest OS. The driver is a
-// property of the guest artifact (Windows VHDX is Hyper-V; a windows/arm64 raw
-// disk is the macOS VZ payload), not of the host inspecting it.
+// property of the guest artifact (Windows VHDX is Hyper-V), not of the host
+// inspecting it.
 func Driver(c Config) string {
 	switch c.OS {
 	case "windows":
 		if c.EffectiveDiskFormat() == "vhdx" {
 			return "hyperv"
-		}
-		if c.Arch == "arm64" {
-			return "vz"
 		}
 		return "unsupported"
 	case "linux":

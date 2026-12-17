@@ -81,12 +81,6 @@ type Config struct {
 	MACAddress    string
 	Shares        []Share
 
-	// Disk guests: GuestOS "windows" selects VZEFIBootLoader with a generic
-	// platform and EFI variable store (NVRAMPath). Empty or "darwin" selects
-	// the macOS boot loader.
-	GuestOS           string
-	MachineIdentifier string // base64 VZGenericMachineIdentifier; empty creates one
-
 	// Linux guest fields. A non-empty KernelPath selects VZLinuxBootLoader
 	// instead of VZMacOSBootLoader; DiskPath is then an optional scratch disk.
 	KernelPath    string
@@ -112,9 +106,6 @@ type VM struct {
 func New(config Config) (*VM, error) {
 	if config.KernelPath != "" {
 		return NewLinux(config)
-	}
-	if config.GuestOS == "windows" {
-		return NewWindows(config)
 	}
 	if config.DiskPath == "" || config.NVRAMPath == "" {
 		return nil, errors.New("disk and NVRAM paths are required")
@@ -151,52 +142,6 @@ func New(config Config) (*VM, error) {
 	ptr := C.paca_vz_create(disk, nvram, hardware, ecid,
 		C.uint(config.CPUCount), C.ulonglong(config.MemoryBytes),
 		network, mac, sharesJSON, &cErr)
-	if ptr == nil {
-		return nil, takeError(cErr)
-	}
-	return &VM{ptr: ptr}, nil
-}
-
-// NewWindows builds a Virtualization.framework VM booting a Windows disk
-// image through VZEFIBootLoader, a generic platform and an EFI variable store.
-// Virtualization.framework has no vTPM API, so Windows guests here do not get
-// a TPM.
-func NewWindows(config Config) (*VM, error) {
-	if config.DiskPath == "" || config.NVRAMPath == "" {
-		return nil, errors.New("Windows guests require a raw disk and an EFI variable store (nvram)")
-	}
-	if len(config.Shares) > 0 {
-		return nil, errors.New("directory shares are not supported for Windows guests on VZ")
-	}
-	if config.Network == "" {
-		config.Network = "none"
-	}
-	if config.Network != "none" && config.Network != "nat" {
-		return nil, fmt.Errorf("network must be none or nat, got %q", config.Network)
-	}
-	if config.SerialLog != "" {
-		file, err := os.OpenFile(config.SerialLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			return nil, fmt.Errorf("serial log: %w", err)
-		}
-		file.Close()
-	}
-	disk := C.CString(config.DiskPath)
-	efivars := C.CString(config.NVRAMPath)
-	identifier := C.CString(config.MachineIdentifier)
-	serial := C.CString(config.SerialLog)
-	network := C.CString(config.Network)
-	mac := C.CString(config.MACAddress)
-	defer C.free(unsafe.Pointer(disk))
-	defer C.free(unsafe.Pointer(efivars))
-	defer C.free(unsafe.Pointer(identifier))
-	defer C.free(unsafe.Pointer(serial))
-	defer C.free(unsafe.Pointer(network))
-	defer C.free(unsafe.Pointer(mac))
-	var cErr *C.char
-	ptr := C.paca_vz_create_windows(disk, efivars, identifier, serial,
-		C.uint(config.CPUCount), C.ulonglong(config.MemoryBytes),
-		network, mac, &cErr)
 	if ptr == nil {
 		return nil, takeError(cErr)
 	}

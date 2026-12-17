@@ -157,22 +157,21 @@ type Process struct {
 // Config is the Paca VM configuration stored as the manifest config blob and as
 // the local image's config.json.
 type Config struct {
-	Version           int      `json:"version"`
-	OS                string   `json:"os"`
-	Arch              string   `json:"arch,omitempty"`
-	Boot              string   `json:"boot,omitempty"` // rootfs or disk
-	CPUCount          int      `json:"cpuCount"`
-	CPUCountMin       int      `json:"cpuCountMin,omitempty"`
-	MemorySize        uint64   `json:"memorySize"`
-	MemorySizeMin     uint64   `json:"memorySizeMin,omitempty"`
-	MACAddress        string   `json:"macAddress"`
-	Display           *Display `json:"display,omitempty"`
-	DiskFormat        string   `json:"diskFormat,omitempty"`
-	VTPM              bool     `json:"vtpm,omitempty"`
-	ECID              string   `json:"ecid,omitempty"`
-	HardwareModel     string   `json:"hardwareModel,omitempty"`
-	MachineIdentifier string   `json:"machineIdentifier,omitempty"`
-	Process           *Process `json:"process,omitempty"`
+	Version       int      `json:"version"`
+	OS            string   `json:"os"`
+	Arch          string   `json:"arch,omitempty"`
+	Boot          string   `json:"boot,omitempty"` // rootfs or disk
+	CPUCount      int      `json:"cpuCount"`
+	CPUCountMin   int      `json:"cpuCountMin,omitempty"`
+	MemorySize    uint64   `json:"memorySize"`
+	MemorySizeMin uint64   `json:"memorySizeMin,omitempty"`
+	MACAddress    string   `json:"macAddress"`
+	Display       *Display `json:"display,omitempty"`
+	DiskFormat    string   `json:"diskFormat,omitempty"`
+	VTPM          bool     `json:"vtpm,omitempty"`
+	ECID          string   `json:"ecid,omitempty"`
+	HardwareModel string   `json:"hardwareModel,omitempty"`
+	Process       *Process `json:"process,omitempty"`
 }
 
 // Display is retained for VM configuration compatibility.
@@ -184,8 +183,8 @@ type Display struct {
 func (c Config) IsMacOS() bool { return c.OS == "darwin" }
 
 // EffectiveDiskFormat returns the configured disk format with the legacy
-// defaults filled in. An explicit format always wins, so a Windows raw disk
-// stays raw while old Windows images with no diskFormat still mean vhdx.
+// defaults filled in. An explicit format always wins; old Windows images with
+// no diskFormat still mean vhdx.
 func (c Config) EffectiveDiskFormat() string {
 	if c.DiskFormat != "" {
 		return c.DiskFormat

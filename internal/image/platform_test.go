@@ -11,7 +11,7 @@ func TestValidateGuestPlatformMatrix(t *testing.T) {
 	windowsRawArm64 := Config{OS: "windows", Arch: "arm64", Boot: "disk", DiskFormat: "raw"}
 	windowsVHDXAmd64 := Config{OS: "windows", Arch: "amd64", Boot: "disk", DiskFormat: "vhdx"}
 	windowsRawAmd64 := Config{OS: "windows", Arch: "amd64", Boot: "disk", DiskFormat: "raw"}
-	windowsVTPM := Config{OS: "windows", Arch: "arm64", Boot: "disk", DiskFormat: "raw", VTPM: true}
+	windowsVTPM := Config{OS: "windows", Arch: "amd64", Boot: "disk", DiskFormat: "vhdx", VTPM: true}
 
 	for _, test := range []struct {
 		name     string
@@ -21,12 +21,12 @@ func TestValidateGuestPlatformMatrix(t *testing.T) {
 		backend  string
 		wantErr  string
 	}{
-		{"windows arm64 raw on Apple silicon VZ", windowsRawArm64, "darwin", "arm64", "vz", ""},
-		{"windows arm64 raw on Intel VZ", windowsRawArm64, "darwin", "amd64", "vz", "Apple silicon"},
-		{"windows amd64 raw on Apple silicon VZ", windowsRawAmd64, "darwin", "arm64", "vz", "windows/arm64"},
-		{"windows amd64 vhdx on Apple silicon VZ", windowsVHDXAmd64, "darwin", "arm64", "vz", "windows/arm64"},
-		{"windows arm64 vhdx on Apple silicon VZ", Config{OS: "windows", Arch: "arm64", Boot: "disk", DiskFormat: "vhdx"}, "darwin", "arm64", "vz", "VHDX"},
-		{"windows arm64 vTPM on Apple silicon VZ", windowsVTPM, "darwin", "arm64", "vz", "vTPM is not available"},
+		{"windows arm64 raw on Apple silicon VZ", windowsRawArm64, "darwin", "arm64", "vz", "not supported on macOS"},
+		{"windows arm64 raw on Intel VZ", windowsRawArm64, "darwin", "amd64", "vz", "not supported on macOS"},
+		{"windows amd64 raw on Apple silicon VZ", windowsRawAmd64, "darwin", "arm64", "vz", "not supported on macOS"},
+		{"windows amd64 vhdx on Apple silicon VZ", windowsVHDXAmd64, "darwin", "arm64", "vz", "not supported on macOS"},
+		{"windows arm64 vhdx on Apple silicon VZ", Config{OS: "windows", Arch: "arm64", Boot: "disk", DiskFormat: "vhdx"}, "darwin", "arm64", "vz", "not supported on macOS"},
+		{"windows vTPM on Apple silicon VZ", windowsVTPM, "darwin", "arm64", "vz", "vTPM is only supported"},
 		{"windows amd64 vhdx on Windows HCS", windowsVHDXAmd64, "windows", "amd64", "hcs", ""},
 		{"windows arm64 vhdx on Windows HCS", Config{OS: "windows", Arch: "arm64", Boot: "disk", DiskFormat: "vhdx"}, "windows", "amd64", "hcs", "amd64 only"},
 		{"windows raw on Windows HCS", windowsRawAmd64, "windows", "amd64", "hcs", "require vhdx"},
@@ -60,20 +60,19 @@ func TestValidateGuestPlatformMatrix(t *testing.T) {
 	}
 }
 
-func TestWindowsRawDiskArtifactStaysPortable(t *testing.T) {
-	if got := (artifact.Config{OS: "windows", Arch: "arm64", DiskFormat: "raw"}).EffectiveDiskFormat(); got != "raw" {
-		t.Fatalf("raw windows format = %q", got)
-	}
+func TestWindowsArtifactDrivers(t *testing.T) {
 	if got := (artifact.Config{OS: "windows", Arch: "amd64"}).EffectiveDiskFormat(); got != "vhdx" {
 		t.Fatalf("legacy windows format = %q", got)
 	}
 	if got := Driver(Config{OS: "windows", Arch: "amd64", DiskFormat: "vhdx"}); got != "hyperv" {
 		t.Fatalf("vhdx driver = %q", got)
 	}
-	if got := Driver(Config{OS: "windows", Arch: "arm64", DiskFormat: "raw"}); got != "vz" {
-		t.Fatalf("raw windows driver = %q", got)
-	}
-	if got := Driver(Config{OS: "windows", Arch: "amd64", DiskFormat: "raw"}); got != "unsupported" {
-		t.Fatalf("unsupported raw windows driver = %q", got)
+	for _, cfg := range []Config{
+		{OS: "windows", Arch: "arm64", DiskFormat: "raw"},
+		{OS: "windows", Arch: "amd64", DiskFormat: "raw"},
+	} {
+		if got := Driver(cfg); got != "unsupported" {
+			t.Fatalf("driver(%+v) = %q", cfg, got)
+		}
 	}
 }

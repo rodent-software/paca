@@ -50,9 +50,9 @@ an OCI config.
 | `application/vnd.paca.config.v1+json` | Guest/config blob |
 | `application/vnd.paca.rootfs.layer.v1.tar+gzip` | Legacy monolithic Linux rootfs tar, gzip-compressed |
 | `application/vnd.paca.rootfs.chunk.v1+gzip` | Content-defined chunk of a Linux rootfs tar stream, gzip member |
-| `application/vnd.paca.disk.chunk.v1` | Uncompressed raw disk chunk (macOS and Windows VZ) |
-| `application/vnd.paca.disk.chunk.v1+gzip` | Gzip-compressed raw disk chunk (macOS and Windows VZ) |
-| `application/vnd.paca.nvram.v1` | macOS NVRAM or Windows EFI variable store |
+| `application/vnd.paca.disk.chunk.v1` | Uncompressed raw disk chunk (macOS) |
+| `application/vnd.paca.disk.chunk.v1+gzip` | Gzip-compressed raw disk chunk (macOS) |
+| `application/vnd.paca.nvram.v1` | macOS NVRAM |
 | `application/vnd.paca.vhdx.chunk.v1` | Uncompressed Windows VHDX disk chunk (Hyper-V/HCS) |
 | `application/vnd.paca.vhdx.chunk.v1+gzip` | Gzip-compressed Windows VHDX disk chunk (Hyper-V/HCS) |
 | `application/vnd.paca.agent.v1+json` | Paca guest-agent marker |
@@ -88,12 +88,10 @@ are not valid output image media types:
 - The manifest records the full disk size in `org.paca.disk-size`.
 - A macOS image also has an `application/vnd.paca.nvram.v1` blob.
 - A Windows VHDX image (Hyper-V/HCS) uses `application/vnd.paca.vhdx.chunk.v1`
-  or `application/vnd.paca.vhdx.chunk.v1+gzip` chunks; a Windows arm64 raw disk
-  image (macOS VZ) uses disk chunks plus an `application/vnd.paca.nvram.v1` EFI
-  variable store blob.
+  or `application/vnd.paca.vhdx.chunk.v1+gzip` chunks.
 - The envelope, config and digests are host-neutral. The backend accepts only
-  its matching payload: VHDX on Hyper-V/HCS, raw disk + EFI variables on macOS
-  VZ, and platform/backend mismatches are refused before boot.
+  its matching payload: VHDX on Hyper-V/HCS, raw disk plus NVRAM on macOS VZ, and
+  platform/backend mismatches are refused before boot.
 
 ## Rootfs layout
 

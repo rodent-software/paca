@@ -20,7 +20,6 @@ build_agent() {
 cd "$root"
 build_agent darwin arm64 paca-agent-darwin-arm64
 build_agent windows amd64 paca-agent-windows-amd64.exe
-build_agent windows arm64 paca-agent-windows-arm64.exe
 build_agent linux amd64 paca-agent-linux-amd64
 build_agent linux arm64 paca-agent-linux-arm64
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \

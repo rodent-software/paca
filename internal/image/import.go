@@ -15,22 +15,21 @@ import (
 // pulling stock OCI images: the caller supplies a rootfs tree/tar or a disk
 // and NVRAM.
 type ImportOptions struct {
-	Name              string
-	OS                string
-	Arch              string
-	Boot              string
-	DiskFormat        string
-	RootfsDir         string
-	RootfsTar         string
-	Disk              string
-	NVRAM             string
-	CPUCount          int
-	MemoryMiB         int
-	ECID              string
-	HardwareModel     string
-	MachineIdentifier string
-	VTPM              bool
-	Force             bool
+	Name          string
+	OS            string
+	Arch          string
+	Boot          string
+	DiskFormat    string
+	RootfsDir     string
+	RootfsTar     string
+	Disk          string
+	NVRAM         string
+	CPUCount      int
+	MemoryMiB     int
+	ECID          string
+	HardwareModel string
+	VTPM          bool
+	Force         bool
 }
 
 // Import creates a local Paca image directory from local content.
@@ -84,6 +83,9 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 	if options.Boot == "disk" && options.DiskFormat != "raw" && options.DiskFormat != "vhdx" {
 		return Image{}, fmt.Errorf("disk format must be raw or vhdx, got %q", options.DiskFormat)
 	}
+	if options.OS == "windows" && options.DiskFormat == "raw" {
+		return Image{}, errors.New("Windows guests require VHDX disks for Hyper-V/HCS; raw Windows disks are not supported")
+	}
 
 	target := filepath.Join(homeDir, "vms", options.Name)
 	if existing, err := os.ReadDir(target); err == nil {
@@ -109,18 +111,17 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 	defer os.RemoveAll(tmp)
 
 	config := Config{
-		Version:           1,
-		OS:                options.OS,
-		Arch:              options.Arch,
-		Boot:              options.Boot,
-		CPUCount:          options.CPUCount,
-		MemorySize:        uint64(options.MemoryMiB) << 20,
-		MACAddress:        "02:00:00:00:00:01",
-		DiskFormat:        options.DiskFormat,
-		VTPM:              options.VTPM,
-		ECID:              options.ECID,
-		HardwareModel:     options.HardwareModel,
-		MachineIdentifier: options.MachineIdentifier,
+		Version:       1,
+		OS:            options.OS,
+		Arch:          options.Arch,
+		Boot:          options.Boot,
+		CPUCount:      options.CPUCount,
+		MemorySize:    uint64(options.MemoryMiB) << 20,
+		MACAddress:    "02:00:00:00:00:01",
+		DiskFormat:    options.DiskFormat,
+		VTPM:          options.VTPM,
+		ECID:          options.ECID,
+		HardwareModel: options.HardwareModel,
 	}
 	if options.Boot == "rootfs" {
 		if runtime.GOOS == "windows" {

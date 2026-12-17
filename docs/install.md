@@ -172,8 +172,8 @@ in [licensing.md](licensing.md). On Linux amd64 and arm64 the direct KVM VMM
 and its in-process virtio-9p file server are built into Paca and need only
 `/dev/kvm`; no Cloud Hypervisor or virtiofsd binary is required. Other Linux
 architectures are not supported. Linux KVM runs Linux rootfs guests only;
-Windows guests require Windows Hyper-V/HCS or, for Windows 11 arm64 raw disks,
-macOS Virtualization.framework. From a checkout, build and install them with:
+Windows guests require Windows Hyper-V/HCS. From a checkout, build and install
+them with:
 
 ```sh
 scripts/build-agents.sh

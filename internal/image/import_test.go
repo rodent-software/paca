@@ -92,39 +92,25 @@ func TestImportDisk(t *testing.T) {
 	}
 }
 
-func TestImportWindowsRawDiskWithEFIVars(t *testing.T) {
+func TestImportRejectsWindowsRawDisk(t *testing.T) {
 	home := t.TempDir()
 	dir := t.TempDir()
 	disk := filepath.Join(dir, "windows.raw")
-	nvram := filepath.Join(dir, "efivars.bin")
 	if err := os.WriteFile(disk, []byte("raw-disk"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(nvram, []byte("efi-vars"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	img, err := Import(home, ImportOptions{
+	_, err := Import(home, ImportOptions{
 		Name:       "win-arm",
 		OS:         "windows",
 		Arch:       "arm64",
 		Disk:       disk,
 		DiskFormat: "raw",
-		NVRAM:      nvram,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.Base(img.DiskPath()) != "disk.img" {
-		t.Fatalf("disk = %s", img.DiskPath())
-	}
-	if img.Config.DiskFormat != "raw" || img.Config.Arch != "arm64" {
-		t.Fatalf("config = %+v", img.Config)
-	}
-	if _, err := os.Stat(filepath.Join(img.Dir, "nvram.bin")); err != nil {
-		t.Fatalf("efi variable store was not imported: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "raw Windows disks are not supported") {
+		t.Fatalf("raw Windows import error = %v", err)
 	}
 	if _, err := Import(t.TempDir(), ImportOptions{
-		Name: "bad", OS: "windows", Arch: "arm64", Disk: disk, DiskFormat: "qcow2",
+		Name: "bad", OS: "windows", Arch: "amd64", Disk: disk, DiskFormat: "qcow2",
 	}); err == nil || !strings.Contains(err.Error(), "raw or vhdx") {
 		t.Fatalf("unsupported disk format error = %v", err)
 	}

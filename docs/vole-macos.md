@@ -3,11 +3,10 @@
 Paca runs Vole's macOS jobs in prepared macOS VMs. The product scope is
 microVMs for macOS, Windows and Linux guests ([scope.md](scope.md)); this note
 covers only the macOS track. The runtime also runs Linux rootfs guests on macOS
-(`linux/arm64` on Apple silicon, `linux/amd64` on Intel Macs; see the README)
-and prepared Windows 11 arm64 raw-disk guests on Apple silicon (see
-[windows.md](windows.md)), but Vole's macOS jobs remain macOS images on Apple
-silicon; Linux and Windows jobs use their own host paths until those guests are
-wired into the runner workflow.
+(`linux/arm64` on Apple silicon, `linux/amd64` on Intel Macs; see the README),
+but Vole's macOS jobs remain macOS images on Apple silicon; Linux and Windows
+jobs use their own host paths until those guests are wired into the runner
+workflow.
 
 Paca is the backend because Vole cannot depend on Tart: it is FSL-1.1-ALv2 and
 Vole would be shipping a substantially similar product. The macOS parity
