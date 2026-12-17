@@ -28,8 +28,7 @@ on:
     tags: ["v*"]
 jobs:
   release:
-    platform: linux
-    architecture: amd64
+    guest: linux-amd64
     image-file: release
     network: bridge
     secrets: [RELEASE_GPG_KEY]
@@ -205,8 +204,7 @@ jobs:
     # The Darwin host links Virtualization.framework through cgo. It is built
     # where the SDK is: an Apple silicon runner, in the prepared tahoe-base
     # guest, which has the Command Line Tools but not Go.
-    platform: macos
-    architecture: arm64
+    guest: macos-arm64
     image: tahoe-base
     network: bridge
     env:
