@@ -62,6 +62,7 @@ nav:
   - Work with images:
       - Find and manage images: images.md
       - Build images with Pacafiles: build-image.md
+      - Build base images: build-base-images.md
       - Share images: share-images.md
   - Prepare disk-based guests:
       - Prepare a macOS image: macos-image.md
