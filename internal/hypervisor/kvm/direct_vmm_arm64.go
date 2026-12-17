@@ -279,7 +279,7 @@ func setupArm64GIC(vm uintptr, cpus int, distBase, redistBase uint64) (int, erro
 	if err := setArm64GICDeviceAttr(gicFd, kvmVGICGroupAddr, kvmVGICAddrTypeDist, unsafe.Pointer(&dist)); err != nil {
 		return -1, err
 	}
-	redist := (uint64(cpus) << 52) | (((redistBase >> 16) & 0xffffffffffff) << 16)
+	redist := arm64GICRedistRegion(cpus, redistBase)
 	if err := setArm64GICDeviceAttr(gicFd, kvmVGICGroupAddr, kvmVGICAddrTypeRedistRegion, unsafe.Pointer(&redist)); err != nil {
 		return -1, err
 	}

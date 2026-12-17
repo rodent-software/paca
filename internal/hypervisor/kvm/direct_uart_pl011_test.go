@@ -37,6 +37,34 @@ func TestPL011MMIO(t *testing.T) {
 	}
 }
 
+func TestPL011PrimeCellIDs(t *testing.T) {
+	var out bytes.Buffer
+	uart := newPL011Device(0x09000000, newSerialSink(&out, nil))
+	read := make([]byte, 4)
+	read32 := func(offset uint64) uint32 {
+		t.Helper()
+		uart.handleMMIO(offset, read, false)
+		return binary.LittleEndian.Uint32(read)
+	}
+	periph := uint32(0)
+	for i := uint64(0); i < 4; i++ {
+		periph |= (read32(0xfe0+4*i) & 0xff) << (8 * i)
+	}
+	if periph&0x000fffff != 0x00041011 {
+		t.Fatalf("UARTPeriphID = %#08x, want PL011 ID 0x00041011", periph)
+	}
+	cell := uint32(0)
+	for i := uint64(0); i < 4; i++ {
+		cell |= (read32(0xff0+4*i) & 0xff) << (8 * i)
+	}
+	if cell != 0xb105f00d {
+		t.Fatalf("UARTPCellID = %#08x, want AMBA CID 0xb105f00d", cell)
+	}
+	if got := read32(0x30); got != 0x300 {
+		t.Fatalf("UARTCR = %#x, want reset value 0x300", got)
+	}
+}
+
 func TestDeviceGuestMemoryBase(t *testing.T) {
 	const base = uint64(0x40000000)
 	mem := make([]byte, 0x2000)

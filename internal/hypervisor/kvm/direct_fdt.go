@@ -164,7 +164,18 @@ func (b *fdtBuilder) finish() ([]byte, error) {
 }
 
 func arm64MPIDR(id int) uint32 {
+	// Match KVM's kvm_calculate_mpidr(): Aff0 is limited to 16 CPUs by the
+	// GICv3 SGI affinity encoding, and the remaining ids spill into Aff1/2.
 	return uint32(id&0xf) | uint32((id>>4)&0xff)<<8 | uint32((id>>12)&0xff)<<16
+}
+
+// arm64GICRedistRegion encodes a KVM_DEV_ARM_VGIC_GRP_ADDR attribute for
+// KVM_VGIC_V3_ADDR_TYPE_REDIST_REGION: count in bits 63:52, the 64 KiB-aligned
+// base address in bits 51:16, flags in bits 15:12 and the region index in
+// bits 11:0.
+func arm64GICRedistRegion(cpus int, base uint64) uint64 {
+	const baseMask = (uint64(1) << 52) - (uint64(1) << 16)
+	return (uint64(cpus) << 52) | (base & baseMask)
 }
 
 func buildArm64DTB(cfg arm64DTBConfig) ([]byte, error) {
@@ -227,7 +238,7 @@ func buildArm64DTB(cfg arm64DTBConfig) ([]byte, error) {
 	b.u32Prop("#address-cells", 1)
 	b.u32Prop("#size-cells", 0)
 	for i := 0; i < cfg.CPUs; i++ {
-		b.beginNode(fmt.Sprintf("cpu@%x", i))
+		b.beginNode(fmt.Sprintf("cpu@%x", arm64MPIDR(i)))
 		b.stringProp("device_type", "cpu")
 		b.stringsProp("compatible", "arm,armv8")
 		b.u32Prop("reg", arm64MPIDR(i))

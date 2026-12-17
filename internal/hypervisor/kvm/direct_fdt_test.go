@@ -152,6 +152,37 @@ done:
 	checkU32("/virtio_mmio@a001000/reg", 0, arm64VirtioBase+0x1000, 0, 0x1000)
 }
 
+func TestArm64GICRedistRegionEncoding(t *testing.T) {
+	got := arm64GICRedistRegion(2, 0x080a0000)
+	want := uint64(2)<<52 | 0x080a0000
+	if got != want {
+		t.Fatalf("redist region = %#x, want %#x", got, want)
+	}
+	// Only the base bits [51:16] belong in the attribute; upper address bits
+	// must not leak into the count field.
+	got = arm64GICRedistRegion(1, 0x001f000000000000)
+	if got>>52 != 1 {
+		t.Fatalf("count field leaked from base: %#x", got)
+	}
+}
+
+func TestArm64DTBHighCPUNodeNameUsesMPIDR(t *testing.T) {
+	dtb, err := buildArm64DTB(arm64DTBConfig{
+		MemoryBase:    arm64RAMBase,
+		MemoryBytes:   512 << 20,
+		CPUs:          17,
+		GICDistBase:   arm64GICDistBase,
+		GICRedistBase: arm64GICRedistBase,
+		UARTBase:      arm64UARTBase,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(dtb, []byte("cpu@100\x00")) {
+		t.Fatal("DTB is missing the cpu@100 node for vCPU 16")
+	}
+}
+
 func joinPath(stack []string) string {
 	var out []byte
 	for _, part := range stack {
