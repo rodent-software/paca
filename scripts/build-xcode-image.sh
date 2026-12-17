@@ -3,15 +3,20 @@
 #
 # This runs on an Apple silicon Mac that already has Xcode installed. It copies
 # Xcode into a temporary guest, completes Xcode's first-launch setup, commits
-# the guest as a new prepared image, and saves it to the local Paca store.
+# the guest as a new prepared image, and optionally saves or pushes it to a
+# Paca artifact store.
 #
 #   scripts/build-xcode-image.sh
 #   TARGET=paca://local/macos-xcode:26.6 scripts/build-xcode-image.sh
+#   TARGET=paca://forge.example.com/paca/images/macos-xcode:26.6 \
+#     REMOTE=ssh://git@forge.example.com/paca/images.git \
+#     scripts/build-xcode-image.sh
 #
-# PACA, BASE, NAME and XCODE override the defaults. TARGET is a Paca artifact
-# reference in the local store, not an OCI registry: remote distribution is
-# #71. The digest printed by `paca image inspect`/`image save` is what a
-# workflow should pin.
+# PACA, BASE, NAME, XCODE, TARGET and REMOTE override the defaults. TARGET is a
+# Paca artifact reference: paca://local/... is saved to the local store, and a
+# remote reference is pushed with `paca image push` (using REMOTE when set, or
+# the configured PACA_REMOTE/<home>/remotes.json). The manifest digest printed
+# by `paca image inspect` is what a workflow should pin.
 set -eu
 
 PACA=${PACA:-.build/paca-go}
@@ -56,10 +61,23 @@ trap - EXIT HUP INT TERM
 
 "$PACA" image inspect "$NAME"
 if [ -n "$TARGET" ]; then
-  "$PACA" image save "$NAME" --to "$TARGET"
-  echo
-  echo "saved to the local Paca store; pin the manifest digest printed above"
+  case "$TARGET" in
+  paca://local/*)
+    "$PACA" image save "$NAME" --to "$TARGET"
+    echo
+    echo "saved to the local Paca store; pin the manifest digest printed above"
+    ;;
+  *)
+    if [ -n "${REMOTE:-}" ]; then
+      "$PACA" image push "$NAME" --to "$TARGET" --remote "$REMOTE"
+    else
+      "$PACA" image push "$NAME" --to "$TARGET"
+    fi
+    echo
+    echo "pushed to the remote Paca store; pin the manifest digest printed above"
+    ;;
+  esac
 else
   echo
-  echo "local image $NAME is ready; set TARGET to save it to the store"
+  echo "local image $NAME is ready; set TARGET to save or push it to a store"
 fi
