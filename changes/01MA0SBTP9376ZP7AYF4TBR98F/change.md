@@ -1,11 +1,15 @@
 ---
 title: "scripts: publish Xcode images through the artifact store"
-state: open
+state: merged
 author: keenan
 base: main
 head: 02ff68a0ff2eb5a212441609485af5b09fc2fe42
 head_ref: scripts/xcode-image-remote
 created: 2026-12-17T01:20:15Z
+merged_base: ecf5b3144e79b7bd3b31402dad2fe51322178a80
+merged_head: 8ef7f8c4670dfb3404933568126874be3f64f2ec
+merged_by: keenan
+merged_at: 2026-12-17T01:37:08Z
 ---
 Addresses the pipeline half of #74:
 
