@@ -18,17 +18,10 @@ image pulled in the quickstart.
 
 ## Bring your own base
 
-On Linux or macOS, import a Linux root filesystem from an unpacked directory
-such as `./rootfs`. Use a root filesystem built for the architecture you
-specify.
-
-```sh
-paca image import linux-base --rootfs ./rootfs --os linux --arch amd64
-```
-
-Use `--rootfs-tar` instead of `--rootfs` to import a plain or
-gzip-compressed tar archive. On a Windows host, use the archive form so
-Paca can preserve Linux symlinks and file modes.
+Import a Linux root filesystem built for your host architecture, or prepare a
+disk-based macOS or Windows guest. The
+[base image guide](build-base-images.md) covers creating a root filesystem base,
+installing the guest agent, and publishing it.
 
 For disk images, follow [Prepare a macOS image](macos-image.md) or
 [Prepare a Windows image](windows.md) to set up the guest agent and import the
