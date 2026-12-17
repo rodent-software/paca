@@ -1,6 +1,6 @@
 ---
 title: "Windows guests on macOS VZ (S4)"
-state: open
+state: closed
 author: keenan
 created: 2026-12-15T17:28:42Z
 labels:
