@@ -3,7 +3,7 @@ title: "image: embed and distribute default egress policy"
 state: open
 author: keenan
 base: main
-head: a4eb84f8eee8f450673cb7a2360c3088f5bc0745
+head: d94530f3540875100867cc13dad9f7b58ef65fdc
 head_ref: issue-196-image-policy
 created: 2026-12-18T23:38:55Z
 ---
