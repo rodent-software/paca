@@ -273,6 +273,12 @@ func List(homeDir string) ([]ListEntry, []run.State, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := cleanupStaleSecretStaging(homeDir, states, false); err != nil {
+		return nil, nil, err
+	}
+	if err := cleanupStaleSecretSources(homeDir, states, false); err != nil {
+		return nil, nil, err
+	}
 	entries := make([]ListEntry, 0, len(states))
 	visible := make([]run.State, 0, len(states))
 	for _, state := range states {
@@ -318,12 +324,16 @@ func GC(homeDir string, dryRun bool) error {
 			continue
 		}
 		cleanupSecretStaging(state.RunDirectory)
+		cleanupSecretSourceSpecs(state.RunDirectory)
 		if err := os.RemoveAll(state.RunDirectory); err != nil {
 			return err
 		}
 		fmt.Printf("removed %s\n", state.Name)
 	}
 	if err := cleanupStaleSecretStaging(homeDir, states, dryRun); err != nil {
+		return err
+	}
+	if err := cleanupStaleSecretSources(homeDir, states, dryRun); err != nil {
 		return err
 	}
 	return nil

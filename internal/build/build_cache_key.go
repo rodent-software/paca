@@ -3,13 +3,23 @@
 package build
 
 import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
+	pacahome "rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/secretstore"
 	"rodent.software/paca/pacafile"
 )
 
@@ -93,7 +103,9 @@ func normalizeBuildStep(plan pacafile.Plan, step pacafile.Step) (normalizedBuild
 // stepInputs returns the content digests that influence a step. A copied
 // context tree and every secret source are included. Declared caches are
 // deliberately represented by their declaration, not their mutable contents.
-func stepInputs(plan pacafile.Plan, step pacafile.Step, secretSources map[string]string) ([]artifact.Digest, error) {
+// Resolving secrets through secretstore keeps env, file, store and command
+// sources consistent with runtime mounts.
+func stepInputs(plan pacafile.Plan, step pacafile.Step, secretSources map[string]string, homeDirs ...string) ([]artifact.Digest, error) {
 	var inputs []artifact.Digest
 	if step.Copy != nil {
 		source := step.Copy.From
@@ -110,12 +122,16 @@ func stepInputs(plan pacafile.Plan, step pacafile.Step, secretSources map[string
 		}
 		inputs = append(inputs, digest)
 	}
+	homeDir := ""
+	if len(homeDirs) > 0 {
+		homeDir = strings.TrimSpace(homeDirs[0])
+	}
 	for _, id := range step.Secrets {
 		source, ok := secretSources[id]
 		if !ok {
 			return nil, fmt.Errorf("secret %q has no --secret source", id)
 		}
-		digest, err := secretFingerprint(source)
+		digest, err := secretFingerprint(source, homeDir)
 		if err != nil {
 			return nil, fmt.Errorf("fingerprint secret %q: %w", id, err)
 		}
@@ -124,26 +140,102 @@ func stepInputs(plan pacafile.Plan, step pacafile.Step, secretSources map[string
 	return inputs, nil
 }
 
-func secretFingerprint(spec string) (artifact.Digest, error) {
-	switch {
-	case strings.HasPrefix(spec, "env:"):
-		name := strings.TrimPrefix(spec, "env:")
-		value, ok := os.LookupEnv(name)
-		if !ok {
-			return "", fmt.Errorf("secret environment variable %s is unset", name)
+var (
+	secretCacheKeyMu    sync.Mutex
+	secretCacheKeyCache = map[string][]byte{}
+)
+
+// secretCacheKey loads or creates a per-host random key used to HMAC secret
+// values before they enter cache keys. The key file is owner-only and lives in
+// the Paca home directory, not in user-visible lockfiles or cache metadata.
+func secretCacheKey(homeDir string) ([]byte, error) {
+	if strings.TrimSpace(homeDir) == "" {
+		var err error
+		homeDir, err = pacahome.Dir()
+		if err != nil {
+			return nil, err
 		}
-		return artifact.FromBytes([]byte("env\x00" + value)), nil
-	case strings.HasPrefix(spec, "file:"):
-		return fileFingerprint(strings.TrimPrefix(spec, "file:"))
-	default:
-		return fileFingerprint(spec)
 	}
+	absolute, err := filepath.Abs(homeDir)
+	if err != nil {
+		return nil, err
+	}
+	secretCacheKeyMu.Lock()
+	defer secretCacheKeyMu.Unlock()
+	if key, ok := secretCacheKeyCache[absolute]; ok {
+		return key, nil
+	}
+	if err := os.MkdirAll(absolute, 0o700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(absolute, "secret-cache.key")
+	for attempt := 0; attempt < 50; attempt++ {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if len(data) == 32 {
+				secretCacheKeyCache[absolute] = data
+				return data, nil
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			return nil, err
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return nil, err
+		}
+		if err := file.Chmod(0o600); err != nil {
+			_ = file.Close()
+			_ = os.Remove(path)
+			return nil, err
+		}
+		_, writeErr := file.Write(key)
+		syncErr := file.Sync()
+		closeErr := file.Close()
+		if writeErr != nil || syncErr != nil || closeErr != nil {
+			_ = os.Remove(path)
+			return nil, errors.Join(writeErr, syncErr, closeErr)
+		}
+		secretCacheKeyCache[absolute] = key
+		return key, nil
+	}
+	return nil, errors.New("could not read or create the secret cache key")
 }
 
-func fileFingerprint(path string) (artifact.Digest, error) {
-	data, err := os.ReadFile(path)
+// secretFingerprint resolves a secret exactly as the runtime mount path does
+// and returns a keyed HMAC digest. A low-entropy secret cannot be guessed
+// offline from cached metadata without the host key.
+func secretFingerprint(spec string, homeDirs ...string) (artifact.Digest, error) {
+	homeDir := ""
+	if len(homeDirs) > 0 {
+		homeDir = strings.TrimSpace(homeDirs[0])
+	}
+	if homeDir == "" {
+		var err error
+		homeDir, err = pacahome.Dir()
+		if err != nil {
+			return "", err
+		}
+	}
+	value, err := secretstore.Resolve(context.Background(), homeDir, spec)
 	if err != nil {
 		return "", err
 	}
-	return artifact.FromBytes(append([]byte("file\x00"), data...)), nil
+	key, err := secretCacheKey(homeDir)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("paca-build-secret-v1\x00"))
+	_, _ = mac.Write(value)
+	return artifact.Digest("sha256:" + hex.EncodeToString(mac.Sum(nil))), nil
 }

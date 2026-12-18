@@ -254,6 +254,16 @@ func parseCreateArgs(args []string, defaultBoot int, extra createFlagHandler) (c
 				return state, err
 			}
 			state.Options.Secrets = append(state.Options.Secrets, run.SecretSpec{ID: id, Source: source, Target: target})
+		case arg == "--secret-file" || strings.HasPrefix(arg, "--secret-file="):
+			value, err := optionValue(args, &i, "--secret-file")
+			if err != nil {
+				return state, err
+			}
+			secrets, err := appendRuntimeSecretFile(value, state.Options.Secrets)
+			if err != nil {
+				return state, err
+			}
+			state.Options.Secrets = secrets
 		case arg == "--share" || strings.HasPrefix(arg, "--share="):
 			value, err := optionValue(args, &i, "--share")
 			if err != nil {

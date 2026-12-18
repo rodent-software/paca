@@ -32,7 +32,7 @@ import (
 // through the product agent, and the committed rootfs is streamed back as a
 // rootfs layer artifact without extracting symlinks or modes on NTFS.
 func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
-	if err := validateLinuxBuildWindows(plan, secretSources); err != nil {
+	if err := validateLinuxBuildWindows(plan, secretSources, homeDir); err != nil {
 		return err
 	}
 	log := options.logWriter()
@@ -190,7 +190,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 				dirty = false
 			}
 		}
-		key, keyErr := linuxWindowsStepKey(parent, step, plan, secretSources)
+		key, keyErr := linuxWindowsStepKey(parent, step, plan, secretSources, homeDir)
 		if keyErr != nil {
 			cacheable = false
 			fmt.Fprintf(log, "paca: step %d: cache key: %v\n", index, keyErr)
@@ -322,7 +322,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	return nil
 }
 
-func validateLinuxBuildWindows(plan pacafile.Plan, secretSources map[string]string) error {
+func validateLinuxBuildWindows(plan pacafile.Plan, secretSources map[string]string, homeDirs ...string) error {
 	if plan.Platform.OS != "linux" {
 		return fmt.Errorf("the Linux builder only builds Linux guests, got %s", plan.Platform.OS)
 	}
@@ -385,7 +385,7 @@ func validateLinuxBuildWindows(plan pacafile.Plan, secretSources map[string]stri
 		if !ok {
 			return fmt.Errorf("secret %q has no --secret source", secret.ID)
 		}
-		if err := checkSecretSource(spec); err != nil {
+		if err := checkSecretSource(spec, homeDirs...); err != nil {
 			return fmt.Errorf("secret %q: %w", secret.ID, err)
 		}
 		targets[secret.ID] = secret.Target
@@ -484,7 +484,7 @@ func (s linuxWindowsRootfsSnapshotter) Restore(ctx context.Context, snapshot art
 	return err
 }
 
-func linuxWindowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan, secretSources map[string]string) (cache.Key, error) {
+func linuxWindowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan, secretSources map[string]string, homeDirs ...string) (cache.Key, error) {
 	normalized, err := normalizeBuildStep(plan, step)
 	if err != nil {
 		return cache.Key{}, err
@@ -493,7 +493,7 @@ func linuxWindowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafi
 	if err != nil {
 		return cache.Key{}, err
 	}
-	inputs, err := stepInputs(plan, step, secretSources)
+	inputs, err := stepInputs(plan, step, secretSources, homeDirs...)
 	if err != nil {
 		return cache.Key{}, err
 	}

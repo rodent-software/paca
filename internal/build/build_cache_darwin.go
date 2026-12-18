@@ -152,7 +152,7 @@ func (b *macBuild) key(step pacafile.Step) (cache.Key, error) {
 	if err != nil {
 		return cache.Key{}, err
 	}
-	inputs, err := stepInputs(b.plan, step, b.secretSources)
+	inputs, err := stepInputs(b.plan, step, b.secretSources, b.homeDir)
 	if err != nil {
 		return cache.Key{}, err
 	}

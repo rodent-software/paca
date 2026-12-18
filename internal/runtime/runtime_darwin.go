@@ -87,6 +87,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err := validateLimits(options.CPUCount, options.MemoryMiB); err != nil {
 		return run.State{}, err
 	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		return run.State{}, err
+	}
 	if img.Agent == nil {
 		return run.State{}, fmt.Errorf("%s has no agent; run `paca image prepare %s` first", imageName, imageName)
 	}
@@ -124,6 +127,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	cleanup := true
 	defer func() {
 		if cleanup {
+			cleanupSecretSourceSpecs(runDir)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
@@ -166,6 +170,12 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	state.Shares = shares
 	state.Secrets = secretSpecs
 	state.Publish = options.Publish
+	if err := validateSecretTargetsForShares(secretSpecs, shares, "darwin"); err != nil {
+		return run.State{}, err
+	}
+	if err := saveSecretSources(runDir, secretSpecs); err != nil {
+		return run.State{}, err
+	}
 	if options.PoolSlot != "" {
 		state.PoolSlot = options.PoolSlot
 		state.PoolImage = imageName
@@ -275,7 +285,11 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		memory = uint64(*state.MemoryMiB) << 20
 	}
 	homeDir := filepath.Dir(filepath.Dir(runDir))
-	secretMounts, err := prepareSecretMounts(homeDir, runDir, state.Secrets, "darwin")
+	secretSpecs, err := loadSecretSources(runDir, state.Secrets)
+	if err != nil {
+		return err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "darwin", state.Shares)
 	if err != nil {
 		return err
 	}
@@ -727,6 +741,7 @@ func Remove(homeDir, name string, force bool) error {
 	if err := os.RemoveAll(state.RunDirectory); err != nil {
 		return err
 	}
+	cleanupSecretSourceSpecs(state.RunDirectory)
 	releasePoolSlot := state.PoolSlot != ""
 	wasLeased := state.PoolLease != ""
 	ReleasePoolSlot(homeDir, name, state)

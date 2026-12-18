@@ -78,6 +78,9 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	if err := validateLinuxLimits(options.CPUCount, options.MemoryMiB); err != nil {
 		return 0, err
 	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		return 0, err
+	}
 
 	img, err := ensureLinuxImage(homeDir, target, options)
 	if err != nil {

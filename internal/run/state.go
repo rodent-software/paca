@@ -25,12 +25,41 @@ type Share struct {
 	ReadOnly   bool   `json:"readOnly"`
 }
 
-// SecretSpec declares one read-only secret mount for a run or build. It
-// stores the host source specification and guest target path, never a value.
+// SecretSpec declares one read-only secret mount for a run or build. Run
+// state persists only the secret ID and guest target path, never the host
+// source specification or a value. Source is an in-memory field; named runs
+// keep source specifications in an owner-only file outside the run directory.
 type SecretSpec struct {
 	ID     string `json:"id"`
-	Source string `json:"source"`
+	Source string `json:"-"`
 	Target string `json:"target,omitempty"`
+}
+
+// MarshalJSON writes the persisted state fields and deliberately omits Source,
+// which can contain sensitive command text or host paths.
+func (s SecretSpec) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		ID     string `json:"id"`
+		Target string `json:"target,omitempty"`
+	}{ID: s.ID, Target: s.Target})
+}
+
+// UnmarshalJSON reads current state and tolerates legacy state files that
+// embedded a source specification, so old run directories can still be
+// inspected and restarted.
+func (s *SecretSpec) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		ID     string `json:"id"`
+		Source string `json:"source"`
+		Target string `json:"target,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	s.ID = raw.ID
+	s.Source = raw.Source
+	s.Target = raw.Target
+	return nil
 }
 
 // State is the run.json schema. Fields absent from older state remain zero

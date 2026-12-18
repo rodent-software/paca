@@ -145,6 +145,132 @@ func TestCleanupStaleSecretStaging(t *testing.T) {
 	}
 }
 
+func TestSecretTargetsRejectedInsideWritableShare(t *testing.T) {
+	homeDir := t.TempDir()
+	runDir := home.RunDir(homeDir, "shared-secret")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shareDir := t.TempDir()
+	sentinel := filepath.Join(shareDir, "keep")
+	if err := os.WriteFile(sentinel, []byte("untouched"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PACA_TEST_SHARE_SECRET", "value")
+
+	posixShare := []run.Share{{HostPath: shareDir, Tag: "work", MountPoint: "/workspace"}}
+	if _, err := prepareSecretMounts(homeDir, runDir,
+		[]run.SecretSpec{{ID: "token", Source: "env:PACA_TEST_SHARE_SECRET", Target: "/workspace/secrets/token"}},
+		"linux", posixShare); err == nil || !strings.Contains(err.Error(), "writable share") {
+		t.Fatalf("POSIX target inside writable share error = %v", err)
+	}
+	if _, err := prepareSecretMounts(homeDir, runDir,
+		[]run.SecretSpec{{ID: "token", Source: "env:PACA_TEST_SHARE_SECRET", Target: "/workspace"}},
+		"linux", posixShare); err == nil || !strings.Contains(err.Error(), "writable share") {
+		t.Fatalf("POSIX target equal to writable share error = %v", err)
+	}
+	winShare := []run.Share{{HostPath: shareDir, Tag: "work", MountPoint: `C:\workspace`}}
+	if _, err := prepareSecretMounts(homeDir, runDir,
+		[]run.SecretSpec{{ID: "token", Source: "env:PACA_TEST_SHARE_SECRET", Target: `c:\workspace\Secrets\token`}},
+		"windows", winShare); err == nil || !strings.Contains(err.Error(), "writable share") {
+		t.Fatalf("Windows target inside writable share error = %v", err)
+	}
+
+	readOnly := []run.Share{{HostPath: shareDir, Tag: "work", MountPoint: "/workspace", ReadOnly: true}}
+	if _, err := prepareSecretMounts(homeDir, runDir,
+		[]run.SecretSpec{{ID: "token", Source: "env:PACA_TEST_SHARE_SECRET", Target: "/workspace/secrets/token"}},
+		"linux", readOnly); err != nil {
+		t.Fatalf("read-only share target rejected: %v", err)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "untouched" {
+		t.Fatalf("host share changed: %q, %v", data, err)
+	}
+	cleanupSecretStaging(runDir)
+}
+
+func TestSecretSourcesFileIsOwnerOnlyAndStateOmitsSource(t *testing.T) {
+	homeDir := t.TempDir()
+	runDir := home.RunDir(homeDir, "named")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specs := []run.SecretSpec{{ID: "token", Source: "command:echo sensitive-command-text", Target: "/run/secrets/token"}}
+	if err := saveSecretSources(runDir, specs); err != nil {
+		t.Fatal(err)
+	}
+	sourcePath := secretSourcesPath(runDir)
+	if strings.HasPrefix(sourcePath, runDir+string(filepath.Separator)) {
+		t.Fatalf("secret source file %s is inside run directory %s", sourcePath, runDir)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(sourcePath)
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("secret source file mode = %v, %v", info, err)
+		}
+		dirInfo, err := os.Stat(filepath.Dir(sourcePath))
+		if err != nil || dirInfo.Mode().Perm() != 0o700 {
+			t.Fatalf("secret source dir mode = %v, %v", dirInfo, err)
+		}
+	}
+	state := run.NewState("named", "image", "/image", runDir, 8080)
+	state.Secrets = specs
+	if err := state.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(runDir, run.StateFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "sensitive-command-text") || strings.Contains(string(data), `"source"`) {
+		t.Fatalf("run state leaked secret source: %s", data)
+	}
+	loaded, err := loadSecretSources(runDir, []run.SecretSpec{{ID: "token", Target: "/run/secrets/token"}})
+	if err != nil || len(loaded) != 1 || loaded[0].Source != specs[0].Source {
+		t.Fatalf("loadSecretSources = %+v, %v", loaded, err)
+	}
+	if _, err := loadSecretSources(home.RunDir(homeDir, "missing-source"), []run.SecretSpec{{ID: "token"}}); err == nil || !strings.Contains(err.Error(), "no source specification saved") {
+		t.Fatalf("missing source error = %v", err)
+	}
+}
+
+func TestReconcileRemovesStaleSecretStagingAndSources(t *testing.T) {
+	homeDir := t.TempDir()
+	liveRun := home.RunDir(homeDir, "named")
+	if err := os.MkdirAll(liveRun, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	state := run.NewState("named", "image", "/image", liveRun, 8080)
+	state.Secrets = []run.SecretSpec{{ID: "token", Target: "/run/secrets/token"}}
+	if err := state.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveSecretSources(liveRun, []run.SecretSpec{{ID: "token", Source: "env:TOKEN"}}); err != nil {
+		t.Fatal(err)
+	}
+	orphanStaging := filepath.Join(homeDir, "secret-mounts", "orphan")
+	if err := os.MkdirAll(orphanStaging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orphanSource := filepath.Join(homeDir, "secret-sources", "orphan.json")
+	if err := os.MkdirAll(filepath.Dir(orphanSource), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orphanSource, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{orphanStaging, orphanSource} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("stale secret state %s remains: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(secretSourcesPath(liveRun)); err != nil {
+		t.Fatalf("stopped named run source file was removed: %v", err)
+	}
+}
+
 func TestCleanupSecretRootfsPathsRemovesMountLinks(t *testing.T) {
 	homeDir := t.TempDir()
 	rootfs := filepath.Join(homeDir, "rootfs")
@@ -158,6 +284,9 @@ func TestCleanupSecretRootfsPathsRemovesMountLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("/paca/secrets/tag/token", filepath.Join(rootfs, "run", "secrets", "token")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation requires privileges on Windows: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(rootfs, "run", "secrets", "keep"), []byte("keep"), 0o600); err != nil {

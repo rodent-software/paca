@@ -555,6 +555,9 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if options.Timeout <= 0 {
 		options.Timeout = 24 * time.Hour
 	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		return 0, err
+	}
 	img, err := ensureLinuxHCSImage(homeDir, target)
 	if err != nil {
 		return 0, err
@@ -610,7 +613,7 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if err != nil {
 		return 0, err
 	}
-	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "linux")
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "linux", shares)
 	if err != nil {
 		return 0, err
 	}
@@ -772,6 +775,9 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	if options.BootTimeout <= 0 {
 		options.BootTimeout = 60 * time.Second
 	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		return run.State{}, err
+	}
 	img, err := ensureLinuxHCSImage(homeDir, imageName)
 	if err != nil {
 		return run.State{}, err
@@ -818,6 +824,7 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	cleanup := true
 	defer func() {
 		if cleanup {
+			cleanupSecretSourceSpecs(runDir)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
@@ -827,6 +834,9 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	}
 	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "linux")
 	if err != nil {
+		return run.State{}, err
+	}
+	if err := validateSecretTargetsForShares(secretSpecs, shares, "linux"); err != nil {
 		return run.State{}, err
 	}
 	secretShares := secretShareList(planSecretMounts(runDir, secretSpecs, "linux"))
@@ -911,6 +921,9 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 		state.GuestGateway = guestGatewayIP
 		state.GuestPrefix = 24
 		state.NetworkPort = networkPort
+	}
+	if err := saveSecretSources(runDir, secretSpecs); err != nil {
+		return run.State{}, err
 	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
@@ -1000,7 +1013,11 @@ func daemonLinuxWindows(runDir string, bootTimeout time.Duration, parentPID int3
 	transport := filepath.Join(runDir, "transport")
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
-	secretMounts, err := prepareSecretMounts(homeDir, runDir, state.Secrets, "linux")
+	secretSpecs, err := loadSecretSources(runDir, state.Secrets)
+	if err != nil {
+		return err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "linux", state.Shares)
 	if err != nil {
 		return err
 	}

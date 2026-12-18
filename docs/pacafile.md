@@ -156,10 +156,11 @@ directories are mounted into the guest as Plan9 shares and excluded from the
 output. See [Install Paca](install.md#linux-guest-assets) for Linux guest assets.
 
 Build secrets use `--secret id=store:NAME`, `--secret id=env:VAR`,
-`--secret id=file:/path` or `--secret id=command:...`. They are mounted
-read-only on the host share for the build guest and linked at their targets;
-the value is not copied into the guest rootfs or committed image, and steps
-that use secrets are not cached. See [Secrets](secrets.md). Declared caches are
+`--secret id=file:/path` or `--secret id=command:...`, or a `--secret-file`
+manifest/stdin stream so source specifications stay out of argv. They are
+mounted read-only on the host share for the build guest and linked at their
+targets; the value is not copied into the guest rootfs or committed image,
+and steps that use secrets are not cached. See [Secrets](secrets.md). Declared caches are
 persistent host directories mounted at their target (and, on Windows, copied
 into and out of the guest around steps through the agent). `cache: true` steps use
 the local cache; `--no-cache` bypasses it. On Linux the cache uses GNU tar
@@ -244,7 +245,9 @@ The key covers:
 - the parent state (base image digest or a previous snapshot ID);
 - the normalized step, platform and builder version;
 - the copied context tree digest;
-- secret fingerprints and declared cache IDs/targets when those inputs exist.
+- keyed secret fingerprints (per-host HMAC over the resolved value) and
+  declared cache IDs/targets when those inputs exist; no raw source
+  specification or unkeyed value digest is written to `Pacafile.lock`.
 
 Steps that reference secrets or declared caches are not cached by default:
 their inputs are sensitive or mutable. If a non-cacheable step changed the

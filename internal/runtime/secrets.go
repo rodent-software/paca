@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 const (
 	secretStagingDirName = "secret-mounts"
+	secretSourcesDirName = "secret-sources"
 	// Linux and macOS guests see secret shares under a runtime-only tree.
 	secretGuestRootPOSIX = "/paca/secrets"
 	// Windows guests see them under ProgramData; targets are linked from there.
@@ -139,15 +141,175 @@ func cleanupSecretStaging(runDir string) {
 	_ = os.RemoveAll(secretStagingRoot(runDir))
 }
 
+type persistedSecretSource struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Target string `json:"target,omitempty"`
+}
+
+func secretSourcesRoot(homeDir string) string {
+	return filepath.Join(homeDir, secretSourcesDirName)
+}
+
+func secretSourcesPath(runDir string) string {
+	homeDir := filepath.Dir(filepath.Dir(runDir))
+	return filepath.Join(secretSourcesRoot(homeDir), filepath.Base(runDir)+".json")
+}
+
+// saveSecretSources persists named-run secret source specifications in an
+// owner-only file outside the run directory. Run state never contains raw
+// source or command text.
+func saveSecretSources(runDir string, specs []run.SecretSpec) error {
+	if len(specs) == 0 {
+		return nil
+	}
+	entries := make([]persistedSecretSource, 0, len(specs))
+	for _, spec := range specs {
+		if strings.TrimSpace(spec.Source) == "" {
+			return fmt.Errorf("secret %q has no source", spec.ID)
+		}
+		entries = append(entries, persistedSecretSource{ID: spec.ID, Source: spec.Source, Target: spec.Target})
+	}
+	path := secretSourcesPath(runDir)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(dir, ".sources-*")
+	if err != nil {
+		return err
+	}
+	temporary := file.Name()
+	cleanup := func() {
+		_ = file.Close()
+		_ = os.Remove(temporary)
+	}
+	if err := file.Chmod(0o600); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(temporary)
+		return err
+	}
+	if err := os.Rename(temporary, path); err != nil {
+		_ = os.Remove(temporary)
+		return err
+	}
+	return os.Chmod(path, 0o600)
+}
+
+// loadSecretSources fills in sources for a named run from the owner-only file
+// saved outside the run directory. Legacy run state that still carries a source
+// in memory also works.
+func loadSecretSources(runDir string, specs []run.SecretSpec) ([]run.SecretSpec, error) {
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	out := append([]run.SecretSpec(nil), specs...)
+	byID := map[string]string{}
+	data, err := os.ReadFile(secretSourcesPath(runDir))
+	if err == nil {
+		var entries []persistedSecretSource
+		if err := json.Unmarshal(data, &entries); err != nil {
+			return nil, fmt.Errorf("decode secret source specifications: %w", err)
+		}
+		for _, entry := range entries {
+			byID[entry.ID] = entry.Source
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("load secret source specifications: %w", err)
+	}
+	for index := range out {
+		if strings.TrimSpace(out[index].Source) == "" {
+			out[index].Source = byID[out[index].ID]
+		}
+		if strings.TrimSpace(out[index].Source) == "" {
+			return nil, fmt.Errorf("secret %q has no source specification saved for this run; remove the run and recreate it with --secret or --secret-file", out[index].ID)
+		}
+	}
+	return out, nil
+}
+
+// cleanupSecretSourceSpecs removes the persisted source specifications for one
+// run. Staging cleanup alone stays separate so a restart after stop keeps them.
+func cleanupSecretSourceSpecs(runDir string) {
+	_ = os.Remove(secretSourcesPath(runDir))
+}
+
+// validateSecretTargetsForShares rejects secret targets inside a writable host
+// share. Writing a link there would modify the host-backed directory and couple
+// host files to a secret path.
+func validateSecretTargetsForShares(specs []run.SecretSpec, shares []run.Share, guestOS string) error {
+	for _, spec := range specs {
+		for _, share := range shares {
+			if share.Tag == "paca-root" || share.MountPoint == "" || share.ReadOnly {
+				continue
+			}
+			if secretTargetInMount(spec.Target, share.MountPoint, guestOS) {
+				return fmt.Errorf("secret %q target %s is inside writable share %s mounted at %s; move the secret target outside writable shares or make the share read-only",
+					spec.ID, spec.Target, share.Tag, share.MountPoint)
+			}
+		}
+	}
+	return nil
+}
+
+func secretTargetInMount(target, mount, guestOS string) bool {
+	if guestOS == "windows" || isWindowsAbsolutePath(target) || isWindowsAbsolutePath(mount) {
+		normalize := func(value string) string {
+			value = strings.ReplaceAll(strings.TrimSpace(value), "/", `\`)
+			value = strings.ToLower(value)
+			for strings.Contains(value, `\\`) {
+				value = strings.ReplaceAll(value, `\\`, `\`)
+			}
+			return strings.TrimRight(value, `\`)
+		}
+		target = normalize(target)
+		mount = normalize(mount)
+		if mount == "" {
+			return false
+		}
+		return target == mount || strings.HasPrefix(target, mount+`\`)
+	}
+	target = path.Clean(target)
+	mount = path.Clean(mount)
+	if mount == "/" {
+		return true
+	}
+	return target == mount || strings.HasPrefix(target, mount+"/")
+}
+
 // prepareSecretMounts resolves every secret on the host and writes values to
-// a 0700/0600 staging tree that is exported read-only to the guest.
-func prepareSecretMounts(homeDir, runDir string, specs []run.SecretSpec, guestOS string) ([]secretMount, error) {
+// a 0700/0600 staging tree that is exported read-only to the guest. Targets
+// that fall inside writable shares are rejected before anything is staged.
+func prepareSecretMounts(homeDir, runDir string, specs []run.SecretSpec, guestOS string, shareSets ...[]run.Share) ([]secretMount, error) {
 	normalized, err := normalizeSecretSpecs(specs, guestOS)
 	if err != nil {
 		return nil, err
 	}
 	if len(normalized) == 0 {
 		return nil, nil
+	}
+	for _, shares := range shareSets {
+		if err := validateSecretTargetsForShares(normalized, shares, guestOS); err != nil {
+			return nil, err
+		}
 	}
 	root := secretStagingRoot(runDir)
 	cleanupSecretStaging(runDir)
@@ -402,6 +564,9 @@ func cleanupStaleSecretStaging(homeDir string, states []run.State, dryRun bool) 
 	for _, state := range states {
 		if state.IsAlive() {
 			keep[state.Name] = true
+			if state.RunDirectory != "" {
+				keep[filepath.Base(state.RunDirectory)] = true
+			}
 		}
 	}
 	for _, entry := range entries {
@@ -421,6 +586,61 @@ func cleanupStaleSecretStaging(homeDir string, states []run.State, dryRun bool) 
 		_ = os.Remove(root)
 	}
 	return nil
+}
+
+// cleanupStaleSecretSources removes owner-only source files whose run no longer
+// exists. A stopped named run keeps its file so it can be booted again.
+func cleanupStaleSecretSources(homeDir string, states []run.State, dryRun bool) error {
+	root := secretSourcesRoot(homeDir)
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, state := range states {
+		keep[state.Name] = true
+		if state.RunDirectory != "" {
+			keep[filepath.Base(state.RunDirectory)] = true
+		}
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), ".json")
+		if keep[name] {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		if dryRun {
+			fmt.Printf("would remove secret source file %s\n", entry.Name())
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if !dryRun {
+		_ = os.Remove(root)
+	}
+	return nil
+}
+
+// reconcileSecretState removes stale secret staging and source files during
+// normal startup or run listing, so a crash or runner restart does not require
+// an operator to remember `paca gc`.
+func reconcileSecretState(homeDir string) error {
+	states, err := run.List(filepath.Join(homeDir, "runs"))
+	if err != nil {
+		return err
+	}
+	if err := cleanupStaleSecretStaging(homeDir, states, false); err != nil {
+		return err
+	}
+	return cleanupStaleSecretSources(homeDir, states, false)
 }
 
 // cleanupSecretTargetsScript returns a guest script that removes the links or

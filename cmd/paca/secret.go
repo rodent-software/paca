@@ -78,6 +78,46 @@ func secretCommand(args []string) error {
 	}
 }
 
+// readSecretFileLines reads secret declarations from a file or standard input
+// (`-`). Blank lines and lines starting with '#' are ignored. Source
+// specifications therefore stay out of process arguments and logs.
+func readSecretFileLines(path string) ([]string, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read secret file: %w", err)
+	}
+	var lines []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
+func appendBuildSecretFile(path string, secrets map[string]string) error {
+	lines, err := readSecretFileLines(path)
+	if err != nil {
+		return err
+	}
+	for _, line := range lines {
+		id, source, _, err := secretstore.ParseMountSpec(line)
+		if err != nil {
+			return errors.New("secret file lines need id=source")
+		}
+		secrets[id] = source
+	}
+	return nil
+}
+
 func readSecretValue() (string, error) {
 	if terminalStdin() {
 		fmt.Fprint(os.Stderr, "secret value: ")

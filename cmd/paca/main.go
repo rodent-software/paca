@@ -127,7 +127,7 @@ Usage:
   paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>] [--vtpm]
-  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]
+  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]... [--secret-file <path|->]...
   paca build --schema
   paca build -f Pacafile --pin [--home <path>]
   paca init [path]
@@ -139,6 +139,7 @@ Usage:
              [--memory <MiB>] [--network none|nat] [--policy <preset|file>]... [--user <user>] [--snapshot <name>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]... [--vtpm]
              [--secret <id>=<source>[,target=<guest-path>]]...
+             [--secret-file <path|->]...
              [--share <host>[:<tag>][:<guest-path>][:ro]]...
              [--boot-timeout <seconds>]
              [--timeout <seconds>] [--keep]
@@ -146,6 +147,7 @@ Usage:
   paca create <image> [--name <name>] [--network none|nat|bridge] [--policy <preset|file>]... [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]... [--snapshot <name>] [--vtpm]
               [--secret <id>=<source>[,target=<guest-path>]]...
+              [--secret-file <path|->]...
              [--share <host>[:<tag>][:<guest-path>][:ro]]...
               [--kernel <path>] [--initramfs <path>] [--agent <path>]
               [--pool] [--pool-target <n>]
@@ -217,6 +219,18 @@ func buildCommand(args []string) {
 				fail(fmt.Errorf("--secret needs id=source"))
 			}
 			secrets[id] = source
+		case args[i] == "--secret-file":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--secret-file needs a path or - for stdin"))
+			}
+			i++
+			if err := appendBuildSecretFile(args[i], secrets); err != nil {
+				fail(err)
+			}
+		case strings.HasPrefix(args[i], "--secret-file="):
+			if err := appendBuildSecretFile(strings.TrimPrefix(args[i], "--secret-file="), secrets); err != nil {
+				fail(err)
+			}
 		case args[i] == "--home":
 			if i+1 >= len(args) {
 				fail(fmt.Errorf("--home needs a path"))

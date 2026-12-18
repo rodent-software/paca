@@ -388,7 +388,7 @@ func CleanupWindowsBuildCache(homeDir string, dryRun bool) error {
 	})
 }
 
-func windowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan, secretSources map[string]string) (cache.Key, error) {
+func windowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan, secretSources map[string]string, homeDirs ...string) (cache.Key, error) {
 	normalized, err := normalizeBuildStep(plan, step)
 	if err != nil {
 		return cache.Key{}, err
@@ -397,7 +397,7 @@ func windowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Pl
 	if err != nil {
 		return cache.Key{}, err
 	}
-	inputs, err := stepInputs(plan, step, secretSources)
+	inputs, err := stepInputs(plan, step, secretSources, homeDirs...)
 	if err != nil {
 		return cache.Key{}, err
 	}
@@ -425,8 +425,8 @@ func (b *windowsBuild) configError(format string, args ...any) {
 	fmt.Fprintf(b.logWriter(), format, args...)
 }
 
-func windowsStepStateDigest(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan, secretSources map[string]string) (artifact.Digest, error) {
-	key, err := windowsStepKey(parent, step, plan, secretSources)
+func windowsStepStateDigest(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan, secretSources map[string]string, homeDirs ...string) (artifact.Digest, error) {
+	key, err := windowsStepKey(parent, step, plan, secretSources, homeDirs...)
 	if err != nil {
 		return "", err
 	}
@@ -450,7 +450,7 @@ func (b *windowsBuild) runSteps(ctx context.Context) error {
 		var key cache.Key
 		if cacheable {
 			var err error
-			key, err = windowsStepKey(b.parent, step, b.plan, b.secretSources)
+			key, err = windowsStepKey(b.parent, step, b.plan, b.secretSources, b.homeDir)
 			if err != nil {
 				b.configError("paca: step %d: cache key: %v\n", index, err)
 				cacheable = false
@@ -522,7 +522,7 @@ func (b *windowsBuild) runSteps(ctx context.Context) error {
 }
 
 func (b *windowsBuild) advanceUncached(step pacafile.Step) error {
-	next, err := windowsStepStateDigest(b.parent, step, b.plan, b.secretSources)
+	next, err := windowsStepStateDigest(b.parent, step, b.plan, b.secretSources, b.homeDir)
 	if err != nil {
 		b.configError("paca: state key: %v\n", err)
 		random, randomErr := newWindowsCacheSnapshotID(b.parent)

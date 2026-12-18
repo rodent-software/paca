@@ -386,12 +386,14 @@ func Resolve(ctx context.Context, homeDir, spec string) ([]byte, error) {
 }
 
 // ReadFile reads a secret file from the host without logging its contents.
+// The file must be a regular file, must not be a symlink or reparse point,
+// and must be protected for the current user only.
 func ReadFile(path string) ([]byte, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil, errors.New("secret file path is empty")
 	}
-	data, err := os.ReadFile(path)
+	data, err := readSecretFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read secret file: %w", err)
 	}
@@ -409,10 +411,24 @@ func ParseMountSpec(value string) (id, source, target string, err error) {
 	if err := ValidateName(id); err != nil {
 		return "", "", "", err
 	}
-	const targetMarker = ",target="
-	if index := strings.LastIndex(rest, targetMarker); index >= 0 {
-		target = strings.TrimSpace(rest[index+len(targetMarker):])
-		rest = rest[:index]
+	const targetMarker = "target="
+	markerIndex, markerEnd := -1, -1
+	for index := 0; index < len(rest); index++ {
+		if rest[index] != ',' {
+			continue
+		}
+		start := index + 1
+		for start < len(rest) && (rest[start] == ' ' || rest[start] == '\t') {
+			start++
+		}
+		if strings.HasPrefix(rest[start:], targetMarker) {
+			markerIndex = index
+			markerEnd = start + len(targetMarker)
+		}
+	}
+	if markerIndex >= 0 {
+		target = strings.TrimSpace(rest[markerEnd:])
+		rest = rest[:markerIndex]
 	}
 	source = strings.TrimSpace(rest)
 	if source == "" {

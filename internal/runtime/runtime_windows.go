@@ -101,6 +101,9 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if options.Timeout <= 0 {
 		options.Timeout = 24 * time.Hour
 	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		return 0, err
+	}
 
 	if target == "" {
 		return 0, errors.New("image reference is required")
@@ -158,7 +161,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if err != nil {
 		return 0, err
 	}
-	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "windows")
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "windows", shares)
 	if err != nil {
 		return 0, err
 	}
@@ -520,6 +523,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if options.BootTimeout <= 0 {
 		options.BootTimeout = 180 * time.Second
 	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		return run.State{}, err
+	}
 	img, err := ensureWindowsImage(homeDir, imageName)
 	if err != nil {
 		return run.State{}, err
@@ -567,6 +573,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	cleanup := true
 	defer func() {
 		if cleanup {
+			cleanupSecretSourceSpecs(runDir)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
@@ -576,6 +583,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "windows")
 	if err != nil {
+		return run.State{}, err
+	}
+	if err := validateSecretTargetsForShares(secretSpecs, shares, "windows"); err != nil {
 		return run.State{}, err
 	}
 	disk := filepath.Join(runDir, "disk.vhdx")
@@ -668,6 +678,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		if state.PoolTarget <= 0 {
 			state.PoolTarget = HostCapabilities().MaxGuests
 		}
+	}
+	if err := saveSecretSources(runDir, secretSpecs); err != nil {
+		return run.State{}, err
 	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
@@ -821,11 +834,11 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 		return err
 	}
 	homeDir := filepath.Dir(filepath.Dir(runDir))
-	secretSpecs, err := normalizeSecretSpecs(state.Secrets, "windows")
+	secretSpecs, err := loadSecretSources(runDir, state.Secrets)
 	if err != nil {
 		return err
 	}
-	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "windows")
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "windows", shares)
 	if err != nil {
 		return err
 	}
@@ -1283,6 +1296,7 @@ func Remove(homeDir, name string, force bool) error {
 	if err := os.RemoveAll(state.RunDirectory); err != nil {
 		return err
 	}
+	cleanupSecretSourceSpecs(state.RunDirectory)
 	releasePoolSlot := state.PoolSlot != ""
 	wasLeased := state.PoolLease != ""
 	ReleasePoolSlot(homeDir, name, state)
@@ -1314,6 +1328,12 @@ func Remove(homeDir, name string, force bool) error {
 func List(homeDir string) ([]ListEntry, []run.State, error) {
 	states, err := run.List(home.Runs(homeDir))
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := cleanupStaleSecretStaging(homeDir, states, false); err != nil {
+		return nil, nil, err
+	}
+	if err := cleanupStaleSecretSources(homeDir, states, false); err != nil {
 		return nil, nil, err
 	}
 	entries := make([]ListEntry, 0, len(states))
@@ -1374,15 +1394,19 @@ func GC(homeDir string, dryRun bool) error {
 			}
 		}
 		cleanupSecretStaging(state.RunDirectory)
+		cleanupSecretSourceSpecs(state.RunDirectory)
 		if err := os.RemoveAll(state.RunDirectory); err != nil {
 			return err
 		}
 		fmt.Printf("removed %s\n", state.Name)
 	}
+	if err := cleanupStaleSecretStaging(homeDir, states, dryRun); err != nil {
+		return fmt.Errorf("cleanup secret staging: %w", err)
+	}
+	if err := cleanupStaleSecretSources(homeDir, states, dryRun); err != nil {
+		return fmt.Errorf("cleanup secret sources: %w", err)
+	}
 	if !dryRun {
-		if err := cleanupStaleSecretStaging(homeDir, states, dryRun); err != nil {
-			return fmt.Errorf("cleanup secret staging: %w", err)
-		}
 		if err := hcn.CleanupOrphanNATEndpoints(homeDir, activeEndpoints); err != nil {
 			return fmt.Errorf("cleanup NAT endpoints: %w", err)
 		}

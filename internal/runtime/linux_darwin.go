@@ -49,6 +49,9 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 	if err := validateLinuxLimits(options.CPUCount, options.MemoryMiB); err != nil {
 		return run.State{}, err
 	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		return run.State{}, err
+	}
 	img, err := ensureLinuxImage(homeDir, imageName, RunOptions{AgentPath: options.AgentPath})
 	if err != nil {
 		return run.State{}, err
@@ -74,6 +77,7 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 	cleanup := true
 	defer func() {
 		if cleanup {
+			cleanupSecretSourceSpecs(runDir)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
@@ -136,6 +140,12 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 		}
 		share.HostPath = absolute
 		state.Shares = append(state.Shares, share)
+	}
+	if err := validateSecretTargetsForShares(secretSpecs, state.Shares, "linux"); err != nil {
+		return run.State{}, err
+	}
+	if err := saveSecretSources(runDir, secretSpecs); err != nil {
+		return run.State{}, err
 	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
@@ -202,7 +212,11 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 			return err
 		}
 	}
-	secretMounts, err := prepareSecretMounts(homeDir, runDir, state.Secrets, "linux")
+	secretSpecs, err := loadSecretSources(runDir, state.Secrets)
+	if err != nil {
+		return err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "linux", state.Shares)
 	if err != nil {
 		return err
 	}

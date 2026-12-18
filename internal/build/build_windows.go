@@ -22,6 +22,7 @@ import (
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/run"
 	pacaRuntime "rodent.software/paca/internal/runtime"
+	"rodent.software/paca/internal/secretstore"
 	"rodent.software/paca/pacafile"
 )
 
@@ -35,7 +36,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if plan.Platform.OS != "windows" {
 		return fmt.Errorf("the windows builder only builds Windows and Linux guests, got %s", plan.Platform.OS)
 	}
-	if err := validateWindowsBuild(plan, secretSources); err != nil {
+	if err := validateWindowsBuild(plan, secretSources, homeDir); err != nil {
 		return err
 	}
 	log := options.logWriter()
@@ -241,7 +242,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	return nil
 }
 
-func validateWindowsBuild(plan pacafile.Plan, secretSources map[string]string) error {
+func validateWindowsBuild(plan pacafile.Plan, secretSources map[string]string, homeDirs ...string) error {
 	if plan.Platform.OS != "windows" {
 		return fmt.Errorf("the windows builder only builds Windows guests, got %s", plan.Platform.OS)
 	}
@@ -282,27 +283,27 @@ func validateWindowsBuild(plan pacafile.Plan, secretSources map[string]string) e
 		if !ok {
 			return fmt.Errorf("secret %q has no --secret source", secret.ID)
 		}
-		if err := checkSecretSource(spec); err != nil {
+		if err := checkSecretSource(spec, homeDirs...); err != nil {
 			return fmt.Errorf("secret %q: %w", secret.ID, err)
 		}
 	}
 	return nil
 }
 
-func checkSecretSource(spec string) error {
-	path := spec
-	switch {
-	case len(spec) > 4 && spec[:4] == "env:":
-		name := spec[4:]
-		if _, ok := os.LookupEnv(name); !ok {
-			return fmt.Errorf("secret environment variable %s is unset", name)
-		}
-		return nil
-	case len(spec) > 5 && spec[:5] == "file:":
-		path = spec[5:]
+func checkSecretSource(spec string, homeDirs ...string) error {
+	homeDir := ""
+	if len(homeDirs) > 0 {
+		homeDir = strings.TrimSpace(homeDirs[0])
 	}
-	if _, err := os.Stat(path); err != nil {
-		return fmt.Errorf("secret source %s: %w", path, err)
+	if homeDir == "" {
+		var err error
+		homeDir, err = home.Dir()
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := secretstore.Resolve(context.Background(), homeDir, spec); err != nil {
+		return fmt.Errorf("secret source: %w", err)
 	}
 	return nil
 }

@@ -143,6 +143,21 @@ func runCommand(args []string) error {
 				return err
 			}
 			options.Secrets = append(options.Secrets, spec)
+		case args[i] == "--secret-file":
+			if err := runNextValue(args, &i, "--secret-file"); err != nil {
+				return err
+			}
+			secrets, err := appendRuntimeSecretFile(args[i], options.Secrets)
+			if err != nil {
+				return err
+			}
+			options.Secrets = secrets
+		case strings.HasPrefix(args[i], "--secret-file="):
+			secrets, err := appendRuntimeSecretFile(strings.TrimPrefix(args[i], "--secret-file="), options.Secrets)
+			if err != nil {
+				return err
+			}
+			options.Secrets = secrets
 		case args[i] == "--share":
 			if err := runNextValue(args, &i, "--share"); err != nil {
 				return err
@@ -266,4 +281,19 @@ func parseRuntimeSecret(value string) (run.SecretSpec, error) {
 		return run.SecretSpec{}, err
 	}
 	return run.SecretSpec{ID: id, Source: source, Target: target}, nil
+}
+
+func appendRuntimeSecretFile(path string, specs []run.SecretSpec) ([]run.SecretSpec, error) {
+	lines, err := readSecretFileLines(path)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range lines {
+		spec, err := parseRuntimeSecret(line)
+		if err != nil {
+			return nil, fmt.Errorf("secret file: %w", err)
+		}
+		specs = append(specs, spec)
+	}
+	return specs, nil
 }

@@ -50,6 +50,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if options.MemoryMiB <= 0 {
 		options.MemoryMiB = 512
 	}
+	if err := reconcileSecretState(homeDir); err != nil {
+		return run.State{}, err
+	}
 	img, err := ensureLinuxImage(homeDir, imageName, RunOptions{
 		AgentPath: options.AgentPath,
 		Log:       func(string) {},
@@ -81,6 +84,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	cleanup := true
 	defer func() {
 		if cleanup {
+			cleanupSecretSourceSpecs(runDir)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
@@ -141,6 +145,12 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		}
 		share.HostPath = absolute
 		state.Shares = append(state.Shares, share)
+	}
+	if err := validateSecretTargetsForShares(secretSpecs, state.Shares, "linux"); err != nil {
+		return run.State{}, err
+	}
+	if err := saveSecretSources(runDir, secretSpecs); err != nil {
+		return run.State{}, err
 	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
@@ -212,7 +222,11 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			return err
 		}
 	}
-	secretMounts, err := prepareSecretMounts(homeDir, runDir, state.Secrets, "linux")
+	secretSpecs, err := loadSecretSources(runDir, state.Secrets)
+	if err != nil {
+		return err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "linux", state.Shares)
 	if err != nil {
 		return err
 	}
@@ -409,6 +423,7 @@ func Remove(homeDir, name string, force bool) error {
 	if err := Stop(homeDir, name, force); err != nil {
 		return err
 	}
+	cleanupSecretSourceSpecs(state.RunDirectory)
 	return os.RemoveAll(state.RunDirectory)
 }
 
