@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/run"
@@ -35,6 +38,57 @@ func TestStaticAddressIsInPool(t *testing.T) {
 		if !strings.HasPrefix(address, "192.168.64.") {
 			t.Fatalf("address = %q", address)
 		}
+	}
+}
+
+func TestMacOSNetworkScript(t *testing.T) {
+	script := macOSNetworkScript(guestNetworkIP, guestGatewayIP)
+	if !strings.Contains(script, "/sbin/ifconfig en0 inet "+guestNetworkIP) ||
+		!strings.Contains(script, "/sbin/route -n add -net default "+guestGatewayIP) ||
+		!strings.Contains(script, "nameserver "+guestGatewayIP) {
+		t.Fatalf("policy network script:\n%s", script)
+	}
+	legacy := macOSNetworkScript("192.168.64.201", "192.168.64.1")
+	if !strings.Contains(legacy, "192.168.64.1") || strings.Contains(legacy, guestGatewayIP) {
+		t.Fatalf("legacy network script:\n%s", legacy)
+	}
+}
+
+func TestOpenVZNetworkPairCarriesDatagrams(t *testing.T) {
+	host, guestFD, err := openVZNetworkPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	defer unix.Close(guestFD)
+	frame := []byte("paca-ethernet-frame")
+	if _, err := unix.Write(guestFD, frame); err != nil {
+		t.Fatal(err)
+	}
+	_ = host.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 1500)
+	n, err := host.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(buf[:n]) != string(frame) {
+		t.Fatalf("datagram = %q, want %q", buf[:n], frame)
+	}
+}
+
+func TestCreateRejectsPolicyWithoutNetwork(t *testing.T) {
+	homeDir := t.TempDir()
+	writeTestImageConfig(t, homeDir, "mac", `{"version":1,"os":"darwin","arch":"arm64","boot":"disk","diskFormat":"raw","cpuCount":2,"memorySize":4294967296}`)
+	_, err := Create(homeDir, "mac", CreateOptions{Name: "job", Network: "none", Policies: []string{"closed"}})
+	if err == nil || !strings.Contains(err.Error(), "--network nat") {
+		t.Fatalf("Create = %v", err)
+	}
+}
+
+func TestPoolFillRejectsPolicy(t *testing.T) {
+	err := PoolFill(t.TempDir(), "mac", CreateOptions{Network: "nat", Policies: []string{"closed"}}, 1)
+	if err == nil || !strings.Contains(err.Error(), "--policy") {
+		t.Fatalf("PoolFill = %v", err)
 	}
 }
 

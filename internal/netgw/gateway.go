@@ -207,6 +207,12 @@ func (g *Gateway) Accept(ctx context.Context, conn net.Conn) error {
 	return g.sw.Accept(ctx, conn, types.StdioProtocol)
 }
 
+// AcceptDatagram serves one guest Ethernet datagram socket carrying bare L2
+// frames, as used by VZFileHandleNetworkDeviceAttachment.
+func (g *Gateway) AcceptDatagram(ctx context.Context, conn net.Conn) error {
+	return g.sw.Accept(ctx, conn, types.BessProtocol)
+}
+
 // Close stops the gateway log and DNS servers.
 func (g *Gateway) Close() error {
 	g.closeOnce.Do(func() {

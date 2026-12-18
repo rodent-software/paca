@@ -211,7 +211,7 @@ func (p poolProfile) matches(slot PoolSlot) bool {
 }
 
 func poolEligible(options CreateOptions) bool {
-	if len(options.Shares) > 0 || len(options.Publish) > 0 {
+	if len(options.Shares) > 0 || len(options.Publish) > 0 || len(options.Policies) > 0 {
 		return false
 	}
 	return poolNetworkAllowed(options.Network)
@@ -416,6 +416,9 @@ func PoolStatus(homeDir string) ([]PoolSlot, error) {
 // full pool is two guests. It reserves a "starting" record first so two fills
 // cannot race past the cap.
 func PoolFill(homeDir, imageName string, options CreateOptions, target int) error {
+	if len(options.Policies) > 0 {
+		return errors.New("--policy is not supported by the warm pool yet")
+	}
 	if poolDrainRequested(homeDir) {
 		return errors.New("warm pool is draining; retry after the drain finishes")
 	}

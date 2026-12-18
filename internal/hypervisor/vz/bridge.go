@@ -77,7 +77,8 @@ type Config struct {
 	ECID          string // base64 machine identifier
 	CPUCount      uint
 	MemoryBytes   uint64
-	Network       string // "none" or "nat"
+	Network       string // "none", "nat" or "filehandle"
+	NetworkFD     int    // connected datagram socket end for "filehandle"
 	MACAddress    string
 	Shares        []Share
 
@@ -113,8 +114,11 @@ func New(config Config) (*VM, error) {
 	if config.Network == "" {
 		config.Network = "none"
 	}
-	if config.Network != "none" && config.Network != "nat" {
-		return nil, fmt.Errorf("network must be none or nat, got %q", config.Network)
+	if config.Network != "none" && config.Network != "nat" && config.Network != "filehandle" {
+		return nil, fmt.Errorf("network must be none, nat or filehandle, got %q", config.Network)
+	}
+	if config.Network == "filehandle" && config.NetworkFD < 0 {
+		return nil, errors.New("filehandle network attachment needs a datagram socket descriptor")
 	}
 	disk := C.CString(config.DiskPath)
 	nvram := C.CString(config.NVRAMPath)
@@ -141,7 +145,7 @@ func New(config Config) (*VM, error) {
 	var cErr *C.char
 	ptr := C.paca_vz_create(disk, nvram, hardware, ecid,
 		C.uint(config.CPUCount), C.ulonglong(config.MemoryBytes),
-		network, mac, sharesJSON, &cErr)
+		network, C.int(config.NetworkFD), mac, sharesJSON, &cErr)
 	if ptr == nil {
 		return nil, takeError(cErr)
 	}

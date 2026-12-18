@@ -32,10 +32,68 @@ const (
 // vsock connection.
 type linuxNetwork struct {
 	listener net.Listener
+	conn     net.Conn
 	cancel   context.CancelFunc
 	network  *virtualnetwork.VirtualNetwork
 	gw       *netgw.Gateway
 	wg       sync.WaitGroup
+}
+
+func newPolicyGateway(runName, runDir, guestMAC string, policy *netpolicy.Policy) (*netgw.Gateway, error) {
+	if guestMAC == "" {
+		guestMAC = guestNetworkMAC
+	}
+	gw, err := netgw.New(netgw.Options{
+		Config: netgw.Config{
+			MTU:        1500,
+			Subnet:     guestNetworkMask,
+			GatewayIP:  guestGatewayIP,
+			GatewayMAC: guestGatewayMAC,
+			GuestIP:    guestNetworkIP,
+			GuestMAC:   guestMAC,
+		},
+		Policy:  policy,
+		Run:     runName,
+		LogPath: filepath.Join(runDir, networkLogName),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("guest network policy: %w", err)
+	}
+	return gw, nil
+}
+
+// startDatagramNetwork serves a policy gateway directly over a connected
+// datagram socket carrying bare Ethernet frames (used by VZ's file-handle
+// network attachment).
+func startDatagramNetwork(ctx context.Context, conn net.Conn, runName, runDir, guestMAC string, policy *netpolicy.Policy, logf func(string)) (*linuxNetwork, error) {
+	if policy == nil {
+		return nil, fmt.Errorf("guest network: datagram transport requires a policy")
+	}
+	gw, err := newPolicyGateway(runName, runDir, guestMAC, policy)
+	if err != nil {
+		return nil, err
+	}
+	if logf != nil {
+		logf(fmt.Sprintf("guest network %s via datagram socket (policy %s)", guestNetworkIP, policy.Digest))
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	n := &linuxNetwork{conn: conn, cancel: cancel, gw: gw}
+	n.wg.Add(1)
+	go func() {
+		defer n.wg.Done()
+		defer conn.Close()
+		done := make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = conn.Close()
+			case <-done:
+			}
+		}()
+		_ = gw.AcceptDatagram(ctx, conn)
+		close(done)
+	}()
+	return n, nil
 }
 
 func startLinuxNetwork(ctx context.Context, machine hypervisor.Machine, runName, runDir string, policy *netpolicy.Policy, logf func(string)) (*linuxNetwork, error) {
@@ -57,21 +115,9 @@ func startLinuxNetworkOnPort(ctx context.Context, machine hypervisor.Machine, ru
 		err     error
 	)
 	if policy != nil {
-		gw, err = netgw.New(netgw.Options{
-			Config: netgw.Config{
-				MTU:        1500,
-				Subnet:     guestNetworkMask,
-				GatewayIP:  guestGatewayIP,
-				GatewayMAC: guestGatewayMAC,
-				GuestIP:    guestNetworkIP,
-				GuestMAC:   guestNetworkMAC,
-			},
-			Policy:  policy,
-			Run:     runName,
-			LogPath: filepath.Join(runDir, networkLogName),
-		})
+		gw, err = newPolicyGateway(runName, runDir, guestNetworkMAC, policy)
 		if err != nil {
-			return nil, fmt.Errorf("guest network policy: %w", err)
+			return nil, err
 		}
 	} else {
 		configuration := &types.Configuration{
@@ -146,7 +192,12 @@ func (n *linuxNetwork) Close() error {
 		return nil
 	}
 	n.cancel()
-	_ = n.listener.Close()
+	if n.listener != nil {
+		_ = n.listener.Close()
+	}
+	if n.conn != nil {
+		_ = n.conn.Close()
+	}
 	n.wg.Wait()
 	if n.gw != nil {
 		_ = n.gw.Close()

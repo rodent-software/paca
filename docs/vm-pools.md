@@ -21,7 +21,8 @@ paca pool drain
 A successful claim prints `warm pool` and the slot name. Paca refills
 claimed slots in the background. Draining removes idle slots and lets active
 jobs finish. Windows pool slots use network mode `none`. A run with a
-share or a published port starts from a cold boot.
+share, a published port, or `--policy` starts from a cold boot; using
+`--policy` with `--pool` or `paca pool fill` is rejected.
 
 ## Snapshot restore
 
