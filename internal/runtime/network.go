@@ -39,6 +39,10 @@ type linuxNetwork struct {
 }
 
 func startLinuxNetwork(ctx context.Context, machine hypervisor.Machine, runName, runDir string, policy *netpolicy.Policy, logf func(string)) (*linuxNetwork, error) {
+	return startLinuxNetworkOnPort(ctx, machine, runName, runDir, policy, logf, guestNetworkPort)
+}
+
+func startLinuxNetworkOnPort(ctx context.Context, machine hypervisor.Machine, runName, runDir string, policy *netpolicy.Policy, logf func(string), port uint32) (*linuxNetwork, error) {
 	// The netstack logs a closed-socket error while AcceptStdio unwinds during
 	// normal shutdown. Paca reports real failures through return values, so
 	// keep the library's error-level chatter out of command output.
@@ -85,7 +89,7 @@ func startLinuxNetwork(ctx context.Context, machine hypervisor.Machine, runName,
 			return nil, fmt.Errorf("guest network: %w", err)
 		}
 	}
-	listener, err := acceptor.ListenGuest(ctx, guestNetworkPort)
+	listener, err := acceptor.ListenGuest(ctx, port)
 	if err != nil {
 		if gw != nil {
 			_ = gw.Close()

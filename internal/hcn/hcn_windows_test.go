@@ -42,6 +42,37 @@ func TestEndpointNameIsHomeScoped(t *testing.T) {
 	}
 }
 
+func TestPolicyGatewayACLRules(t *testing.T) {
+	rules := PolicyGatewayACLRules("172.30.0.1", 0, 3128)
+	if len(rules) != 3 {
+		t.Fatalf("rules = %+v", rules)
+	}
+	for _, rule := range rules {
+		if rule.Action != aclActionAllow || rule.Direction != aclDirectionOut || rule.RuleType != aclRuleHost {
+			t.Fatalf("rule = %+v", rule)
+		}
+		if rule.RemoteAddresses != "172.30.0.1" {
+			t.Fatalf("remote = %q", rule.RemoteAddresses)
+		}
+	}
+	if rules[0].Protocols != "6" || rules[0].RemotePorts != "53" || rules[1].Protocols != "17" || rules[2].RemotePorts != "3128" {
+		t.Fatalf("rules = %+v", rules)
+	}
+	policies, err := encodeACLPolicies(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three allows plus one default-deny block per tracked protocol.
+	if len(policies) != 7 {
+		t.Fatalf("policies = %d", len(policies))
+	}
+	for _, policy := range policies {
+		if policy.Type != "ACL" || len(policy.Settings) == 0 {
+			t.Fatalf("policy = %+v", policy)
+		}
+	}
+}
+
 func TestParseNetworkInfo(t *testing.T) {
 	info, err := parseNetworkInfo(networkProperties{
 		ID: "id", Name: "paca-nat", Type: "NAT",

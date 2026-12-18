@@ -33,7 +33,7 @@ func testModule(version, name string) moduleFile {
 }
 
 func TestBuildInitramfsIsValidCpioGzip(t *testing.T) {
-	data, err := buildInitramfs([]byte("init-binary"), []byte("agent-binary"), "6.12.122-0-virt", []moduleFile{
+	data, err := buildInitramfs([]byte("init-binary"), []byte("agent-binary"), []byte("net-binary"), "6.12.122-0-virt", []moduleFile{
 		testModule("6.12.122-0-virt", "vsock"),
 		testModule("6.12.122-0-virt", "hv_sock"),
 	}, map[string]apkFile{
@@ -94,6 +94,7 @@ func TestBuildInitramfsIsValidCpioGzip(t *testing.T) {
 	for name, want := range map[string]string{
 		"init":             "init-binary",
 		"paca-agent":       "agent-binary",
+		"paca-net":         "net-binary",
 		"etc/paca-modules": "/lib/modules/6.12.122-0-virt/kernel/test/vsock.ko\n/lib/modules/6.12.122-0-virt/kernel/test/hv_sock.ko\n",
 		"lib/modules/6.12.122-0-virt/kernel/test/vsock.ko":   "module-vsock",
 		"lib/modules/6.12.122-0-virt/kernel/test/hv_sock.ko": "module-hv_sock",
@@ -110,6 +111,9 @@ func TestBuildInitramfsIsValidCpioGzip(t *testing.T) {
 	}
 	if entries["init"].mode != 0100755 {
 		t.Fatalf("init mode = %#o", entries["init"].mode)
+	}
+	if entries["paca-net"].mode != 0100755 {
+		t.Fatalf("paca-net mode = %#o", entries["paca-net"].mode)
 	}
 	if entries["sbin/mke2fs"].mode != 0100755 {
 		t.Fatalf("mke2fs mode = %#o", entries["sbin/mke2fs"].mode)

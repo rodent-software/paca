@@ -148,12 +148,32 @@ type ipConfiguration struct {
 	PrefixLength int    `json:"PrefixLength"`
 }
 
+// EndpointPolicy is one HCN endpoint policy entry.
+type EndpointPolicy struct {
+	Type     string          `json:"Type"`
+	Settings json.RawMessage `json:"Settings,omitempty"`
+}
+
+// ACLRule is the HCN endpoint ACL setting schema.
+type ACLRule struct {
+	Protocols       string `json:"Protocols,omitempty"`
+	Action          string `json:"Action"`
+	Direction       string `json:"Direction"`
+	LocalAddresses  string `json:"LocalAddresses,omitempty"`
+	RemoteAddresses string `json:"RemoteAddresses,omitempty"`
+	LocalPorts      string `json:"LocalPorts,omitempty"`
+	RemotePorts     string `json:"RemotePorts,omitempty"`
+	RuleType        string `json:"RuleType,omitempty"`
+	Priority        uint16 `json:"Priority,omitempty"`
+}
+
 type endpointSettings struct {
 	SchemaVersion      schemaVersion     `json:"SchemaVersion"`
 	Name               string            `json:"Name,omitempty"`
 	HostComputeNetwork string            `json:"HostComputeNetwork"`
 	IpConfigurations   []ipConfiguration `json:"IpConfigurations,omitempty"`
 	MacAddress         string            `json:"MacAddress,omitempty"`
+	Policies           []EndpointPolicy  `json:"Policies,omitempty"`
 }
 
 type networkProperties struct {
@@ -602,7 +622,7 @@ func nextFreeIP(network networkInfo, used map[string]bool) (string, error) {
 	return "", fmt.Errorf("NAT subnet %s has no free addresses", network.Subnet)
 }
 
-func createEndpointLocked(network networkInfo, endpointGUID GUID, name, ip string, prefixLength int, mac string) error {
+func createEndpointLocked(network networkInfo, endpointGUID GUID, name, ip string, prefixLength int, mac string, policies []EndpointPolicy) error {
 	networkID, err := ParseGUID(network.ID)
 	if err != nil {
 		return err
@@ -621,6 +641,7 @@ func createEndpointLocked(network networkInfo, endpointGUID GUID, name, ip strin
 			PrefixLength: prefixLength,
 		}},
 		MacAddress: mac,
+		Policies:   policies,
 	}
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -685,7 +706,7 @@ func CreateNATEndpoint(homeDir, runName, mac string) (EndpointInfo, error) {
 			if err != nil {
 				return err
 			}
-			if err := createEndpointLocked(network, id, name, ip, network.PrefixLength, mac); err != nil {
+			if err := createEndpointLocked(network, id, name, ip, network.PrefixLength, mac, nil); err != nil {
 				lastErr = err
 				continue
 			}
@@ -714,8 +735,8 @@ func deleteEndpointLocked(id GUID) error {
 	return nil
 }
 
-func deleteNATNetworkLocked() error {
-	exists, err := networkExistsLocked(natNetworkGUID)
+func deleteNetworkLocked(id GUID) error {
+	exists, err := networkExistsLocked(id)
 	if err != nil {
 		return err
 	}
@@ -725,20 +746,24 @@ func deleteNATNetworkLocked() error {
 	var lastErr error
 	for attempt := 0; attempt < 10; attempt++ {
 		var er *uint16
-		r1, _, _ := procDeleteNetwork.Call(uintptr(unsafe.Pointer(&natNetworkGUID)), uintptr(unsafe.Pointer(&er)))
+		r1, _, _ := procDeleteNetwork.Call(uintptr(unsafe.Pointer(&id)), uintptr(unsafe.Pointer(&er)))
 		record := takeErrorRecord(er)
 		if err := hresultError("HcnDeleteNetwork", r1, record); err == nil {
 			return nil
 		} else {
 			lastErr = err
 		}
-		exists, existsErr := networkExistsLocked(natNetworkGUID)
+		exists, existsErr := networkExistsLocked(id)
 		if existsErr == nil && !exists {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	return lastErr
+}
+
+func deleteNATNetworkLocked() error {
+	return deleteNetworkLocked(natNetworkGUID)
 }
 
 func cleanupNATNetworkLocked() error {

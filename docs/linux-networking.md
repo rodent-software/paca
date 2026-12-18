@@ -52,7 +52,10 @@ publish a service. Paca forwards to the guest's NAT address, so bind the
 service to that address or to all guest interfaces.
 
 For guests on Hyper-V, the host firewall controls access to services on
-the host.
+the host. Policy runs (`--policy`) on Windows HCS use `paca-net` over HvSocket
+and the host netstack gateway instead of the legacy HCN NAT adapter; reinstall
+the Linux assets with `paca assets install-linux --force` so the initramfs
+includes `paca-net` and `tun`.
 
 ## Restrict outbound access
 

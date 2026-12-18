@@ -22,6 +22,10 @@ func windowsPSQuote(value string) string {
 // static IPv4 address, gateway, DNS and Private network profile through the
 // agent for Windows HCS guests.
 func configureWindowsGuestNetwork(machine hypervisor.Machine, agentPort uint32, ip, gateway string, prefix int, timeout time.Duration) error {
+	return configureWindowsGuestNetworkDNS(machine, agentPort, ip, gateway, prefix, []string{gateway, "8.8.8.8"}, timeout)
+}
+
+func configureWindowsGuestNetworkDNS(machine hypervisor.Machine, agentPort uint32, ip, gateway string, prefix int, dns []string, timeout time.Duration) error {
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
@@ -37,7 +41,7 @@ func configureWindowsGuestNetwork(machine hypervisor.Machine, agentPort uint32, 
 		return fmt.Errorf("guest agent handshake for network setup: %w", err)
 	}
 	defer client.Close()
-	script := windowsGuestNetworkScript(ip, gateway, prefix)
+	script := windowsGuestNetworkScriptDNS(ip, gateway, prefix, dns)
 	var stdout, stderr strings.Builder
 	status, err := client.Exec(protocol.ExecRequest{Command: []string{
 		"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script,
@@ -60,8 +64,19 @@ func configureWindowsGuestNetwork(machine hypervisor.Machine, agentPort uint32, 
 }
 
 func windowsGuestNetworkScript(ip, gateway string, prefix int) string {
+	return windowsGuestNetworkScriptDNS(ip, gateway, prefix, []string{gateway, "8.8.8.8"})
+}
+
+func windowsGuestNetworkScriptDNS(ip, gateway string, prefix int, dns []string) string {
 	if prefix <= 0 || prefix > 32 {
 		prefix = 24
+	}
+	if len(dns) == 0 {
+		dns = []string{gateway}
+	}
+	quoted := make([]string, 0, len(dns))
+	for _, server := range dns {
+		quoted = append(quoted, "'"+windowsPSQuote(server)+"'")
 	}
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $ip = '%s'
@@ -82,7 +97,7 @@ Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Disabled -Erro
 Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne $ip } | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
 Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
 New-NetIPAddress -InterfaceIndex $idx -IPAddress $ip -PrefixLength $prefix -DefaultGateway $gateway -ErrorAction Stop | Out-Null
-Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses @($gateway, '8.8.8.8') -ErrorAction Stop
+Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses @(%s) -ErrorAction Stop
 Set-NetConnectionProfile -InterfaceIndex $idx -NetworkCategory Private -ErrorAction SilentlyContinue
 for ($i = 0; $i -lt 30; $i++) {
   $addr = Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq $ip }
@@ -93,5 +108,5 @@ for ($i = 0; $i -lt 30; $i++) {
   Start-Sleep -Milliseconds 250
 }
 throw ("address " + $ip + " not present after configuration")
-`, windowsPSQuote(ip), prefix, windowsPSQuote(gateway))
+`, windowsPSQuote(ip), prefix, windowsPSQuote(gateway), strings.Join(quoted, ", "))
 }

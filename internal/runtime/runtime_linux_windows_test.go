@@ -39,6 +39,7 @@ func TestLinuxHCSRunOptionsRejectedBeforeBoot(t *testing.T) {
 	sharePath := t.TempDir()
 	for name, options := range map[string]RunOptions{
 		"bad network": {Network: "bridge"},
+		"policy none": {Policies: []string{"closed"}},
 		"vtpm":        {VTPM: true},
 		"snapshot":    {Snapshot: "snap"},
 		"bad share":   {Shares: []run.Share{{HostPath: sharePath, Tag: "x", MountPoint: "relative/path"}}},
@@ -62,6 +63,7 @@ func TestLinuxHCSCreateOptionsRejectedBeforeBoot(t *testing.T) {
 	sharePath := t.TempDir()
 	for name, options := range map[string]CreateOptions{
 		"bad network": {Network: "bridge"},
+		"policy none": {Policies: []string{"closed"}},
 		"vtpm":        {VTPM: true},
 		"snapshot":    {Snapshot: "snap"},
 		"cache snap":  {SnapshotDiskPath: `C:\missing.vhdx`},
@@ -211,7 +213,7 @@ func TestPrepareLinuxHCSTransport(t *testing.T) {
 }
 
 func TestLinuxHCSCmdlineAndExecRequest(t *testing.T) {
-	cmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz", "rootfs.0001.tar.gz"}, "none", "", "", 0, false)
+	cmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz", "rootfs.0001.tar.gz"}, "none", "", "", 0, false, 0)
 	for _, want := range []string{
 		"console=ttyS0,115200", "rdinit=/init", "paca.agent=1", "paca.vsock_port=1024",
 		"paca.share_tag=paca-root", "paca.share_port=50001",
@@ -221,13 +223,22 @@ func TestLinuxHCSCmdlineAndExecRequest(t *testing.T) {
 			t.Fatalf("cmdline missing %q: %s", want, cmdline)
 		}
 	}
-	natCmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz"}, "nat", "192.168.42.2", "192.168.42.1", 24, true)
+	natCmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz"}, "nat", "192.168.42.2", "192.168.42.1", 24, true, 0)
 	for _, want := range []string{
 		"paca.net=1", "paca.net_transport=hcn", "paca.net_ip=192.168.42.2/24",
 		"paca.net_gateway=192.168.42.1", "paca.net_dns=192.168.42.1,8.8.8.8", "paca.scratch=1",
 	} {
 		if !strings.Contains(natCmdline, want) {
 			t.Fatalf("nat cmdline missing %q: %s", want, natCmdline)
+		}
+	}
+	vsockCmdline := linuxHCSCmdline([]string{"rootfs.0000.tar.gz"}, "nat", guestNetworkIP, guestGatewayIP, 24, false, 23123)
+	for _, want := range []string{
+		"paca.net=1", "paca.net_transport=vsock", "paca.net_port=23123",
+		"paca.net_ip=192.168.127.2/24", "paca.net_gateway=192.168.127.1", "paca.net_dns=192.168.127.1",
+	} {
+		if !strings.Contains(vsockCmdline, want) {
+			t.Fatalf("vsock cmdline missing %q: %s", want, vsockCmdline)
 		}
 	}
 	img := image.Image{Config: image.Config{Process: &image.Process{

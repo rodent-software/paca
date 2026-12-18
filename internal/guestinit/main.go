@@ -49,7 +49,8 @@ func Main() {
 			}
 		} else if err := startGuestNetwork(cmdlineInt("paca.net_port", 1025),
 			cmdlineString("paca.net_ip", "192.168.127.2/24"),
-			cmdlineString("paca.net_gateway", "192.168.127.1")); err != nil {
+			cmdlineString("paca.net_gateway", "192.168.127.1"),
+			cmdlineString("paca.net_listen", "0") == "1"); err != nil {
 			log.Fatalf("guest network: %v", err)
 		}
 	}
@@ -151,11 +152,16 @@ func setLoopbackUp() error {
 	return unix.IoctlIfreq(fd, unix.SIOCSIFFLAGS, ifreq)
 }
 
-func startGuestNetwork(port int, address, gateway string) error {
-	cmd := exec.Command("/paca-net",
+func startGuestNetwork(port int, address, gateway string, listen bool) error {
+	args := []string{
 		"-port", strconv.Itoa(port),
 		"-ip", address,
-		"-gateway", gateway)
+		"-gateway", gateway,
+	}
+	if listen {
+		args = append(args, "-listen")
+	}
+	cmd := exec.Command("/paca-net", args...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	return cmd.Start()
