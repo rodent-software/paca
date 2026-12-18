@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -22,13 +23,20 @@ func TestLoadRejectsInvalidRules(t *testing.T) {
 	cases := map[string]string{
 		"bad-version": "version: 2\ndefault: deny\n",
 		"bad-default": "version: 1\ndefault: maybe\n",
-		"two-selectors": `version: 1
+		"domain-rule": `version: 1
 default: deny
 rules:
   - action: allow
     domain: example.com
-    ip: 10.0.0.1
     ports: [443]
+    protocols: [tcp]
+`,
+		"host-loopback": `version: 1
+default: deny
+rules:
+  - action: allow
+    host_loopback: true
+    ports: [11434]
     protocols: [tcp]
 `,
 		"no-selector": `version: 1
@@ -50,14 +58,14 @@ rules:
 default: deny
 rules:
   - action: allow
-    domain: example.com
+    ip: 203.0.113.10
     protocols: [tcp]
 `,
 		"bad-protocol": `version: 1
 default: deny
 rules:
   - action: allow
-    domain: example.com
+    ip: 203.0.113.10
     ports: [443]
     protocols: [icmp]
 `,
@@ -66,12 +74,12 @@ default: deny
 rules:
   - id: same
     action: allow
-    domain: a.example.com
+    ip: 203.0.113.10
     ports: [443]
     protocols: [tcp]
   - id: same
     action: allow
-    domain: b.example.com
+    ip: 203.0.113.11
     ports: [443]
     protocols: [tcp]
 `,
@@ -86,14 +94,14 @@ rules:
 	}
 }
 
-func TestDefaultDenyAndDomainAllow(t *testing.T) {
+func TestDefaultDenyAndIPAllow(t *testing.T) {
 	dir := t.TempDir()
 	path := writePolicy(t, dir, "policy.yaml", `version: 1
 default: deny
 rules:
   - id: api
     action: allow
-    domain: api.example.com
+    ip: 203.0.113.0/24
     ports: [443]
     protocols: [tcp]
 `)
@@ -101,15 +109,15 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := policy.Evaluate(Destination{Domain: "api.example.com", IP: netip.MustParseAddr("203.0.113.10"), Port: 443, Protocol: "tcp"})
+	allowed := policy.Evaluate(Destination{IP: netip.MustParseAddr("203.0.113.10"), Port: 443, Protocol: "tcp"})
 	if !allowed.Allow || allowed.Rule != "api" {
 		t.Fatalf("allowed = %+v", allowed)
 	}
-	denied := policy.Evaluate(Destination{Domain: "other.example.com", IP: netip.MustParseAddr("203.0.113.11"), Port: 443, Protocol: "tcp"})
+	denied := policy.Evaluate(Destination{IP: netip.MustParseAddr("203.0.114.11"), Port: 443, Protocol: "tcp"})
 	if denied.Allow || denied.Reason != "default" {
 		t.Fatalf("denied = %+v", denied)
 	}
-	wrongPort := policy.Evaluate(Destination{Domain: "api.example.com", IP: netip.MustParseAddr("203.0.113.10"), Port: 80, Protocol: "tcp"})
+	wrongPort := policy.Evaluate(Destination{IP: netip.MustParseAddr("203.0.113.10"), Port: 80, Protocol: "tcp"})
 	if wrongPort.Allow {
 		t.Fatalf("wrong port allowed: %+v", wrongPort)
 	}
@@ -122,7 +130,7 @@ default: deny
 rules:
   - id: api
     action: allow
-    domain: api.example.com
+    ip: 203.0.113.0/24
     ports: [443]
     protocols: [tcp]
 `)
@@ -131,7 +139,7 @@ default: allow
 rules:
   - id: block
     action: deny
-    domain: "*.example.com"
+    ip: 203.0.113.10
     ports: [443]
     protocols: [tcp]
 `)
@@ -139,7 +147,7 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	decision := policy.Evaluate(Destination{Domain: "api.example.com", IP: netip.MustParseAddr("203.0.113.10"), Port: 443, Protocol: "tcp"})
+	decision := policy.Evaluate(Destination{IP: netip.MustParseAddr("203.0.113.10"), Port: 443, Protocol: "tcp"})
 	if decision.Allow || decision.Rule != "block" {
 		t.Fatalf("decision = %+v", decision)
 	}
@@ -153,7 +161,7 @@ default: allow
 rules:
   - id: user-api
     action: allow
-    domain: api.example.com
+    ip: 203.0.113.0/24
     ports: [443]
     protocols: [tcp]
 `)
@@ -161,84 +169,9 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	decision := policy.Evaluate(Destination{Domain: "api.example.com", IP: netip.MustParseAddr("203.0.113.10"), Port: 443, Protocol: "tcp"})
+	decision := policy.Evaluate(Destination{IP: netip.MustParseAddr("203.0.113.10"), Port: 443, Protocol: "tcp"})
 	if decision.Allow {
 		t.Fatalf("admin default-deny widened: %+v", decision)
-	}
-}
-
-func TestDNSDecision(t *testing.T) {
-	dir := t.TempDir()
-	path := writePolicy(t, dir, "policy.yaml", `version: 1
-default: deny
-rules:
-  - id: allow
-    action: allow
-    domain: "*.example.com"
-    ports: [443]
-    protocols: [tcp]
-  - id: deny
-    action: deny
-    domain: "*.telemetry.example.com"
-    ports: [443]
-    protocols: [tcp]
-`)
-	policy, err := Load([]string{path})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decision := policy.EvaluateDNS("api.example.com"); !decision.Allow {
-		t.Fatalf("api denied: %+v", decision)
-	}
-	if decision := policy.EvaluateDNS("x.telemetry.example.com"); decision.Allow {
-		t.Fatalf("denied telemetry resolved: %+v", decision)
-	}
-	if decision := policy.EvaluateDNS("example.org"); decision.Allow {
-		t.Fatalf("unlisted domain resolved: %+v", decision)
-	}
-}
-
-func TestHostLoopbackRequiresExplicitRuleAndDenyWins(t *testing.T) {
-	dir := t.TempDir()
-	open, err := Load([]string{"open"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	loop := Destination{HostLoopback: true, Port: 11434, Protocol: "tcp"}
-	if decision := open.Evaluate(loop); decision.Allow {
-		t.Fatalf("open implicitly allowed host loopback: %+v", decision)
-	}
-	allowPath := writePolicy(t, dir, "allow.yaml", `version: 1
-default: deny
-rules:
-  - id: host-service
-    action: allow
-    host_loopback: true
-    ports: [11434]
-    protocols: [tcp]
-`)
-	allowed, err := Load([]string{allowPath})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decision := allowed.Evaluate(loop); !decision.Allow {
-		t.Fatalf("host loopback denied: %+v", decision)
-	}
-	denyPath := writePolicy(t, dir, "deny.yaml", `version: 1
-default: allow
-rules:
-  - id: no-host
-    action: deny
-    host_loopback: true
-    ports: [11434]
-    protocols: [tcp]
-`)
-	combined, err := Load([]string{allowPath, denyPath})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decision := combined.Evaluate(loop); decision.Allow {
-		t.Fatalf("host loopback deny lost: %+v", decision)
 	}
 }
 
@@ -273,6 +206,73 @@ rules:
 	}
 }
 
+func TestCompileLayeredL3L4(t *testing.T) {
+	dir := t.TempDir()
+	admin := writePolicy(t, dir, "admin.yaml", `version: 1
+default: deny
+rules:
+  - id: internal
+    action: allow
+    ip: 10.20.0.0/16
+    ports: 8000-8100
+    protocols: [tcp, udp]
+  - id: blocked
+    action: deny
+    ip: 10.20.1.0/24
+    ports: [8050]
+    protocols: [tcp]
+`)
+	project := writePolicy(t, dir, "project.yaml", `version: 1
+default: deny
+rules:
+  - id: narrow
+    action: allow
+    ip: 10.20.0.0/24
+    ports: [8000, 8050-8100]
+    protocols: [tcp]
+`)
+	policy, err := Load([]string{admin, project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled := policy.Compile()
+	if compiled.DefaultAllow {
+		t.Fatal("compiled default should be deny")
+	}
+	if len(compiled.Deny) != 1 || compiled.Deny[0].Prefix.String() != "10.20.1.0/24" {
+		t.Fatalf("deny = %+v", compiled.Deny)
+	}
+	wantAllow := []CompiledRule{{
+		Prefix:    netip.MustParsePrefix("10.20.0.0/24"),
+		Ports:     []string{"8000", "8050-8100"},
+		Protocols: []string{"tcp"},
+	}}
+	if !reflect.DeepEqual(compiled.Allow, wantAllow) {
+		t.Fatalf("allow = %+v, want %+v", compiled.Allow, wantAllow)
+	}
+}
+
+func TestCompileDefaultAllowOnlyDeny(t *testing.T) {
+	dir := t.TempDir()
+	path := writePolicy(t, dir, "open.yaml", `version: 1
+default: allow
+rules:
+  - id: no-ssh
+    action: deny
+    ip: 203.0.113.0/24
+    ports: [22]
+    protocols: [tcp]
+`)
+	policy, err := Load([]string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled := policy.Compile()
+	if !compiled.DefaultAllow || len(compiled.Allow) != 0 || len(compiled.Deny) != 1 {
+		t.Fatalf("compiled = %+v", compiled)
+	}
+}
+
 func TestSnapshotRoundTripAndDigest(t *testing.T) {
 	dir := t.TempDir()
 	source := writePolicy(t, dir, "policy.yaml", `version: 1
@@ -280,7 +280,7 @@ default: deny
 rules:
   - id: api
     action: allow
-    domain: api.example.com
+    ip: 203.0.113.0/24
     ports: [443]
     protocols: [tcp]
 `)
@@ -302,9 +302,9 @@ rules:
 	if reloaded.Digest != policy.Digest {
 		t.Fatalf("digest changed: %q != %q", reloaded.Digest, policy.Digest)
 	}
-	decision := reloaded.Evaluate(Destination{Domain: "api.example.com", IP: netip.MustParseAddr("203.0.113.1"), Port: 443, Protocol: "tcp"})
+	decision := reloaded.Evaluate(Destination{IP: netip.MustParseAddr("203.0.113.1"), Port: 443, Protocol: "tcp"})
 	if !decision.Allow {
-		t.Fatalf("allowed api.example.com denied: %+v", decision)
+		t.Fatalf("allowed address denied: %+v", decision)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -326,14 +326,14 @@ func TestPresets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decision := closed.Evaluate(Destination{Domain: "example.com", Port: 443, Protocol: "tcp"}); decision.Allow {
+	if decision := closed.Evaluate(Destination{IP: netip.MustParseAddr("203.0.113.10"), Port: 443, Protocol: "tcp"}); decision.Allow {
 		t.Fatalf("closed allowed destination: %+v", decision)
 	}
 	open, err := Load([]string{"open"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decision := open.Evaluate(Destination{Domain: "example.com", Port: 443, Protocol: "tcp"}); !decision.Allow {
+	if decision := open.Evaluate(Destination{IP: netip.MustParseAddr("203.0.113.10"), Port: 443, Protocol: "tcp"}); !decision.Allow {
 		t.Fatalf("open denied destination: %+v", decision)
 	}
 	if _, err := Load([]string{"balanced"}); err == nil {

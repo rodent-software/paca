@@ -3,6 +3,7 @@ package runtime
 import (
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestPreparePolicyRequiresNetworkNATAndSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if goruntime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("snapshot mode = %o", info.Mode().Perm())
 	}
 	state := run.NewState("job", "image", "/image", dir, 1024)

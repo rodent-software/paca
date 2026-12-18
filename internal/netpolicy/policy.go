@@ -1,8 +1,8 @@
-// Package netpolicy implements Paca's host-side egress policy model.
+// Package netpolicy implements Paca's host-side L3/L4 egress policy model.
 //
 // Policies are compiled on the host before a guest boots and evaluated against
-// destinations in the host network gateway. The package contains no guest code
-// and performs no network I/O.
+// destination IP addresses, ports and protocols. The package contains no guest
+// code and performs no network I/O.
 package netpolicy
 
 import (
@@ -22,11 +22,9 @@ import (
 
 // Destination is the host-side view of a guest connection attempt.
 type Destination struct {
-	Domain       string
-	IP           netip.Addr
-	HostLoopback bool
-	Port         uint16
-	Protocol     string
+	IP       netip.Addr
+	Port     uint16
+	Protocol string
 }
 
 // Decision is the result of evaluating a destination against a policy.
@@ -52,14 +50,12 @@ type Layer struct {
 }
 
 type rule struct {
-	id           string
-	action       string
-	domain       string
-	prefix       netip.Prefix
-	hasIP        bool
-	hostLoopback bool
-	ports        portRanges
-	protocols    map[string]bool
+	id        string
+	action    string
+	prefix    netip.Prefix
+	hasIP     bool
+	ports     portRanges
+	protocols map[string]bool
 }
 
 type portRange struct {
@@ -78,8 +74,8 @@ type file struct {
 type rawRule struct {
 	ID           string   `yaml:"id"`
 	Action       string   `yaml:"action"`
-	Domain       string   `yaml:"domain"`
 	IP           string   `yaml:"ip"`
+	Domain       string   `yaml:"domain"`
 	HostLoopback bool     `yaml:"host_loopback"`
 	Ports        portSpec `yaml:"ports"`
 	Protocols    []string `yaml:"protocols"`
@@ -167,40 +163,6 @@ func (p portRanges) strings() []string {
 	return out
 }
 
-func normalizeDomain(value string) (string, error) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	value = strings.TrimSuffix(value, ".")
-	if value == "" {
-		return "", errors.New("domain is empty")
-	}
-	wildcard := false
-	check := value
-	if strings.HasPrefix(value, "*.") {
-		wildcard = true
-		check = strings.TrimPrefix(value, "*.")
-	}
-	if check == "" || strings.Contains(check, "*") {
-		return "", fmt.Errorf("invalid domain %q", value)
-	}
-	if len(check) > 253 {
-		return "", fmt.Errorf("invalid domain %q: too long", value)
-	}
-	for _, label := range strings.Split(check, ".") {
-		if label == "" || len(label) > 63 {
-			return "", fmt.Errorf("invalid domain %q", value)
-		}
-		for _, r := range label {
-			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
-				return "", fmt.Errorf("invalid domain %q", value)
-			}
-		}
-	}
-	if wildcard {
-		return "*." + check, nil
-	}
-	return check, nil
-}
-
 func normalizeProtocol(value string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "tcp":
@@ -254,54 +216,37 @@ func compileRule(raw rawRule) (rule, error) {
 	if r.action != "allow" && r.action != "deny" {
 		return r, fmt.Errorf("action must be allow or deny")
 	}
-	raw.Domain = strings.TrimSpace(raw.Domain)
+	if strings.TrimSpace(raw.Domain) != "" {
+		return r, errors.New("domain rules are not supported; use ip, ports and protocols")
+	}
+	if raw.HostLoopback {
+		return r, errors.New("host_loopback rules are not supported; use ip, ports and protocols")
+	}
 	raw.IP = strings.TrimSpace(raw.IP)
-	selectors := 0
-	if raw.Domain != "" {
-		selectors++
+	if raw.IP == "" {
+		return r, errors.New("rule requires an ip selector")
 	}
-	if raw.IP != "" {
-		selectors++
-	}
-	if raw.HostLoopback {
-		selectors++
-	}
-	if selectors != 1 {
-		return r, errors.New("rule needs exactly one of domain, ip or host_loopback")
-	}
-	if raw.Domain != "" {
-		domain, err := normalizeDomain(raw.Domain)
+	if strings.Contains(raw.IP, "/") {
+		prefix, err := netip.ParsePrefix(raw.IP)
 		if err != nil {
-			return r, err
+			return r, fmt.Errorf("invalid ip prefix %q: %w", raw.IP, err)
 		}
-		r.domain = domain
-	}
-	if raw.IP != "" {
-		if strings.Contains(raw.IP, "/") {
-			prefix, err := netip.ParsePrefix(raw.IP)
-			if err != nil {
-				return r, fmt.Errorf("invalid ip prefix %q: %w", raw.IP, err)
-			}
-			prefix = prefix.Masked()
-			if prefix.Addr().IsUnspecified() {
-				return r, errors.New("unspecified or wildcard address is not allowed in a rule; use default")
-			}
-			r.prefix = prefix
-		} else {
-			addr, err := netip.ParseAddr(raw.IP)
-			if err != nil {
-				return r, fmt.Errorf("invalid ip address %q: %w", raw.IP, err)
-			}
-			if addr.IsUnspecified() {
-				return r, errors.New("unspecified or wildcard address is not allowed in a rule; use default")
-			}
-			r.prefix = netip.PrefixFrom(addr, addr.BitLen())
+		prefix = prefix.Masked()
+		if prefix.Addr().IsUnspecified() {
+			return r, errors.New("unspecified or wildcard address is not allowed in a rule; use default")
 		}
-		r.hasIP = true
+		r.prefix = prefix
+	} else {
+		addr, err := netip.ParseAddr(raw.IP)
+		if err != nil {
+			return r, fmt.Errorf("invalid ip address %q: %w", raw.IP, err)
+		}
+		if addr.IsUnspecified() {
+			return r, errors.New("unspecified or wildcard address is not allowed in a rule; use default")
+		}
+		r.prefix = netip.PrefixFrom(addr, addr.BitLen())
 	}
-	if raw.HostLoopback {
-		r.hostLoopback = true
-	}
+	r.hasIP = true
 	if len(raw.Ports.ranges) == 0 {
 		return r, errors.New("ports is required")
 	}
@@ -355,13 +300,11 @@ func loadSource(source string) (*Layer, error) {
 
 func digestLayers(layers []*Layer) string {
 	type digestRule struct {
-		ID           string   `json:"id,omitempty"`
-		Action       string   `json:"action"`
-		Domain       string   `json:"domain,omitempty"`
-		IP           string   `json:"ip,omitempty"`
-		HostLoopback bool     `json:"host_loopback,omitempty"`
-		Ports        []string `json:"ports"`
-		Protocols    []string `json:"protocols"`
+		ID        string   `json:"id,omitempty"`
+		Action    string   `json:"action"`
+		IP        string   `json:"ip,omitempty"`
+		Ports     []string `json:"ports"`
+		Protocols []string `json:"protocols"`
 	}
 	type digestLayer struct {
 		Default string       `json:"default"`
@@ -372,7 +315,7 @@ func digestLayers(layers []*Layer) string {
 		item := digestLayer{Default: layer.Default}
 		for _, r := range layer.Rules {
 			dr := digestRule{
-				ID: r.id, Action: r.action, Domain: r.domain, HostLoopback: r.hostLoopback,
+				ID: r.id, Action: r.action,
 				Ports: r.ports.strings(),
 			}
 			if r.hasIP {
@@ -391,69 +334,16 @@ func digestLayers(layers []*Layer) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func domainMatches(pattern, name string) bool {
-	if pattern == name {
-		return true
-	}
-	if strings.HasPrefix(pattern, "*.") {
-		suffix := pattern[1:] // includes leading dot
-		return strings.HasSuffix(name, suffix) && len(name) > len(suffix)
-	}
-	return false
-}
-
 func (r rule) matches(d Destination, port uint16, protocol string) bool {
 	if !r.ports.contains(port) || !r.protocols[protocol] {
 		return false
 	}
-	if r.hostLoopback {
-		return d.HostLoopback
-	}
-	if d.HostLoopback {
-		return false
-	}
-	if r.domain != "" {
-		return d.Domain != "" && domainMatches(r.domain, d.Domain)
-	}
-	if r.hasIP {
-		return d.IP.IsValid() && r.prefix.Contains(d.IP)
-	}
-	return false
+	return r.hasIP && d.IP.IsValid() && r.prefix.Contains(d.IP)
 }
 
 func (p *Policy) Evaluate(d Destination) Decision {
 	protocol := strings.ToLower(strings.TrimSpace(d.Protocol))
-	if d.Domain != "" {
-		if normalized, err := normalizeDomain(d.Domain); err == nil {
-			d.Domain = normalized
-		}
-	}
 	d.Protocol = protocol
-
-	// Host loopback is opt-in even for an open policy: it requires an explicit
-	// host_loopback allow rule and is still overridden by any matching deny.
-	if d.HostLoopback {
-		var allow *Decision
-		for _, layer := range p.Layers {
-			for _, r := range layer.Rules {
-				if !r.hostLoopback || !r.matches(d, d.Port, protocol) {
-					continue
-				}
-				decision := Decision{Allow: r.action == "allow", Reason: "rule", Rule: r.id, Layer: layer.Source, Action: r.action}
-				if r.action == "deny" {
-					return decision
-				}
-				if allow == nil {
-					copy := decision
-					allow = &copy
-				}
-			}
-		}
-		if allow != nil {
-			return *allow
-		}
-		return Decision{Allow: false, Reason: "host-loopback", Action: "deny"}
-	}
 
 	// An explicit deny in any layer is final.
 	for _, layer := range p.Layers {
@@ -486,40 +376,162 @@ func (p *Policy) Evaluate(d Destination) Decision {
 	return Decision{Allow: true, Reason: "default", Action: "allow"}
 }
 
-// EvaluateDNS decides whether a name may be resolved for this policy. A name
-// is allowed only when every layer permits it; an explicit deny domain wins.
-func (p *Policy) EvaluateDNS(name string) Decision {
-	normalized, err := normalizeDomain(name)
-	if err != nil {
-		return Decision{Allow: false, Reason: "default", Action: "deny"}
-	}
+// CompiledRule is one effective L3/L4 match region after layered policy
+// compilation. Ports are formatted as port numbers or start-end ranges.
+type CompiledRule struct {
+	Prefix    netip.Prefix
+	Ports     []string
+	Protocols []string
+}
+
+// CompiledPolicy is a flattened L3/L4 policy suitable for native filters such
+// as Windows HCN endpoint ACLs. Allow is empty when DefaultAllow is true. Deny
+// always wins over Allow.
+type CompiledPolicy struct {
+	DefaultAllow bool
+	Allow        []CompiledRule
+	Deny         []CompiledRule
+}
+
+// Compile flattens layered L3/L4 rules into effective deny and allow regions.
+// Explicit denies from all layers form Deny. If any layer has default deny, a
+// destination is allowed only when it matches an allow rule in every such
+// layer, which is represented as the intersection of their allow rules.
+func (p *Policy) Compile() CompiledPolicy {
+	var compiled CompiledPolicy
+	compiled.DefaultAllow = true
+	var denyLayers []*Layer
 	for _, layer := range p.Layers {
 		for _, r := range layer.Rules {
-			if r.action == "deny" && r.domain != "" && domainMatches(r.domain, normalized) {
-				return Decision{Allow: false, Reason: "rule", Rule: r.id, Layer: layer.Source, Action: "deny"}
+			if r.action == "deny" {
+				compiled.Deny = append(compiled.Deny, compileRuleSpec(r))
 			}
 		}
+		if layer.Default == "deny" {
+			compiled.DefaultAllow = false
+			denyLayers = append(denyLayers, layer)
+		}
 	}
-	var matched *Decision
-	for _, layer := range p.Layers {
-		layerMatched := false
+	if len(denyLayers) == 0 {
+		return compiled
+	}
+	var allowed []CompiledRule
+	for _, r := range denyLayers[0].Rules {
+		if r.action == "allow" {
+			allowed = append(allowed, compileRuleSpec(r))
+		}
+	}
+	for _, layer := range denyLayers[1:] {
+		var layerAllowed []CompiledRule
 		for _, r := range layer.Rules {
-			if r.action == "allow" && r.domain != "" && domainMatches(r.domain, normalized) {
-				layerMatched = true
-				if matched == nil {
-					matched = &Decision{Allow: true, Reason: "rule", Rule: r.id, Layer: layer.Source, Action: "allow"}
+			if r.action == "allow" {
+				layerAllowed = append(layerAllowed, compileRuleSpec(r))
+			}
+		}
+		var next []CompiledRule
+		for _, left := range allowed {
+			for _, right := range layerAllowed {
+				intersection, ok := intersectCompiledRule(left, right)
+				if ok {
+					next = append(next, intersection)
 				}
+			}
+		}
+		allowed = next
+	}
+	compiled.Allow = allowed
+	return compiled
+}
+
+func compileRuleSpec(r rule) CompiledRule {
+	spec := CompiledRule{
+		Prefix:    r.prefix,
+		Ports:     r.ports.strings(),
+		Protocols: make([]string, 0, len(r.protocols)),
+	}
+	for protocol := range r.protocols {
+		spec.Protocols = append(spec.Protocols, protocol)
+	}
+	sort.Strings(spec.Protocols)
+	return spec
+}
+
+func intersectCompiledRule(left, right CompiledRule) (CompiledRule, bool) {
+	var out CompiledRule
+	prefix, ok := intersectPrefix(left.Prefix, right.Prefix)
+	if !ok {
+		return out, false
+	}
+	protocols := make([]string, 0, len(left.Protocols))
+	for _, protocol := range left.Protocols {
+		for _, candidate := range right.Protocols {
+			if protocol == candidate {
+				protocols = append(protocols, protocol)
 				break
 			}
 		}
-		if !layerMatched && layer.Default == "deny" {
-			return Decision{Allow: false, Reason: "default", Layer: layer.Source, Action: "deny"}
+	}
+	if len(protocols) == 0 {
+		return out, false
+	}
+	leftPorts, err := parsePortRanges(left.Ports)
+	if err != nil {
+		return out, false
+	}
+	rightPorts, err := parsePortRanges(right.Ports)
+	if err != nil {
+		return out, false
+	}
+	var ports []string
+	for _, a := range leftPorts {
+		for _, b := range rightPorts {
+			start, end := a.start, a.end
+			if b.start > start {
+				start = b.start
+			}
+			if b.end < end {
+				end = b.end
+			}
+			if start <= end {
+				ports = append(ports, portRange{start: start, end: end}.String())
+			}
 		}
 	}
-	if matched != nil {
-		return *matched
+	if len(ports) == 0 {
+		return out, false
 	}
-	return Decision{Allow: true, Reason: "default", Action: "allow"}
+	sort.Strings(ports)
+	sort.Strings(protocols)
+	out = CompiledRule{Prefix: prefix, Ports: ports, Protocols: protocols}
+	return out, true
+}
+
+func intersectPrefix(left, right netip.Prefix) (netip.Prefix, bool) {
+	if left.Addr().Is4() != right.Addr().Is4() {
+		return netip.Prefix{}, false
+	}
+	if left.Bits() <= right.Bits() {
+		if left.Contains(right.Addr()) {
+			return right, true
+		}
+		return netip.Prefix{}, false
+	}
+	if right.Contains(left.Addr()) {
+		return left, true
+	}
+	return netip.Prefix{}, false
+}
+
+func parsePortRanges(values []string) (portRanges, error) {
+	ranges := make(portRanges, 0, len(values))
+	for _, value := range values {
+		r, err := parsePortRange(value)
+		if err != nil {
+			return nil, err
+		}
+		ranges = append(ranges, r)
+	}
+	return ranges, nil
 }
 
 // SaveSnapshot writes the effective policy to path for a run so daemon restarts
@@ -529,13 +541,11 @@ func (p *Policy) SaveSnapshot(path string) error {
 		return nil
 	}
 	type snapshotRule struct {
-		ID           string   `json:"id,omitempty"`
-		Action       string   `json:"action"`
-		Domain       string   `json:"domain,omitempty"`
-		IP           string   `json:"ip,omitempty"`
-		HostLoopback bool     `json:"host_loopback,omitempty"`
-		Ports        []string `json:"ports"`
-		Protocols    []string `json:"protocols"`
+		ID        string   `json:"id,omitempty"`
+		Action    string   `json:"action"`
+		IP        string   `json:"ip,omitempty"`
+		Ports     []string `json:"ports"`
+		Protocols []string `json:"protocols"`
 	}
 	type snapshotLayer struct {
 		Source  string         `json:"source"`
@@ -552,7 +562,7 @@ func (p *Policy) SaveSnapshot(path string) error {
 		sl := snapshotLayer{Source: layer.Source, Default: layer.Default}
 		for _, r := range layer.Rules {
 			sr := snapshotRule{
-				ID: r.id, Action: r.action, Domain: r.domain, HostLoopback: r.hostLoopback,
+				ID: r.id, Action: r.action,
 				Ports: r.ports.strings(),
 			}
 			if r.hasIP {
@@ -576,13 +586,11 @@ func (p *Policy) SaveSnapshot(path string) error {
 // LoadSnapshot reads a policy snapshot written by SaveSnapshot.
 func LoadSnapshot(path string) (*Policy, error) {
 	type snapshotRule struct {
-		ID           string   `json:"id,omitempty"`
-		Action       string   `json:"action"`
-		Domain       string   `json:"domain,omitempty"`
-		IP           string   `json:"ip,omitempty"`
-		HostLoopback bool     `json:"host_loopback,omitempty"`
-		Ports        []string `json:"ports"`
-		Protocols    []string `json:"protocols"`
+		ID        string   `json:"id,omitempty"`
+		Action    string   `json:"action"`
+		IP        string   `json:"ip,omitempty"`
+		Ports     []string `json:"ports"`
+		Protocols []string `json:"protocols"`
 	}
 	type snapshotLayer struct {
 		Source  string         `json:"source"`
@@ -613,8 +621,7 @@ func LoadSnapshot(path string) (*Policy, error) {
 		}
 		for _, sr := range sl.Rules {
 			raw := rawRule{
-				ID: sr.ID, Action: sr.Action, Domain: sr.Domain, IP: sr.IP,
-				HostLoopback: sr.HostLoopback, Protocols: sr.Protocols,
+				ID: sr.ID, Action: sr.Action, IP: sr.IP, Protocols: sr.Protocols,
 			}
 			for _, port := range sr.Ports {
 				r, err := parsePortRange(port)

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,14 +32,12 @@ func (r *testResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAdd
 
 func testConfig() Config {
 	return Config{
-		MTU:               1500,
-		Subnet:            "192.168.127.0/24",
-		GatewayIP:         "192.168.127.1",
-		GatewayMAC:        "5a:94:ef:e4:0c:dd",
-		GatewayVirtualIPs: []string{"192.168.127.254"},
-		GuestIP:           "192.168.127.2",
-		GuestMAC:          "5a:94:ef:e4:0c:ee",
-		HostLoopbackIP:    "192.168.127.254",
+		MTU:        1500,
+		Subnet:     "192.168.127.0/24",
+		GatewayIP:  "192.168.127.1",
+		GatewayMAC: "5a:94:ef:e4:0c:dd",
+		GuestIP:    "192.168.127.2",
+		GuestMAC:   "5a:94:ef:e4:0c:ee",
 	}
 }
 
@@ -60,13 +59,8 @@ default: deny
 rules:
   - id: api
     action: allow
-    domain: api.example.com
+    ip: 203.0.113.0/24
     ports: [443]
-    protocols: [tcp]
-  - id: host-service
-    action: allow
-    host_loopback: true
-    ports: [11434]
     protocols: [tcp]
 `
 
@@ -87,33 +81,28 @@ func newTestGateway(t *testing.T, policy *netpolicy.Policy, resolver Resolver) (
 	return g, logPath
 }
 
-func TestGatewayDefaultDenyAllowsDomainAndHostLoopback(t *testing.T) {
+func TestGatewayDefaultDenyAllowsIP(t *testing.T) {
 	policy := writeGatewayPolicy(t, gatewayTestPolicy)
 	g, logPath := newTestGateway(t, policy, &testResolver{})
 
 	ip := netip.MustParseAddr("203.0.113.10")
-	g.recordAttribution(ip, "api.example.com", 60)
-	decision, target, loopback := g.authorizeTCP(ip, 443)
-	if !decision.Allow || decision.Rule != "api" || loopback || target != ip {
-		t.Fatalf("allowed domain decision = %+v target=%v loopback=%v", decision, target, loopback)
+	decision := g.policy.Evaluate(netpolicy.Destination{IP: ip, Port: 443, Protocol: "tcp"})
+	if !decision.Allow || decision.Rule != "api" {
+		t.Fatalf("allowed decision = %+v", decision)
 	}
-	g.logDecision("tcp.connect", "tcp", decision, ip, 443, []string{"api.example.com"}, "")
+	g.logDecision("tcp.connect", "tcp", decision, ip, 443, "")
 
-	other := netip.MustParseAddr("203.0.113.20")
-	decision, _, _ = g.authorizeTCP(other, 443)
+	other := netip.MustParseAddr("203.0.114.20")
+	decision = g.policy.Evaluate(netpolicy.Destination{IP: other, Port: 443, Protocol: "tcp"})
 	if decision.Allow || decision.Reason != "default" {
 		t.Fatalf("unlisted destination allowed: %+v", decision)
 	}
-	g.logDecision("tcp.connect", "tcp", decision, other, 443, nil, "")
+	g.logDecision("tcp.connect", "tcp", decision, other, 443, "")
 
-	hostIP := netip.MustParseAddr("192.168.127.254")
-	decision, target, loopback = g.authorizeTCP(hostIP, 11434)
-	if !decision.Allow || !loopback || target.String() != "127.0.0.1" {
-		t.Fatalf("host loopback decision = %+v target=%v loopback=%v", decision, target, loopback)
-	}
-	decision, _, _ = g.authorizeTCP(hostIP, 22)
+	wrongPort := netip.MustParseAddr("203.0.113.10")
+	decision = g.policy.Evaluate(netpolicy.Destination{IP: wrongPort, Port: 22, Protocol: "tcp"})
 	if decision.Allow {
-		t.Fatalf("unlisted host loopback port allowed: %+v", decision)
+		t.Fatalf("wrong port allowed: %+v", decision)
 	}
 
 	data, err := os.ReadFile(logPath)
@@ -133,10 +122,10 @@ func TestGatewayDefaultDenyAllowsDomainAndHostLoopback(t *testing.T) {
 		if event.Policy != policy.Digest {
 			t.Fatalf("event policy = %q, want %q", event.Policy, policy.Digest)
 		}
-		if event.Event == "tcp.connect" && event.Action == "allow" && event.Destination == "api.example.com" {
+		if event.Event == "tcp.connect" && event.Action == "allow" && event.DestinationIP == "203.0.113.10" {
 			sawAllow = true
 		}
-		if event.Event == "tcp.connect" && event.Action == "deny" && event.DestinationIP == "203.0.113.20" {
+		if event.Event == "tcp.connect" && event.Action == "deny" && event.DestinationIP == "203.0.114.20" {
 			sawDeny = true
 		}
 	}
@@ -148,49 +137,22 @@ func TestGatewayDefaultDenyAllowsDomainAndHostLoopback(t *testing.T) {
 	}
 }
 
-func TestGatewayDNSEnforcesPolicyAndRecordsAttribution(t *testing.T) {
-	policy := writeGatewayPolicy(t, gatewayTestPolicy+`  - id: blocked
-    action: deny
-    domain: "*.blocked.example.com"
-    ports: [443]
-    protocols: [tcp]
-`)
+func TestGatewayDNSResolvesWithoutPolicyFiltering(t *testing.T) {
+	policy := writeGatewayPolicy(t, gatewayTestPolicy)
 	resolver := &testResolver{records: map[string][]net.IPAddr{
-		"api.example.com":       {{IP: net.ParseIP("203.0.113.10")}},
-		"bad.example.com":       {{IP: net.ParseIP("203.0.113.20")}},
-		"x.blocked.example.com": {{IP: net.ParseIP("203.0.113.30")}},
+		"api.example.com":   {{IP: net.ParseIP("203.0.113.10")}},
+		"other.example.com": {{IP: net.ParseIP("203.0.114.20")}},
 	}}
-	g, logPath := newTestGateway(t, policy, resolver)
+	g, _ := newTestGateway(t, policy, resolver)
 
-	allowed := g.answerDNS(newQuery("api.example.com", dns.TypeA))
-	if allowed.Rcode != dns.RcodeSuccess || len(allowed.Answer) != 1 {
-		t.Fatalf("allowed reply = %+v", allowed)
+	for _, name := range []string{"api.example.com", "other.example.com"} {
+		reply := g.answerDNS(newQuery(name, dns.TypeA))
+		if reply.Rcode != dns.RcodeSuccess || len(reply.Answer) != 1 {
+			t.Fatalf("%s reply = %+v", name, reply)
+		}
 	}
-	domains := g.domainsForIP(netip.MustParseAddr("203.0.113.10"))
-	if len(domains) != 1 || domains[0] != "api.example.com" {
-		t.Fatalf("attribution = %v", domains)
-	}
-
-	denied := g.answerDNS(newQuery("bad.example.com", dns.TypeA))
-	if denied.Rcode != dns.RcodeNameError || len(denied.Answer) != 0 {
-		t.Fatalf("unlisted name resolved: %+v", denied)
-	}
-
-	blocked := g.answerDNS(newQuery("x.blocked.example.com", dns.TypeA))
-	if blocked.Rcode != dns.RcodeNameError {
-		t.Fatalf("explicit deny did not block DNS: %+v", blocked)
-	}
-	if got := resolver.calls.Load(); got != 1 {
-		t.Fatalf("resolver calls = %d, want 1 (only allowed name)", got)
-	}
-
-	data, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	if !strings.Contains(text, `"event":"dns.query"`) || !strings.Contains(text, `"action":"deny"`) {
-		t.Fatalf("DNS decisions missing from log: %s", text)
+	if got := resolver.calls.Load(); got != 2 {
+		t.Fatalf("resolver calls = %d, want 2", got)
 	}
 }
 
@@ -207,7 +169,7 @@ func TestLoggerRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 10; i++ {
-		logger.log(Event{Event: "tcp.connect", Action: "deny", Destination: "example.com", Reason: "default"})
+		logger.log(Event{Event: "tcp.connect", Action: "deny", DestinationIP: "203.0.113.10", Reason: "default"})
 	}
 	_ = logger.close()
 	if _, err := os.Stat(logPath + ".1"); err != nil {
@@ -217,7 +179,7 @@ func TestLoggerRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("log mode = %o", info.Mode().Perm())
 	}
 }

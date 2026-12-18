@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,7 +30,7 @@ import (
 	"rodent.software/paca/internal/proxy"
 )
 
-// Resolver resolves DNS names for the policy DNS interceptor.
+// Resolver resolves DNS names for the guest network.
 type Resolver interface {
 	LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error)
 }
@@ -50,7 +49,6 @@ type Config struct {
 	GatewayVirtualIPs []string
 	GuestIP           string
 	GuestMAC          string
-	HostLoopbackIP    string
 }
 
 // Options configures a policy gateway.
@@ -72,12 +70,9 @@ type Gateway struct {
 	dialer    Dialer
 	sw        *tap.Switch
 	stack     *stack.Stack
-	hostIP    netip.Addr
 	dnsUDP    *dns.Server
 	dnsTCP    *dns.Server
 	dnsMu     sync.Mutex
-	attrMu    sync.Mutex
-	attr      map[netip.Addr]map[string]time.Time
 	closeOnce sync.Once
 }
 
@@ -102,16 +97,6 @@ func New(options Options) (*Gateway, error) {
 	if net.ParseIP(options.Config.GatewayIP) == nil {
 		return nil, errors.New("netgw: invalid gateway IP")
 	}
-	hostIP, err := netip.ParseAddr(options.Config.HostLoopbackIP)
-	if err != nil {
-		if len(options.Config.GatewayVirtualIPs) == 0 {
-			return nil, errors.New("netgw: host loopback IP is required")
-		}
-		hostIP, err = netip.ParseAddr(options.Config.GatewayVirtualIPs[0])
-		if err != nil {
-			return nil, fmt.Errorf("netgw: host loopback IP: %w", err)
-		}
-	}
 
 	logger, err := newLogger(options.LogPath, options.Run, options.Policy.Digest, 0)
 	if err != nil {
@@ -123,8 +108,6 @@ func New(options Options) (*Gateway, error) {
 		log:      logger,
 		resolver: options.Resolver,
 		dialer:   options.Dialer,
-		hostIP:   hostIP,
-		attr:     map[netip.Addr]map[string]time.Time{},
 	}
 
 	configuration := &types.Configuration{
@@ -289,12 +272,6 @@ func (g *Gateway) answerDNS(r *dns.Msg) *dns.Msg {
 	}
 	q := r.Question[0]
 	name := strings.TrimSuffix(strings.ToLower(q.Name), ".")
-	decision := g.policy.EvaluateDNS(name)
-	g.logDecision("dns.query", "dns", decision, netip.Addr{}, 53, []string{name}, "")
-	if !decision.Allow {
-		reply.Rcode = dns.RcodeNameError
-		return reply
-	}
 	switch q.Qtype {
 	case dns.TypeA, dns.TypeAAAA:
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -302,132 +279,35 @@ func (g *Gateway) answerDNS(r *dns.Msg) *dns.Msg {
 		cancel()
 		if err != nil {
 			reply.Rcode = dns.RcodeNameError
-		} else {
-			const ttl = uint32(60)
-			for _, entry := range addrs {
-				if q.Qtype == dns.TypeA {
-					ip4 := entry.IP.To4()
-					if ip4 == nil {
-						continue
-					}
-					reply.Answer = append(reply.Answer, &dns.A{
-						Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
-						A:   ip4,
-					})
-					if addr, ok := netip.AddrFromSlice(ip4); ok {
-						g.recordAttribution(addr.Unmap(), name, ttl)
-					}
+			return reply
+		}
+		const ttl = uint32(60)
+		for _, entry := range addrs {
+			if q.Qtype == dns.TypeA {
+				ip4 := entry.IP.To4()
+				if ip4 == nil {
 					continue
 				}
-				if entry.IP.To4() != nil {
-					continue
-				}
-				ip16 := entry.IP.To16()
-				if ip16 == nil {
-					continue
-				}
-				reply.Answer = append(reply.Answer, &dns.AAAA{
-					Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: ttl},
-					AAAA: ip16,
+				reply.Answer = append(reply.Answer, &dns.A{
+					Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
+					A:   ip4,
 				})
-				if addr, ok := netip.AddrFromSlice(ip16); ok {
-					g.recordAttribution(addr.Unmap(), name, ttl)
-				}
+				continue
 			}
+			if entry.IP.To4() != nil {
+				continue
+			}
+			ip16 := entry.IP.To16()
+			if ip16 == nil {
+				continue
+			}
+			reply.Answer = append(reply.Answer, &dns.AAAA{
+				Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: ttl},
+				AAAA: ip16,
+			})
 		}
 	}
 	return reply
-}
-
-func (g *Gateway) recordAttribution(ip netip.Addr, name string, ttl uint32) {
-	if !ip.IsValid() {
-		return
-	}
-	if ttl == 0 {
-		ttl = 60
-	}
-	expires := time.Now().Add(time.Duration(ttl) * time.Second)
-	g.attrMu.Lock()
-	defer g.attrMu.Unlock()
-	names := g.attr[ip]
-	if names == nil {
-		names = map[string]time.Time{}
-		g.attr[ip] = names
-	}
-	names[name] = expires
-}
-
-func (g *Gateway) domainsForIP(ip netip.Addr) []string {
-	g.attrMu.Lock()
-	defer g.attrMu.Unlock()
-	names := g.attr[ip]
-	now := time.Now()
-	var result []string
-	for name, expires := range names {
-		if now.After(expires) {
-			delete(names, name)
-			continue
-		}
-		result = append(result, name)
-	}
-	if len(names) == 0 {
-		delete(g.attr, ip)
-	}
-	sort.Strings(result)
-	return result
-}
-
-func (g *Gateway) authorize(ip, targetIP netip.Addr, port uint16, protocol string, hostLoopback bool, domains []string) netpolicy.Decision {
-	if hostLoopback {
-		return g.policy.Evaluate(netpolicy.Destination{HostLoopback: true, Port: port, Protocol: protocol})
-	}
-	if len(domains) == 0 {
-		return g.policy.Evaluate(netpolicy.Destination{IP: ip, Port: port, Protocol: protocol})
-	}
-	var firstAllow *netpolicy.Decision
-	var firstDeny *netpolicy.Decision
-	for _, domain := range domains {
-		decision := g.policy.Evaluate(netpolicy.Destination{Domain: domain, IP: ip, Port: port, Protocol: protocol})
-		if decision.Allow {
-			if firstAllow == nil {
-				copy := decision
-				firstAllow = &copy
-			}
-			continue
-		}
-		if decision.Reason == "rule" {
-			copy := decision
-			return copy
-		}
-		if firstDeny == nil {
-			copy := decision
-			firstDeny = &copy
-		}
-	}
-	if firstAllow != nil {
-		return *firstAllow
-	}
-	if firstDeny != nil {
-		return *firstDeny
-	}
-	return netpolicy.Decision{Allow: false, Reason: "default", Action: "deny"}
-}
-
-func (g *Gateway) authorizeTCP(ip netip.Addr, port uint16) (netpolicy.Decision, netip.Addr, bool) {
-	hostLoopback := g.isHostLoopback(ip)
-	target := ip
-	if hostLoopback {
-		target = netip.MustParseAddr("127.0.0.1")
-	}
-	var domains []string
-	if !hostLoopback {
-		domains = g.domainsForIP(ip)
-	}
-	return g.authorize(ip, target, port, "tcp", hostLoopback, domains), target, hostLoopback
-}
-
-func (g *Gateway) isHostLoopback(ip netip.Addr) bool {
-	return ip.IsValid() && g.hostIP.IsValid() && ip.Unmap() == g.hostIP.Unmap()
 }
 
 func addrFromTCPIP(addr tcpip.Address) netip.Addr {
@@ -446,18 +326,14 @@ func (g *Gateway) handleTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
 	ip := addrFromTCPIP(id.LocalAddress)
 	port := id.LocalPort
-	decision, target, hostLoopback := g.authorizeTCP(ip, port)
-	domains := []string{}
-	if !hostLoopback {
-		domains = g.domainsForIP(ip)
-	}
-	g.logDecision("tcp.connect", "tcp", decision, ip, port, domains, "")
+	decision := g.policy.Evaluate(netpolicy.Destination{IP: ip, Port: port, Protocol: "tcp"})
+	g.logDecision("tcp.connect", "tcp", decision, ip, port, "")
 	if !decision.Allow {
 		r.Complete(true)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	outbound, err := g.dialer.DialContext(ctx, "tcp", net.JoinHostPort(target.String(), strconv.Itoa(int(port))))
+	outbound, err := g.dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(int(port))))
 	cancel()
 	if err != nil {
 		g.log.log(Event{Event: "tcp.error", Action: "error", Proto: "tcp", DestinationIP: ip.String(), Port: port, Error: err.Error()})
@@ -487,17 +363,8 @@ func (g *Gateway) handleUDP(r *udp.ForwarderRequest) {
 	if ip.IsValid() && (ip == netip.MustParseAddr("255.255.255.255") || ip.IsLinkLocalMulticast()) {
 		return
 	}
-	hostLoopback := g.isHostLoopback(ip)
-	target := ip
-	if hostLoopback {
-		target = netip.MustParseAddr("127.0.0.1")
-	}
-	var domains []string
-	if !hostLoopback {
-		domains = g.domainsForIP(ip)
-	}
-	decision := g.authorize(ip, target, port, "udp", hostLoopback, domains)
-	g.logDecision("udp.flow", "udp", decision, ip, port, domains, "")
+	decision := g.policy.Evaluate(netpolicy.Destination{IP: ip, Port: port, Protocol: "udp"})
+	g.logDecision("udp.flow", "udp", decision, ip, port, "")
 	if !decision.Allow {
 		return
 	}
@@ -507,7 +374,7 @@ func (g *Gateway) handleUDP(r *udp.ForwarderRequest) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	upstream, err := g.dialer.DialContext(ctx, "udp", net.JoinHostPort(target.String(), strconv.Itoa(int(port))))
+	upstream, err := g.dialer.DialContext(ctx, "udp", net.JoinHostPort(ip.String(), strconv.Itoa(int(port))))
 	cancel()
 	if err != nil {
 		ep.Close()
@@ -542,12 +409,11 @@ func copyDatagrams(dst, src net.Conn) error {
 	}
 }
 
-func (g *Gateway) logDecision(event, protocol string, decision netpolicy.Decision, ip netip.Addr, port uint16, domains []string, extra string) {
+func (g *Gateway) logDecision(event, protocol string, decision netpolicy.Decision, ip netip.Addr, port uint16, extra string) {
 	action := "deny"
 	if decision.Allow {
 		action = "allow"
 	}
-	destination := strings.Join(domains, ",")
 	ipString := ""
 	if ip.IsValid() {
 		ipString = ip.String()
@@ -556,7 +422,6 @@ func (g *Gateway) logDecision(event, protocol string, decision netpolicy.Decisio
 		Event:         event,
 		Action:        action,
 		Proto:         protocol,
-		Destination:   destination,
 		DestinationIP: ipString,
 		Port:          port,
 		Reason:        decision.Reason,

@@ -1,4 +1,4 @@
-// Package netgw is Paca's host-side policy gateway for user-mode guest
+// Package netgw is Paca's host-side L3/L4 policy gateway for user-mode guest
 // networks. It terminates guest TCP/UDP in a gVisor netstack, enforces
 // netpolicy decisions on the host, proxies allowed flows and writes a per-run
 // decision log.
@@ -20,7 +20,6 @@ type Event struct {
 	Event         string `json:"event"`
 	Action        string `json:"action"`
 	Proto         string `json:"proto,omitempty"`
-	Destination   string `json:"dst,omitempty"`
 	DestinationIP string `json:"dst_ip,omitempty"`
 	Port          uint16 `json:"port,omitempty"`
 	Reason        string `json:"reason,omitempty"`
