@@ -1,6 +1,6 @@
 ---
 title: "secretstore: add host secret store and read-only secret mounts"
-state: open
+state: merged
 author: keenan
 base: main
 head: 5812ebb3bb5258577cbd2f8c7f264829e22455a4
@@ -8,6 +8,10 @@ head_ref: secret-mounts
 closes:
   - 01MA52KEMRK1DN5AR6Y08PRFPQ
 created: 2026-12-18T20:58:56Z
+merged_base: 781145719a56c69cf145ed3d078e384b43d5152a
+merged_head: 5812ebb3bb5258577cbd2f8c7f264829e22455a4
+merged_by: keenan
+merged_at: 2026-12-18T21:08:43Z
 ---
 Adds a host-side secret store, host secret providers and read-only secret
 mounts for runs, named VMs and Pacafile build steps.
