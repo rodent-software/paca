@@ -178,6 +178,14 @@ func parsePoolFill(args []string) (runtime.CreateOptions, string, int, string, e
 			options.Network = value
 		case strings.HasPrefix(args[i], "--network="):
 			options.Network = strings.TrimPrefix(args[i], "--network=")
+		case args[i] == "--policy":
+			value, err := next("--policy")
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.Policies = append(options.Policies, value)
+		case strings.HasPrefix(args[i], "--policy="):
+			options.Policies = append(options.Policies, strings.TrimPrefix(args[i], "--policy="))
 		case args[i] == "--slots":
 			value, err := next("--slots")
 			if err != nil {

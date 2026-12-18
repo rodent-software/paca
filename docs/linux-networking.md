@@ -54,5 +54,19 @@ service to that address or to all guest interfaces.
 For guests on Hyper-V, the host firewall controls access to services on
 the host.
 
+## Restrict outbound access
+
+Add `--policy` with `--network nat` to enforce a host-side egress policy and
+record allow/deny decisions. Omitting `--policy` keeps the unrestricted NAT
+behaviour described above.
+
+```sh
+paca run paca-quickstart --network nat --policy locked-down -- /bin/busybox true
+```
+
+See [Egress network policy](network-policy.md) for the rule format, presets,
+host loopback, and how to inspect the per-run decision log with
+`paca network log <run>`.
+
 For repeated jobs, see [Warm pools and snapshots](vm-pools.md). To save a
 guest setup for later workloads, [build an image](build-image.md).

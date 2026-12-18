@@ -24,6 +24,7 @@ is `~/.paca` on Linux and macOS, and `%ProgramData%\Paca` on Windows when
 | `paca cp <source> <destination>` | Copy files or directories. Write the guest side as `<run>:<guest-path>`. |
 | `paca ps [--format json]` | List runs. |
 | `paca ip <run>` | Print the guest address when the run has one. |
+| `paca network log <run>` | Print the JSONL egress policy decision log for a named run. |
 | `paca stop <run>` | Stop a VM and retain its run data. |
 | `paca rm [--force] <run>` | Stop a VM and remove its run data. |
 | `paca gc [--dry-run]` | Reclaim stale run data. Use `--dry-run` to preview cleanup. |
@@ -42,6 +43,7 @@ Availability depends on the host and guest. See
 | `--cwd <path>`, `--user <user>`, `--env K=V` | `run`, `exec` | Set the guest working directory, user, or environment. Repeat `--env` for several variables. User selection depends on the guest. |
 | `--stdin` | `exec` | Forward standard input to the guest command. |
 | `--network <mode>`, `--publish <host-port>:<guest-port>` | `run`, `create` | Choose guest connectivity and publish TCP ports. See [Network access and ports](linux-networking.md). |
+| `--policy <preset\|file>` | `run`, `create` | Repeatable host-enforced egress policy layer, used with `--network nat`. See [Egress network policy](network-policy.md). |
 | `--share <host>[:<tag>][:<guest-path>][:ro]` | `create`, Windows guest `run` | Mount a host directory in the VM. See [Copy and share files](vm-files.md). |
 | `--kernel <path>`, `--initramfs <path>` | `run`, `create` | Override the installed Linux guest boot assets. |
 | `--rootfs <mode>` | `run`, `create` | Choose how Paca stores writes to a Linux root filesystem. Values include `memory`, `disk`, and `copy`, depending on the host. |

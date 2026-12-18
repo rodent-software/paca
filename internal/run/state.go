@@ -41,6 +41,8 @@ type State struct {
 	GuestPrefix     int               `json:"guestPrefix,omitempty"`
 	EndpointID      string            `json:"endpointID,omitempty"`
 	Publish         []string          `json:"publish,omitempty"`
+	NetworkPolicy   string            `json:"networkPolicy,omitempty"`
+	NetworkLog      string            `json:"networkLog,omitempty"`
 	Shares          []Share           `json:"shares,omitempty"`
 	Network         *string           `json:"network,omitempty"`
 	CPUCount        *int              `json:"cpuCount,omitempty"`

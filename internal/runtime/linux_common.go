@@ -23,6 +23,7 @@ import (
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/hypervisor"
 	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/netpolicy"
 	"rodent.software/paca/internal/protocol"
 	"rodent.software/paca/internal/run"
 )
@@ -55,6 +56,9 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	}
 	if options.Network != "none" && options.Network != "nat" {
 		return 0, fmt.Errorf("network must be none or nat")
+	}
+	if len(options.Policies) > 0 && options.Network != "nat" {
+		return 0, errors.New("--policy requires --network nat; --network none has no network")
 	}
 	if err := validatePublish(options.Publish); err != nil {
 		return 0, err
@@ -99,12 +103,20 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return 0, err
 	}
+	var policy *netpolicy.Policy
 	cleanup := true
 	defer func() {
 		if cleanup && !options.Keep {
+			if policy != nil {
+				preserveNetworkLog(homeDir, runDir, name, options.Log)
+			}
 			_ = os.RemoveAll(runDir)
 		}
 	}()
+	policy, err = preparePolicy(options.Policies, options.Network, runDir)
+	if err != nil {
+		return 0, err
+	}
 
 	rootfs := img.RootfsPath()
 	readOnly := true
@@ -126,6 +138,7 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	network := options.Network
 	state := run.NewState(name, img.Name, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
+	applyPolicyState(&state, policy, runDir)
 	state.CPUCount = &options.CPUCount
 	state.MemoryMiB = &options.MemoryMiB
 	state.Shares = []run.Share{{HostPath: rootfs, Tag: "paca-root", MountPoint: "/", ReadOnly: readOnly}}
@@ -175,7 +188,7 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	defer func() { _ = machine.Stop(context.Background()) }()
 	var net *linuxNetwork
 	if network == "nat" {
-		net, err = startLinuxNetwork(ctx, machine, options.Log)
+		net, err = startLinuxNetwork(ctx, machine, name, runDir, policy, options.Log)
 		if err != nil {
 			return 0, err
 		}

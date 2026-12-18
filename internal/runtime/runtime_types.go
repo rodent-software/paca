@@ -14,6 +14,7 @@ import (
 type CreateOptions struct {
 	Name        string
 	Network     string
+	Policies    []string
 	BootTimeout time.Duration
 	MemoryMiB   int
 	CPUCount    int

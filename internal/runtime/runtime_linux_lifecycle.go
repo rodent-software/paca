@@ -17,6 +17,7 @@ import (
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/hypervisor"
 	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/netpolicy"
 	"rodent.software/paca/internal/run"
 )
 
@@ -27,6 +28,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	if options.Network != "none" && options.Network != "nat" {
 		return run.State{}, fmt.Errorf("network must be none or nat")
+	}
+	if len(options.Policies) > 0 && options.Network != "nat" {
+		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
 	}
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err
@@ -77,6 +81,11 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
+	var policy *netpolicy.Policy
+	policy, err = preparePolicy(options.Policies, options.Network, runDir)
+	if err != nil {
+		return run.State{}, err
+	}
 	rootfs := img.RootfsPath()
 	readOnly := true
 	scratch := ""
@@ -106,6 +115,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	state := run.NewState(name, imageName, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
+	applyPolicyState(&state, policy, runDir)
 	state.CPUCount = &options.CPUCount
 	state.MemoryMiB = &options.MemoryMiB
 	state.KernelPath = kernel
@@ -159,6 +169,10 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		network = "nat"
 	}
 	img, err := image.Load(runDir)
+	if err != nil {
+		return err
+	}
+	policy, err := loadRunPolicy(runDir, state)
 	if err != nil {
 		return err
 	}
@@ -225,7 +239,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	}
 	var guestNet *linuxNetwork
 	if network == "nat" {
-		guestNet, err = startLinuxNetwork(ctx, machine, nil)
+		guestNet, err = startLinuxNetwork(ctx, machine, state.Name, runDir, policy, nil)
 		if err != nil {
 			_ = machine.Stop(ctx)
 			return err

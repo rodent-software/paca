@@ -15,6 +15,7 @@ import (
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/hypervisor"
 	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/netpolicy"
 	"rodent.software/paca/internal/run"
 )
 
@@ -22,6 +23,9 @@ import (
 // read-only over virtio-fs and the guest builds its writable overlay in tmpfs
 // (memory) or on a per-run ext4 scratch disk (disk), matching the KVM path.
 func createLinux(homeDir, imageName string, options CreateOptions) (run.State, error) {
+	if len(options.Policies) > 0 && options.Network != "nat" {
+		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
+	}
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err
 	}
@@ -70,6 +74,11 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 			_ = os.RemoveAll(runDir)
 		}
 	}()
+	var policy *netpolicy.Policy
+	policy, err = preparePolicy(options.Policies, options.Network, runDir)
+	if err != nil {
+		return run.State{}, err
+	}
 
 	rootfs := img.RootfsPath()
 	readOnly := true
@@ -101,6 +110,7 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 	}
 	state := run.NewState(name, imageName, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
+	applyPolicyState(&state, policy, runDir)
 	state.CPUCount = &options.CPUCount
 	state.MemoryMiB = &options.MemoryMiB
 	state.KernelPath = kernel
@@ -148,6 +158,10 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 	network := "none"
 	if state.UsesNetwork() {
 		network = "nat"
+	}
+	policy, err := loadRunPolicy(runDir, state)
+	if err != nil {
+		return err
 	}
 	cpu := img.Config.CPUCount
 	if state.CPUCount != nil && *state.CPUCount > 0 {
@@ -243,7 +257,7 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 		return err
 	}
 	if network == "nat" {
-		guestNet, err := startLinuxNetwork(ctx, machine, nil)
+		guestNet, err := startLinuxNetwork(ctx, machine, state.Name, runDir, policy, nil)
 		if err != nil {
 			return err
 		}

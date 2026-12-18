@@ -34,6 +34,8 @@ func sessionCommand(command string, args []string) {
 		err = gcCommand(args)
 	case "ip":
 		err = ipCommand(args)
+	case "network":
+		err = networkCommand(args)
 	case "capabilities":
 		err = capabilitiesCommand(args)
 	case "__vmhost":
@@ -216,6 +218,12 @@ func parseCreateArgs(args []string, defaultBoot int, extra createFlagHandler) (c
 				return state, err
 			}
 			state.Options.Network = value
+		case arg == "--policy" || strings.HasPrefix(arg, "--policy="):
+			value, err := optionValue(args, &i, "--policy")
+			if err != nil {
+				return state, err
+			}
+			state.Options.Policies = append(state.Options.Policies, value)
 		case arg == "--boot-timeout" || strings.HasPrefix(arg, "--boot-timeout="):
 			value, err := optionIntValue(args, &i, "--boot-timeout")
 			if err != nil {

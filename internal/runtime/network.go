@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sync"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
@@ -11,6 +12,8 @@ import (
 	log "github.com/sirupsen/logrus"
 
 	"rodent.software/paca/internal/hypervisor"
+	"rodent.software/paca/internal/netgw"
+	"rodent.software/paca/internal/netpolicy"
 )
 
 const (
@@ -31,41 +34,75 @@ type linuxNetwork struct {
 	listener net.Listener
 	cancel   context.CancelFunc
 	network  *virtualnetwork.VirtualNetwork
+	gw       *netgw.Gateway
 	wg       sync.WaitGroup
 }
 
-func startLinuxNetwork(ctx context.Context, machine hypervisor.Machine, logf func(string)) (*linuxNetwork, error) {
+func startLinuxNetwork(ctx context.Context, machine hypervisor.Machine, runName, runDir string, policy *netpolicy.Policy, logf func(string)) (*linuxNetwork, error) {
 	// The netstack logs a closed-socket error while AcceptStdio unwinds during
 	// normal shutdown. Paca reports real failures through return values, so
 	// keep the library's error-level chatter out of command output.
 	log.SetLevel(log.PanicLevel)
-	configuration := &types.Configuration{
-		MTU:               1500,
-		Subnet:            guestNetworkMask,
-		GatewayIP:         guestGatewayIP,
-		GatewayMacAddress: guestGatewayMAC,
-		GatewayVirtualIPs: []string{guestHostIP},
-		NAT:               map[string]string{guestHostIP: "127.0.0.1"},
-		DHCPStaticLeases:  map[string]string{guestNetworkIP: guestNetworkMAC},
-		DNSSearchDomains:  nil,
-	}
-	network, err := virtualnetwork.New(configuration)
-	if err != nil {
-		return nil, fmt.Errorf("guest network: %w", err)
-	}
 	acceptor, ok := machine.(hypervisor.GuestNetworkAcceptor)
 	if !ok {
 		return nil, fmt.Errorf("guest network: machine %T cannot accept guest vsock connections", machine)
 	}
+	var (
+		network *virtualnetwork.VirtualNetwork
+		gw      *netgw.Gateway
+		err     error
+	)
+	if policy != nil {
+		gw, err = netgw.New(netgw.Options{
+			Config: netgw.Config{
+				MTU:               1500,
+				Subnet:            guestNetworkMask,
+				GatewayIP:         guestGatewayIP,
+				GatewayMAC:        guestGatewayMAC,
+				GatewayVirtualIPs: []string{guestHostIP},
+				GuestIP:           guestNetworkIP,
+				GuestMAC:          guestNetworkMAC,
+				HostLoopbackIP:    guestHostIP,
+			},
+			Policy:  policy,
+			Run:     runName,
+			LogPath: filepath.Join(runDir, networkLogName),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("guest network policy: %w", err)
+		}
+	} else {
+		configuration := &types.Configuration{
+			MTU:               1500,
+			Subnet:            guestNetworkMask,
+			GatewayIP:         guestGatewayIP,
+			GatewayMacAddress: guestGatewayMAC,
+			GatewayVirtualIPs: []string{guestHostIP},
+			NAT:               map[string]string{guestHostIP: "127.0.0.1"},
+			DHCPStaticLeases:  map[string]string{guestNetworkIP: guestNetworkMAC},
+			DNSSearchDomains:  nil,
+		}
+		network, err = virtualnetwork.New(configuration)
+		if err != nil {
+			return nil, fmt.Errorf("guest network: %w", err)
+		}
+	}
 	listener, err := acceptor.ListenGuest(ctx, guestNetworkPort)
 	if err != nil {
+		if gw != nil {
+			_ = gw.Close()
+		}
 		return nil, fmt.Errorf("guest network listener: %w", err)
 	}
 	if logf != nil {
-		logf(fmt.Sprintf("guest network %s via %s", guestNetworkIP, listener.Addr().String()))
+		if policy != nil {
+			logf(fmt.Sprintf("guest network %s via %s (policy %s)", guestNetworkIP, listener.Addr().String(), policy.Digest))
+		} else {
+			logf(fmt.Sprintf("guest network %s via %s", guestNetworkIP, listener.Addr().String()))
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	n := &linuxNetwork{listener: listener, cancel: cancel, network: network}
+	n := &linuxNetwork{listener: listener, cancel: cancel, network: network, gw: gw}
 	n.wg.Add(1)
 	go func() {
 		defer n.wg.Done()
@@ -92,7 +129,11 @@ func (n *linuxNetwork) accept(ctx context.Context) {
 				case <-done:
 				}
 			}()
-			_ = n.network.AcceptStdio(ctx, conn)
+			if n.gw != nil {
+				_ = n.gw.Accept(ctx, conn)
+			} else {
+				_ = n.network.AcceptStdio(ctx, conn)
+			}
 			close(done)
 		}()
 	}
@@ -105,5 +146,8 @@ func (n *linuxNetwork) Close() error {
 	n.cancel()
 	_ = n.listener.Close()
 	n.wg.Wait()
+	if n.gw != nil {
+		_ = n.gw.Close()
+	}
 	return nil
 }
