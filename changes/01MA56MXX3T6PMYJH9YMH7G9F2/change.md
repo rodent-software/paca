@@ -1,11 +1,15 @@
 ---
 title: "netpolicy: enforce policy on macOS VZ guests"
-state: open
+state: merged
 author: keenan
 base: main
 head: 0aa1107b31ab2762fdde83aa08dfd2322146c7f8
 head_ref: network-policy-macos
 created: 2026-12-18T18:29:22Z
+merged_base: 5d31a50a7f8e9a077a37badb919ae1ac96040168
+merged_head: 781145719a56c69cf145ed3d078e384b43d5152a
+merged_by: keenan
+merged_at: 2026-12-18T20:40:50Z
 ---
 Stacked on #204 (`network-policy-windows`). Completes the macOS VZ side of #203
 for macOS guests with the same L3/L4 policy model.
