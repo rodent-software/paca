@@ -16,7 +16,7 @@ Adds host-enforced egress network policy and a per-run audit proxy for Paca.
 - `internal/netpolicy`: versioned YAML/JSON policy model with `default`,
   `domain`, `ip` (literal or CIDR), `host_loopback`, `ports` and `protocols`;
   explicit deny wins; monotonic layering so an admin default-deny/image cannot
-  be widened; built-in `locked-down`, `balanced` and `open` presets; snapshot
+  be widened; built-in `closed` and `open` presets; snapshot
   save/load with a canonical SHA-256 digest.
 - `internal/netgw`: host-side gVisor netstack gateway with a policy-aware DNS
   interceptor, TCP/UDP forwarders, per-run DNS answer attribution, host-loopback
