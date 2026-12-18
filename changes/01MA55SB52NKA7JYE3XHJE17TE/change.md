@@ -3,7 +3,7 @@ title: "netpolicy: enforce policy on Windows HCS cells"
 state: open
 author: keenan
 base: network-policy
-head: 9cff849732b4c04af4c11605c3c91048c5531e1b
+head: 64c5d6fd4a533f91cadd04d9c1dc0fa7d81df536
 head_ref: network-policy-windows
 created: 2026-12-18T18:14:19Z
 ---
