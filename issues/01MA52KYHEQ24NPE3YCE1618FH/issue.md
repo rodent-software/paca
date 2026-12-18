@@ -1,6 +1,6 @@
 ---
 title: "sandbox: host-side MCP gateway with per-sandbox tool scoping"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T17:18:56Z
 labels:
