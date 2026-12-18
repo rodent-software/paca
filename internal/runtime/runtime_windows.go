@@ -85,6 +85,9 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		if len(shares) > 0 {
 			return 0, errors.New("--snapshot cannot be combined with --share")
 		}
+		if len(options.Secrets) > 0 {
+			return 0, errors.New("--snapshot cannot be combined with --secret")
+		}
 	}
 	if err := validateWindowsVTPMOptions(options.VTPM, options.Snapshot, "", false); err != nil {
 		return 0, err
@@ -151,6 +154,17 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if err != nil {
 		return 0, err
 	}
+	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "windows")
+	if err != nil {
+		return 0, err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "windows")
+	if err != nil {
+		return 0, err
+	}
+	defer cleanupSecretStaging(runDir)
+	secretShares := secretShareList(secretMounts)
+	combinedShares := append(append([]run.Share(nil), shares...), secretShares...)
 
 	disk := filepath.Join(runDir, "disk.vhdx")
 	diskParent := img.DiskPath()
@@ -200,6 +214,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	state.Network = &network
 	applyPolicyState(&state, policy, runDir)
 	state.Shares = shares
+	state.Secrets = secretSpecs
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
@@ -248,7 +263,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		CPUCount:    cpu,
 		MemoryBytes: uint64(memoryMiB) << 20,
 		Network:     network,
-		Shares:      windowsHypervisorShares(shares),
+		Shares:      windowsHypervisorShares(combinedShares),
 		HCS:         hcsConfig,
 	}
 	machine, err := hcs.NewMachine(spec)
@@ -285,9 +300,17 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 			}
 			options.Log(fmt.Sprintf("share %s%s %s -> %s", share.Tag, mode, share.HostPath, share.MountPoint))
 		}
-		if err := configureWindowsGuestShares(machine, state.AgentPort, shares, options.BootTimeout); err != nil {
+	}
+	for _, spec := range secretSpecs {
+		options.Log(fmt.Sprintf("secret %s -> %s (read-only)", spec.ID, spec.Target))
+	}
+	if len(combinedShares) > 0 {
+		if err := configureWindowsGuestShares(machine, state.AgentPort, combinedShares, options.BootTimeout); err != nil {
 			return 0, err
 		}
+	}
+	if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
+		return 0, err
 	}
 
 	conn, err := machine.AgentConn(ctx, state.AgentPort, options.BootTimeout)
@@ -457,6 +480,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err := validateWindowsVTPMOptions(options.VTPM, options.Snapshot, options.SnapshotDiskPath, options.Pool); err != nil {
 		return run.State{}, err
 	}
+	if len(options.Secrets) > 0 && (options.Pool || options.PoolSlot != "" || options.Snapshot != "" || options.SnapshotDiskPath != "") {
+		return run.State{}, errors.New("--secret cannot be combined with --pool or snapshots")
+	}
 	if options.Snapshot != "" {
 		if options.SnapshotDiskPath != "" || options.SnapshotStatePath != "" || len(options.SnapshotDisks) > 0 {
 			return run.State{}, errors.New("named snapshot and cache snapshot restore cannot be combined")
@@ -548,6 +574,10 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err != nil {
 		return run.State{}, err
 	}
+	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "windows")
+	if err != nil {
+		return run.State{}, err
+	}
 	disk := filepath.Join(runDir, "disk.vhdx")
 	diskParent := img.DiskPath()
 	if snapshotRecord != nil {
@@ -606,6 +636,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	state.Network = &network
 	applyPolicyState(&state, policy, runDir)
 	state.Shares = shares
+	state.Secrets = secretSpecs
 	state.Publish = options.Publish
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memoryMiB
@@ -789,6 +820,18 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 	if err != nil {
 		return err
 	}
+	homeDir := filepath.Dir(filepath.Dir(runDir))
+	secretSpecs, err := normalizeSecretSpecs(state.Secrets, "windows")
+	if err != nil {
+		return err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "windows")
+	if err != nil {
+		return err
+	}
+	defer cleanupSecretStaging(runDir)
+	secretShares := secretShareList(secretMounts)
+	combinedShares := append(append([]run.Share(nil), shares...), secretShares...)
 
 	restoreStatePath := ""
 	if state.Snapshot != "" || state.SnapshotStatePath != "" {
@@ -797,6 +840,9 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 		}
 		if len(shares) > 0 {
 			return errors.New("snapshot runs cannot have shares")
+		}
+		if len(secretMounts) > 0 {
+			return errors.New("snapshot runs cannot have secrets")
 		}
 		restoreStatePath = state.SnapshotStatePath
 		if restoreStatePath == "" && state.Snapshot != "" {
@@ -836,7 +882,7 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 		CPUCount:    cpu,
 		MemoryBytes: uint64(memoryMiB) << 20,
 		Network:     network,
-		Shares:      windowsHypervisorShares(shares),
+		Shares:      windowsHypervisorShares(combinedShares),
 		HCS:         hcsConfig,
 	}
 	machine, err := hcs.NewMachine(spec)
@@ -917,10 +963,13 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 			return err
 		}
 	}
-	if len(shares) > 0 {
-		if err := configureWindowsGuestShares(machine, state.AgentPort, shares, bootTimeout); err != nil {
+	if len(combinedShares) > 0 {
+		if err := configureWindowsGuestShares(machine, state.AgentPort, combinedShares, bootTimeout); err != nil {
 			return err
 		}
+	}
+	if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
+		return err
 	}
 	forwards, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, func(message string) {
 		fmt.Fprintln(os.Stderr, message)
@@ -1163,6 +1212,7 @@ func Stop(homeDir, name string, force bool) error {
 		return err
 	}
 	if state.IsAlive() {
+		cleanupGuestSecretTargets(homeDir, name, state)
 		stopped := false
 		if state.IsReady() {
 			client, dialErr := control.Dial(state.ControlPath(), 5*time.Second)
@@ -1188,14 +1238,20 @@ func Stop(homeDir, name string, force bool) error {
 	for time.Now().Before(deadline) {
 		latest, err := Find(homeDir, name)
 		if err != nil && errors.Is(err, os.ErrNotExist) {
+			cleanupSecretStaging(state.RunDirectory)
+			cleanupSecretRootfsPaths(state)
 			return deleteWindowsRunEndpoint(state.EndpointID, state.NetworkID)
 		}
 		if err == nil && !latest.IsAlive() {
+			cleanupSecretStaging(latest.RunDirectory)
+			cleanupSecretRootfsPaths(latest)
 			return deleteWindowsRunEndpoint(state.EndpointID, state.NetworkID)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	if force {
+		cleanupSecretStaging(state.RunDirectory)
+		cleanupSecretRootfsPaths(state)
 		return deleteWindowsRunEndpoint(state.EndpointID, state.NetworkID)
 	}
 	return fmt.Errorf("run %q did not stop", name)
@@ -1317,12 +1373,16 @@ func GC(homeDir string, dryRun bool) error {
 				return err
 			}
 		}
+		cleanupSecretStaging(state.RunDirectory)
 		if err := os.RemoveAll(state.RunDirectory); err != nil {
 			return err
 		}
 		fmt.Printf("removed %s\n", state.Name)
 	}
 	if !dryRun {
+		if err := cleanupStaleSecretStaging(homeDir, states, dryRun); err != nil {
+			return fmt.Errorf("cleanup secret staging: %w", err)
+		}
 		if err := hcn.CleanupOrphanNATEndpoints(homeDir, activeEndpoints); err != nil {
 			return fmt.Errorf("cleanup NAT endpoints: %w", err)
 		}

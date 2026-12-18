@@ -11,7 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"rodent.software/paca/internal/run"
 	"rodent.software/paca/internal/runtime"
+	"rodent.software/paca/internal/secretstore"
 )
 
 func runCommand(args []string) error {
@@ -126,6 +128,21 @@ func runCommand(args []string) error {
 			options.Policies = append(options.Policies, args[i])
 		case strings.HasPrefix(args[i], "--policy="):
 			options.Policies = append(options.Policies, strings.TrimPrefix(args[i], "--policy="))
+		case args[i] == "--secret":
+			if err := runNextValue(args, &i, "--secret"); err != nil {
+				return err
+			}
+			spec, err := parseRuntimeSecret(args[i])
+			if err != nil {
+				return err
+			}
+			options.Secrets = append(options.Secrets, spec)
+		case strings.HasPrefix(args[i], "--secret="):
+			spec, err := parseRuntimeSecret(strings.TrimPrefix(args[i], "--secret="))
+			if err != nil {
+				return err
+			}
+			options.Secrets = append(options.Secrets, spec)
 		case args[i] == "--share":
 			if err := runNextValue(args, &i, "--share"); err != nil {
 				return err
@@ -241,4 +258,12 @@ func runNextValue(args []string, index *int, name string) error {
 	}
 	*index++
 	return nil
+}
+
+func parseRuntimeSecret(value string) (run.SecretSpec, error) {
+	id, source, target, err := secretstore.ParseMountSpec(value)
+	if err != nil {
+		return run.SecretSpec{}, err
+	}
+	return run.SecretSpec{ID: id, Source: source, Target: target}, nil
 }

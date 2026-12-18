@@ -85,6 +85,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 	stepCache := cache.StepCache{Store: index, Snapshots: snapshotter}
 
+	secretSpecs, err := buildSecretSpecs(plan, secretSources)
+	if err != nil {
+		return err
+	}
 	runName := ""
 	parent := baseManifest.Digest
 	dirty := false
@@ -103,6 +107,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			CPUCount:   plan.File.Resources.CPU,
 			MemoryMiB:  memory,
 			Shares:     cacheShares,
+			Secrets:    secretSpecs,
 		}); err != nil {
 			return err
 		}

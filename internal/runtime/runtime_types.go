@@ -19,6 +19,7 @@ type CreateOptions struct {
 	MemoryMiB   int
 	CPUCount    int
 	Shares      []run.Share
+	Secrets     []run.SecretSpec
 	Publish     []string
 	// VTPM is only accepted by the Windows HCS runtime.
 	VTPM bool

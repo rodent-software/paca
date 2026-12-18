@@ -46,13 +46,10 @@ const linuxHCSSharePort = 50001
 // emitted in sorted path order with --no-recursion so the same rootfs content
 // produces the same tar stream regardless of directory iteration order (for
 // example after a cache snapshot is restored into a fresh guest tmpfs).
-func linuxHCSCommitCommand(shares []run.Share) string {
+func linuxHCSCommitCommand(shares []run.Share, secrets ...run.SecretSpec) string {
 	excluded := []string{"./proc", "./sys", "./dev", "./run"}
-	for _, share := range shares {
-		if share.Tag == "paca-root" || share.MountPoint == "" {
-			continue
-		}
-		clean := strings.TrimPrefix(path.Clean(share.MountPoint), "/")
+	for _, value := range commitExcludePaths(shares, secrets) {
+		clean := strings.TrimPrefix(path.Clean(value), "/")
 		if clean != "" && clean != "." {
 			excluded = append(excluded, "./"+clean)
 		}
@@ -609,11 +606,22 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if err != nil {
 		return 0, err
 	}
+	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "linux")
+	if err != nil {
+		return 0, err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "linux")
+	if err != nil {
+		return 0, err
+	}
+	defer cleanupSecretStaging(runDir)
+	secretShares := secretShareList(secretMounts)
+	extraShares := append(append([]run.Share(nil), shares...), secretShares...)
 	transport, layers, err := prepareLinuxHCSTransport(img, runDir)
 	if err != nil {
 		return 0, err
 	}
-	if err := writeLinuxHCSShareSpec(transport, shares); err != nil {
+	if err := writeLinuxHCSShareSpec(transport, extraShares); err != nil {
 		return 0, err
 	}
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
@@ -666,6 +674,7 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
 	state.Shares = append([]run.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}}, shares...)
+	state.Secrets = secretSpecs
 	state.ScratchDisk = scratchDisk
 	state.Publish = options.Publish
 	if endpoint != nil {
@@ -686,7 +695,9 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if err := state.Save(); err != nil {
 		return 0, err
 	}
-	machine, err := newLinuxHCSMachine(runDir, state, img, transport, layers, assets.KernelPath, assets.InitramfsPath, policy)
+	machineState := state
+	machineState.Shares = append(append([]run.Share(nil), state.Shares...), secretShares...)
+	machine, err := newLinuxHCSMachine(runDir, machineState, img, transport, layers, assets.KernelPath, assets.InitramfsPath, policy)
 	if err != nil {
 		return 0, err
 	}
@@ -716,6 +727,9 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 		return 0, fmt.Errorf("guest agent handshake: %w", err)
 	}
 	defer client.Close()
+	if err := installSecretTargets(ctx, machine, image.LinuxAgentPort, secretMounts); err != nil {
+		return 0, err
+	}
 	forwards, err := startAgentForwards(ctx, machine, image.LinuxAgentPort, options.Publish, options.Log)
 	if err != nil {
 		return 0, err
@@ -748,6 +762,9 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	network, shares, err := validateLinuxWindowsCreateOptions(options)
 	if err != nil {
 		return run.State{}, err
+	}
+	if len(options.Secrets) > 0 && (options.Pool || options.PoolSlot != "" || options.Snapshot != "" || options.SnapshotDiskPath != "") {
+		return run.State{}, errors.New("--secret cannot be combined with --pool or snapshots")
 	}
 	if options.Pool && options.PoolSlot == "" && network != "none" {
 		return run.State{}, errors.New("--pool is only supported with --network none on Linux guests")
@@ -808,11 +825,17 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	if err != nil {
 		return run.State{}, err
 	}
+	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "linux")
+	if err != nil {
+		return run.State{}, err
+	}
+	secretShares := secretShareList(planSecretMounts(runDir, secretSpecs, "linux"))
+	extraShares := append(append([]run.Share(nil), shares...), secretShares...)
 	transport, _, err := prepareLinuxHCSTransport(img, runDir)
 	if err != nil {
 		return run.State{}, err
 	}
-	if err := writeLinuxHCSShareSpec(transport, shares); err != nil {
+	if err := writeLinuxHCSShareSpec(transport, extraShares); err != nil {
 		return run.State{}, err
 	}
 	if err := copyWindowsImageMetadata(img.Dir, runDir); err != nil {
@@ -861,6 +884,7 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
 	state.Shares = append([]run.Share{{HostPath: transport, Tag: "paca-root", ReadOnly: true}}, shares...)
+	state.Secrets = secretSpecs
 	state.ScratchDisk = scratchDisk
 	state.Publish = options.Publish
 	if options.PoolSlot != "" {
@@ -976,7 +1000,24 @@ func daemonLinuxWindows(runDir string, bootTimeout time.Duration, parentPID int3
 	transport := filepath.Join(runDir, "transport")
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
-	machine, err := newLinuxHCSMachine(runDir, state, img, transport, layers, assets.KernelPath, assets.InitramfsPath, policy)
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, state.Secrets, "linux")
+	if err != nil {
+		return err
+	}
+	defer cleanupSecretStaging(runDir)
+	secretShares := secretShareList(secretMounts)
+	var ordinaryShares []run.Share
+	for _, share := range state.Shares {
+		if share.Tag != "paca-root" {
+			ordinaryShares = append(ordinaryShares, share)
+		}
+	}
+	if err := writeLinuxHCSShareSpec(transport, append(ordinaryShares, secretShares...)); err != nil {
+		return err
+	}
+	machineState := state
+	machineState.Shares = append(append([]run.Share(nil), state.Shares...), secretShares...)
+	machine, err := newLinuxHCSMachine(runDir, machineState, img, transport, layers, assets.KernelPath, assets.InitramfsPath, policy)
 	if err != nil {
 		return err
 	}
@@ -1041,6 +1082,9 @@ func daemonLinuxWindows(runDir string, bootTimeout time.Duration, parentPID int3
 		defer guestNet.Close()
 	}
 	if err := waitWindowsAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
+		return err
+	}
+	if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
 		return err
 	}
 	forwards, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, func(message string) {
@@ -1331,7 +1375,7 @@ func exportLinuxRootfsTar(homeDir, runName string, state run.State, destination 
 	}
 	var stderr strings.Builder
 	status, execErr := Exec(homeDir, runName, ExecOptions{
-		Command: []string{"/bin/sh", "-c", linuxHCSCommitCommand(state.Shares)},
+		Command: []string{"/bin/sh", "-c", linuxHCSCommitCommand(state.Shares, state.Secrets...)},
 		Cwd:     "/",
 		User:    "root",
 		Timeout: time.Hour,

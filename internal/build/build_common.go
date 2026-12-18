@@ -14,6 +14,7 @@ import (
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/run"
 	"rodent.software/paca/internal/runtime"
 	"rodent.software/paca/pacafile"
 )
@@ -113,45 +114,35 @@ func execInBuild(homeDir, runName string, command []string, timeout time.Duratio
 	return nil
 }
 
+// buildSecretSpecs turns the Pacafile secret declarations into runtime secret
+// mounts. Values are resolved by the runtime only on the host.
+func buildSecretSpecs(plan pacafile.Plan, secretSources map[string]string) ([]run.SecretSpec, error) {
+	specs := make([]run.SecretSpec, 0, len(plan.File.Build.Secrets))
+	for _, secret := range plan.File.Build.Secrets {
+		source, ok := secretSources[secret.ID]
+		if !ok || strings.TrimSpace(source) == "" {
+			return nil, fmt.Errorf("secret %q has no --secret source", secret.ID)
+		}
+		if strings.TrimSpace(secret.Target) == "" {
+			return nil, fmt.Errorf("secret %q has no target", secret.ID)
+		}
+		specs = append(specs, run.SecretSpec{ID: secret.ID, Source: source, Target: secret.Target})
+	}
+	return specs, nil
+}
+
+// stageSecrets is kept for the build step loop; secret values are mounted
+// read-only when the build run starts, not copied into the guest filesystem.
 func stageSecrets(homeDir, runName string, ids []string, targets, sources map[string]string, log io.Writer) (func() error, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var mounted []string
-	var temporary []string
-	cleanup := func() error {
-		var firstErr error
-		for _, target := range mounted {
-			if err := execInBuild(homeDir, runName, []string{"/bin/rm", "-f", target}, 30*time.Second, log); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		for _, path := range temporary {
-			_ = os.Remove(path)
-		}
-		return firstErr
-	}
 	for _, id := range ids {
-		target, ok := targets[id]
-		if !ok {
-			_ = cleanup()
+		if _, ok := targets[id]; !ok {
 			return nil, fmt.Errorf("unknown secret %q", id)
 		}
-		path, temporaryPath, err := secretSource(sources[id])
-		if err != nil {
-			_ = cleanup()
-			return nil, err
+		if _, ok := sources[id]; !ok {
+			return nil, fmt.Errorf("secret %q has no --secret source", id)
 		}
-		if temporaryPath != "" {
-			temporary = append(temporary, temporaryPath)
-		}
-		if err := runtime.Copy(homeDir, path, runName+":"+target, 0); err != nil {
-			_ = cleanup()
-			return nil, fmt.Errorf("copy %s: %w", id, err)
-		}
-		mounted = append(mounted, target)
 	}
-	return cleanup, nil
+	return nil, nil
 }
 
 func secretSource(spec string) (path, temporary string, err error) {

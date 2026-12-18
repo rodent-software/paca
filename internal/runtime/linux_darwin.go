@@ -26,6 +26,9 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 	if len(options.Policies) > 0 && options.Network != "nat" {
 		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
 	}
+	if len(options.Secrets) > 0 && (options.Pool || options.Snapshot != "") {
+		return run.State{}, errors.New("--secret cannot be combined with --pool or --snapshot")
+	}
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err
 	}
@@ -79,6 +82,10 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 	if err != nil {
 		return run.State{}, err
 	}
+	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "linux")
+	if err != nil {
+		return run.State{}, err
+	}
 
 	rootfs := img.RootfsPath()
 	readOnly := true
@@ -116,6 +123,7 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 	state.KernelPath = kernel
 	state.InitramfsPath = initramfs
 	state.Shares = []run.Share{{HostPath: rootfs, Tag: "paca-root", MountPoint: "/", ReadOnly: readOnly}}
+	state.Secrets = secretSpecs
 	state.ScratchDisk = scratch
 	state.Publish = options.Publish
 	for _, share := range options.Shares {
@@ -194,9 +202,18 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 			return err
 		}
 	}
-	shares := make([]hypervisor.Share, 0, len(state.Shares))
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, state.Secrets, "linux")
+	if err != nil {
+		return err
+	}
+	defer cleanupSecretStaging(runDir)
+	secretShares := secretShareList(secretMounts)
+	shares := make([]hypervisor.Share, 0, len(state.Shares)+len(secretShares))
 	for _, share := range state.Shares {
 		shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: share.ReadOnly})
+	}
+	for _, share := range secretShares {
+		shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: true})
 	}
 	rootfsOverlay := true
 	for _, share := range state.Shares {
@@ -268,7 +285,11 @@ func daemonLinux(runDir string, state run.State, img image.Image, bootTimeout ti
 	if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 		return err
 	}
-	if err := mountLinuxShares(ctx, machine, state.AgentPort, state.Shares, linuxShareTransport()); err != nil {
+	allShares := append(append([]run.Share(nil), state.Shares...), secretShares...)
+	if err := mountLinuxShares(ctx, machine, state.AgentPort, allShares, linuxShareTransport()); err != nil {
+		return err
+	}
+	if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
 		return err
 	}
 	forwarders, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, nil)

@@ -20,6 +20,7 @@ import (
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/run"
 	pacaRuntime "rodent.software/paca/internal/runtime"
 	"rodent.software/paca/pacafile"
 )
@@ -84,6 +85,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	secretTargets := map[string]string{}
 	for _, secret := range plan.File.Build.Secrets {
 		secretTargets[secret.ID] = secret.Target
+	}
+	secretSpecs, err := buildSecretSpecs(plan, secretSources)
+	if err != nil {
+		return err
 	}
 	cacheTargets := map[string]string{}
 	for _, item := range plan.File.Build.Caches {
@@ -157,6 +162,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		plan:          plan,
 		secretTargets: secretTargets,
 		secretSources: secretSources,
+		secretSpecs:   secretSpecs,
 		cacheTargets:  cacheTargets,
 		log:           log,
 		cpu:           cpu,
@@ -350,6 +356,7 @@ type windowsBuild struct {
 	plan           pacafile.Plan
 	secretTargets  map[string]string
 	secretSources  map[string]string
+	secretSpecs    []run.SecretSpec
 	cacheTargets   map[string]string
 	log            io.Writer
 	cpu            int
@@ -427,45 +434,16 @@ func (b *windowsBuild) syncCachesOut(step pacafile.Step) error {
 }
 
 func stageWindowsSecrets(homeDir, runName string, ids []string, targets, sources map[string]string, log io.Writer) (func() error, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var mounted []string
-	var temporary []string
-	cleanup := func() error {
-		var firstErr error
-		for _, target := range mounted {
-			if err := removeWindowsGuestPath(homeDir, runName, target); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		for _, path := range temporary {
-			_ = os.Remove(path)
-		}
-		return firstErr
-	}
 	for _, id := range ids {
-		target, ok := targets[id]
-		if !ok {
-			_ = cleanup()
+		if _, ok := targets[id]; !ok {
 			return nil, fmt.Errorf("unknown secret %q", id)
 		}
-		path, temporaryPath, err := secretSource(sources[id])
-		if err != nil {
-			_ = cleanup()
-			return nil, err
+		if _, ok := sources[id]; !ok {
+			return nil, fmt.Errorf("secret %q has no --secret source", id)
 		}
-		if temporaryPath != "" {
-			temporary = append(temporary, temporaryPath)
-		}
-		if err := pacaRuntime.Copy(homeDir, path, runName+":"+target, 0); err != nil {
-			_ = cleanup()
-			return nil, fmt.Errorf("copy %s: %w", id, err)
-		}
-		mounted = append(mounted, target)
 	}
 	_ = log
-	return cleanup, nil
+	return nil, nil
 }
 
 func removeWindowsGuestPath(homeDir, runName, target string) error {

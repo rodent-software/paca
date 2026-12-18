@@ -117,6 +117,16 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	if err != nil {
 		return 0, err
 	}
+	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "linux")
+	if err != nil {
+		return 0, err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "linux")
+	if err != nil {
+		return 0, err
+	}
+	defer cleanupSecretStaging(runDir)
+	secretShares := secretShareList(secretMounts)
 
 	rootfs := img.RootfsPath()
 	readOnly := true
@@ -142,6 +152,7 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	state.CPUCount = &options.CPUCount
 	state.MemoryMiB = &options.MemoryMiB
 	state.Shares = []run.Share{{HostPath: rootfs, Tag: "paca-root", MountPoint: "/", ReadOnly: readOnly}}
+	state.Secrets = secretSpecs
 	state.ScratchDisk = scratch
 	state.Publish = options.Publish
 	if err := state.Save(); err != nil {
@@ -160,11 +171,15 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	state.InitramfsPath = initramfs
 	_ = state.Save()
 
+	machineShares := []hypervisor.Share{{HostPath: rootfs, Tag: "paca-root", ReadOnly: readOnly}}
+	for _, share := range secretShares {
+		machineShares = append(machineShares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: true})
+	}
 	machine, err := newLinuxMachine(homeDir, hypervisor.Spec{
 		Directory:   runDir,
 		CPUCount:    options.CPUCount,
 		MemoryBytes: uint64(options.MemoryMiB) << 20,
-		Shares:      []hypervisor.Share{{HostPath: rootfs, Tag: "paca-root", ReadOnly: readOnly}},
+		Shares:      machineShares,
 		SerialLog:   filepath.Join(runDir, "serial.log"),
 		Linux: &hypervisor.LinuxConfig{
 			KernelPath:      kernel,
@@ -205,6 +220,14 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 		return 0, withSerial(err, runDir)
 	}
 	defer client.Close()
+	if len(secretShares) > 0 {
+		if err := mountLinuxShares(ctx, machine, image.LinuxAgentPort, secretShares, linuxShareTransport()); err != nil {
+			return 0, err
+		}
+		if err := installSecretTargets(ctx, machine, image.LinuxAgentPort, secretMounts); err != nil {
+			return 0, err
+		}
+	}
 	forwarders, err := startAgentForwards(ctx, machine, image.LinuxAgentPort, options.Publish, options.Log)
 	if err != nil {
 		return 0, err

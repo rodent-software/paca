@@ -25,6 +25,14 @@ type Share struct {
 	ReadOnly   bool   `json:"readOnly"`
 }
 
+// SecretSpec declares one read-only secret mount for a run or build. It
+// stores the host source specification and guest target path, never a value.
+type SecretSpec struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Target string `json:"target,omitempty"`
+}
+
 // State is the run.json schema. Fields absent from older state remain zero
 // values.
 type State struct {
@@ -46,6 +54,7 @@ type State struct {
 	NetworkPolicy   string            `json:"networkPolicy,omitempty"`
 	NetworkLog      string            `json:"networkLog,omitempty"`
 	Shares          []Share           `json:"shares,omitempty"`
+	Secrets         []SecretSpec      `json:"secrets,omitempty"`
 	Network         *string           `json:"network,omitempty"`
 	CPUCount        *int              `json:"cpuCount,omitempty"`
 	MemoryMiB       *int              `json:"memoryMiB,omitempty"`

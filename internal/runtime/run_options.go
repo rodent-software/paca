@@ -27,6 +27,7 @@ type RunOptions struct {
 	Network     string   // "none" (default) or "nat"
 	Policies    []string // --policy presets or YAML/JSON policy files
 	Shares      []run.Share
+	Secrets     []run.SecretSpec
 	Publish     []string
 	VTPM        bool   // Windows: boot HCS with a vTPM and Secure Boot
 	Snapshot    string // Windows: restore a saved HCS snapshot by name

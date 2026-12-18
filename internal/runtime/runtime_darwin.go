@@ -75,6 +75,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if len(options.Policies) > 0 && options.Pool && options.PoolSlot == "" {
 		return run.State{}, errors.New("--policy cannot be combined with --pool; warm pool slots do not carry a policy")
 	}
+	if len(options.Secrets) > 0 && (options.Pool || options.PoolSlot != "" || options.Snapshot != "" || options.SnapshotDiskPath != "") {
+		return run.State{}, errors.New("--secret cannot be combined with --pool or snapshots")
+	}
 	if err := image.ValidateGuestPlatform(img.Config, runtime.GOOS, runtime.GOARCH, "vz"); err != nil {
 		return run.State{}, fmt.Errorf("image %s: %w", img.Name, err)
 	}
@@ -128,6 +131,10 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err != nil {
 		return run.State{}, err
 	}
+	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "darwin")
+	if err != nil {
+		return run.State{}, err
+	}
 
 	mac := stableMAC("run:" + name)
 	config := img.Config
@@ -157,6 +164,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		state.MemoryMiB = &options.MemoryMiB
 	}
 	state.Shares = shares
+	state.Secrets = secretSpecs
 	state.Publish = options.Publish
 	if options.PoolSlot != "" {
 		state.PoolSlot = options.PoolSlot
@@ -266,11 +274,21 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if state.MemoryMiB != nil && *state.MemoryMiB > 0 {
 		memory = uint64(*state.MemoryMiB) << 20
 	}
-	shares := make([]hypervisor.Share, 0, len(state.Shares))
+	homeDir := filepath.Dir(filepath.Dir(runDir))
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, state.Secrets, "darwin")
+	if err != nil {
+		return err
+	}
+	defer cleanupSecretStaging(runDir)
+	secretShares := secretShareList(secretMounts)
+	shares := make([]hypervisor.Share, 0, len(state.Shares)+len(secretShares))
 	for _, share := range state.Shares {
 		shares = append(shares, hypervisor.Share{
 			HostPath: share.HostPath, Tag: share.Tag, ReadOnly: share.ReadOnly,
 		})
+	}
+	for _, share := range secretShares {
+		shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: true})
 	}
 	machine, err := vz.NewMachine(hypervisor.Spec{
 		Directory:   runDir,
@@ -388,9 +406,13 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if err != nil {
 		return err
 	}
-	err = mountShares(agent, state.Shares)
+	allShares := append(append([]run.Share(nil), state.Shares...), secretShares...)
+	err = mountShares(agent, allShares)
 	agent.Close()
 	if err != nil {
+		return err
+	}
+	if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
 		return err
 	}
 
@@ -567,6 +589,7 @@ func Stop(homeDir, name string, force bool) error {
 		return err
 	}
 	if state.IsAlive() {
+		cleanupGuestSecretTargets(homeDir, name, state)
 		stopped := false
 		if state.IsReady() {
 			client, dialErr := control.Dial(state.ControlPath(), 5*time.Second)
@@ -607,11 +630,15 @@ func Stop(homeDir, name string, force bool) error {
 			return nil
 		}
 		if err == nil && !latest.IsAlive() {
+			cleanupSecretStaging(latest.RunDirectory)
+			cleanupSecretRootfsPaths(latest)
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	if force {
+		cleanupSecretStaging(state.RunDirectory)
+		cleanupSecretRootfsPaths(state)
 		return nil
 	}
 	return fmt.Errorf("run %q did not stop", name)

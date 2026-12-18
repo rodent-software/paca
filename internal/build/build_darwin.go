@@ -63,6 +63,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		}
 		secretTargets[secret.ID] = secret.Target
 	}
+	secretSpecs, err := buildSecretSpecs(plan, secretSources)
+	if err != nil {
+		return err
+	}
 	var stepCache *macStepCache
 	if useCache {
 		cacheStore, err := cache.NewLocalStore(filepath.Join(homeDir, "cache", "build", "index"))
@@ -111,6 +115,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		CPUCount:  plan.File.Resources.CPU,
 		MemoryMiB: memory,
 		Shares:    cacheShares,
+		Secrets:   secretSpecs,
 	}); err != nil {
 		return err
 	}

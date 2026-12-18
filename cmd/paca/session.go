@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"rodent.software/paca/internal/run"
 	"rodent.software/paca/internal/runtime"
+	"rodent.software/paca/internal/secretstore"
 )
 
 func sessionCommand(command string, args []string) {
@@ -242,6 +244,16 @@ func parseCreateArgs(args []string, defaultBoot int, extra createFlagHandler) (c
 				return state, err
 			}
 			state.Options.CPUCount = value
+		case arg == "--secret" || strings.HasPrefix(arg, "--secret="):
+			value, err := optionValue(args, &i, "--secret")
+			if err != nil {
+				return state, err
+			}
+			id, source, target, err := secretstore.ParseMountSpec(value)
+			if err != nil {
+				return state, err
+			}
+			state.Options.Secrets = append(state.Options.Secrets, run.SecretSpec{ID: id, Source: source, Target: target})
 		case arg == "--share" || strings.HasPrefix(arg, "--share="):
 			value, err := optionValue(args, &i, "--share")
 			if err != nil {
@@ -339,6 +351,9 @@ func finishCreate(state createParseState) error {
 			mode = " (read-only)"
 		}
 		fmt.Printf("share   %s%s %s -> %s\n", share.Tag, mode, share.HostPath, share.MountPoint)
+	}
+	for _, secret := range created.Secrets {
+		fmt.Printf("secret  %s -> %s (read-only)\n", secret.ID, secret.Target)
 	}
 	fmt.Printf("exec    paca exec %s -- <command>\n", created.Name)
 	return nil

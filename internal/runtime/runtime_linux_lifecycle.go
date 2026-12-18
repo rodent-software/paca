@@ -32,6 +32,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if len(options.Policies) > 0 && options.Network != "nat" {
 		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
 	}
+	if len(options.Secrets) > 0 && (options.Pool || options.Snapshot != "") {
+		return run.State{}, errors.New("--secret cannot be combined with --pool or --snapshot")
+	}
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err
 	}
@@ -86,6 +89,10 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err != nil {
 		return run.State{}, err
 	}
+	secretSpecs, err := normalizeSecretSpecs(options.Secrets, "linux")
+	if err != nil {
+		return run.State{}, err
+	}
 	rootfs := img.RootfsPath()
 	readOnly := true
 	scratch := ""
@@ -121,6 +128,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	state.KernelPath = kernel
 	state.InitramfsPath = initramfs
 	state.Shares = []run.Share{{HostPath: rootfs, Tag: "paca-root", MountPoint: "/", ReadOnly: readOnly}}
+	state.Secrets = secretSpecs
 	state.ScratchDisk = scratch
 	state.Publish = options.Publish
 	for _, share := range options.Shares {
@@ -204,9 +212,18 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			return err
 		}
 	}
-	shares := make([]hypervisor.Share, 0, len(state.Shares))
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, state.Secrets, "linux")
+	if err != nil {
+		return err
+	}
+	defer cleanupSecretStaging(runDir)
+	secretShares := secretShareList(secretMounts)
+	shares := make([]hypervisor.Share, 0, len(state.Shares)+len(secretShares))
 	for _, share := range state.Shares {
 		shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: share.ReadOnly})
+	}
+	for _, share := range secretShares {
+		shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: true})
 	}
 	rootfsOverlay := true
 	for _, share := range state.Shares {
@@ -252,7 +269,12 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		_ = machine.Stop(ctx)
 		return err
 	}
-	if err := mountLinuxShares(ctx, machine, state.AgentPort, state.Shares, linuxShareTransport()); err != nil {
+	allShares := append(append([]run.Share(nil), state.Shares...), secretShares...)
+	if err := mountLinuxShares(ctx, machine, state.AgentPort, allShares, linuxShareTransport()); err != nil {
+		_ = machine.Stop(ctx)
+		return err
+	}
+	if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
 		_ = machine.Stop(ctx)
 		return err
 	}
@@ -335,6 +357,7 @@ func Stop(homeDir, name string, force bool) error {
 		return err
 	}
 	if state.IsAlive() {
+		cleanupGuestSecretTargets(homeDir, name, state)
 		client, dialErr := control.Dial(state.ControlPath(), 10*time.Second)
 		if dialErr == nil {
 			stopErr := client.Stop(90 * time.Second)
@@ -353,11 +376,15 @@ func Stop(homeDir, name string, force bool) error {
 	for time.Now().Before(deadline) {
 		latest, err := Find(homeDir, name)
 		if err == nil && !latest.IsAlive() {
+			cleanupSecretStaging(latest.RunDirectory)
+			cleanupSecretRootfsPaths(latest)
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	if force {
+		cleanupSecretStaging(state.RunDirectory)
+		cleanupSecretRootfsPaths(state)
 		return nil
 	}
 	return fmt.Errorf("run %q did not stop", name)

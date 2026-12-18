@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,12 +18,26 @@ import (
 )
 
 // commitRootfsArchive is the guest-side export for a rootfs run whose writes
-// are not visible on the host. The tmpfs mounts and the archive itself are
-// excluded; image.Import puts the tmp mount points back afterwards.
-const commitRootfsArchive = "tar -cf /paca-rootfs.tar" +
-	" --exclude=./proc --exclude=./sys --exclude=./dev" +
-	" --exclude=./run --exclude=./tmp --exclude=./var/tmp" +
-	" --exclude=./paca-rootfs.tar -C / ."
+// are not visible on the host. Runtime directories, non-root mounts, secret
+// mounts and their targets are excluded; image.Import puts the tmp mount
+// points back afterwards.
+func commitRootfsArchive(state run.State) string {
+	excludes := []string{"/proc", "/sys", "/dev", "/run", "/tmp", "/var/tmp", "/paca-rootfs.tar"}
+	excludes = append(excludes, commitExcludePaths(state.Shares, state.Secrets)...)
+	parts := []string{"tar -cf /paca-rootfs.tar"}
+	seen := map[string]bool{}
+	for _, value := range excludes {
+		rel := "./" + strings.TrimPrefix(path.Clean(value), "/")
+		if rel == "./" || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		parts = append(parts, "--exclude="+shellQuote(rel))
+		parts = append(parts, "--exclude="+shellQuote(rel+"/*"))
+	}
+	parts = append(parts, "-C / .")
+	return strings.Join(parts, " ")
+}
 
 // Commit creates a new local image from a rootfs run.
 //
@@ -113,7 +128,7 @@ func exportRootfs(homeDir string, state run.State) (string, func(), error) {
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	var stderr bytes.Buffer
 	status, err := Exec(homeDir, state.Name, ExecOptions{
-		Command: []string{"/bin/sh", "-c", commitRootfsArchive},
+		Command: []string{"/bin/sh", "-c", commitRootfsArchive(state)},
 		Cwd:     "/",
 		User:    "root",
 		Timeout: time.Hour,

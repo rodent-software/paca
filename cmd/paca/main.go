@@ -99,6 +99,10 @@ func main() {
 		if err := snapshotCommand(os.Args[2:]); err != nil {
 			fail(err)
 		}
+	case "secret":
+		if err := secretCommand(os.Args[2:]); err != nil {
+			fail(err)
+		}
 	case "help", "--help", "-h":
 		usage()
 	default:
@@ -134,18 +138,21 @@ Usage:
              [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--policy <preset|file>]... [--user <user>] [--snapshot <name>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]... [--vtpm]
+             [--secret <id>=<source>[,target=<guest-path>]]...
              [--share <host>[:<tag>][:<guest-path>][:ro]]...
              [--boot-timeout <seconds>]
              [--timeout <seconds>] [--keep]
              [-- <command>]
   paca create <image> [--name <name>] [--network none|nat|bridge] [--policy <preset|file>]... [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]... [--snapshot <name>] [--vtpm]
-              [--share <host>[:<tag>][:<guest-path>][:ro]]...
+              [--secret <id>=<source>[,target=<guest-path>]]...
+             [--share <host>[:<tag>][:<guest-path>][:ro]]...
               [--kernel <path>] [--initramfs <path>] [--agent <path>]
               [--pool] [--pool-target <n>]
   paca pool status [--json] | paca pool drain | paca pool fill --image <image> [--slots <n>]
   paca snapshot create <image> --name <name> [--cpu <n>] [--memory <MiB>] [-- <command>]
   paca snapshot list [--json] | paca snapshot inspect <name> [--json] | paca snapshot rm <name>
+  paca secret set <name> | paca secret ls | paca secret rm <name>
   paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... [--stdin] -- <command>
   paca cp <host-path> <run>:<guest-path>   (or the reverse)
   paca stop <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc

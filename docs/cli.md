@@ -25,6 +25,9 @@ is `~/.paca` on Linux and macOS, and `%ProgramData%\Paca` on Windows when
 | `paca ps [--format json]` | List runs. |
 | `paca ip <run>` | Print the guest address when the run has one. |
 | `paca network log <run>` | Print the JSONL egress policy decision log for a named run. |
+| `paca secret set <name>` | Read a secret from stdin or a prompt and store it in the host secret store. |
+| `paca secret ls` | List secret names in the host store. |
+| `paca secret rm <name>` | Delete a secret from the host store. |
 | `paca stop <run>` | Stop a VM and retain its run data. |
 | `paca rm [--force] <run>` | Stop a VM and remove its run data. |
 | `paca gc [--dry-run]` | Reclaim stale run data. Use `--dry-run` to preview cleanup. |
@@ -44,6 +47,7 @@ Availability depends on the host and guest. See
 | `--stdin` | `exec` | Forward standard input to the guest command. |
 | `--network <mode>`, `--publish <host-port>:<guest-port>` | `run`, `create` | Choose guest connectivity and publish TCP ports. See [Network access and ports](linux-networking.md). |
 | `--policy <preset\|file>` | `run`, `create` | Repeatable host-enforced egress policy layer, used with `--network nat` on KVM, macOS VZ (Linux and macOS guests), and Windows HCS cells. See [Egress network policy](network-policy.md). |
+| `--secret <id>=<source>[,target=<guest-path>]` | `run`, `create` | Mount a host secret read-only in the VM. Repeat for multiple secrets. See [Secrets](secrets.md). |
 | `--share <host>[:<tag>][:<guest-path>][:ro]` | `create`, Windows guest `run` | Mount a host directory in the VM. See [Copy and share files](vm-files.md). |
 | `--kernel <path>`, `--initramfs <path>` | `run`, `create` | Override the installed Linux guest boot assets. |
 | `--rootfs <mode>` | `run`, `create` | Choose how Paca stores writes to a Linux root filesystem. Values include `memory`, `disk`, and `copy`, depending on the host. |
@@ -111,7 +115,7 @@ persistent remote configuration.
 | `--push` | Publish the output to the remote reference supplied with `-t`. |
 | `--require-pinned` | Require a digest in the base reference. |
 | `--no-cache` | Bypass the step cache. |
-| `--secret <id>=env:<variable>` or `--secret <id>=file:<path>` | Supply a declared build secret from an environment variable or file. |
+| `--secret <id>=<source>` | Supply a declared build secret from `store:<name>`, `env:<variable>`, `file:<path>` or `command:<command>`. |
 
 See the [Pacafile reference](pacafile.md) for file syntax and build behavior.
 

@@ -77,6 +77,10 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	for _, secret := range plan.File.Build.Secrets {
 		secretTargets[secret.ID] = secret.Target
 	}
+	secretSpecs, err := buildSecretSpecs(plan, secretSources)
+	if err != nil {
+		return err
+	}
 	memory, err := pacafile.ParseMemoryMiB(string(plan.File.Resources.Memory))
 	if err != nil {
 		return fmt.Errorf("resources.memory: %w", err)
@@ -133,6 +137,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 			CPUCount:   plan.File.Resources.CPU,
 			MemoryMiB:  memory,
 			Shares:     cacheShares,
+			Secrets:    secretSpecs,
 		})
 		return err
 	}

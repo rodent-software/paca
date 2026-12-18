@@ -317,10 +317,14 @@ func GC(homeDir string, dryRun bool) error {
 			fmt.Printf("would remove %s\n", state.Name)
 			continue
 		}
+		cleanupSecretStaging(state.RunDirectory)
 		if err := os.RemoveAll(state.RunDirectory); err != nil {
 			return err
 		}
 		fmt.Printf("removed %s\n", state.Name)
+	}
+	if err := cleanupStaleSecretStaging(homeDir, states, dryRun); err != nil {
+		return err
 	}
 	return nil
 }

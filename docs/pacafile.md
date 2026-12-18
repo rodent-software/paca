@@ -96,7 +96,9 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
   an ephemeral HCS vTPM and Secure Boot and records `"vtpm": true` in the
   output image config. Step caching is disabled and logged for vTPM builds.
 - Secrets are declared under `build.secrets` and referenced by step ID. They
-  are mounted only for that step.
+  are mounted read-only for the build guest and linked at their configured
+  targets; values are not copied into the guest rootfs or image, and steps that
+  reference secrets are not cached. See [Secrets](secrets.md).
 - Caches are declared under `build.caches` and referenced by step ID.
 
 ## Example
@@ -153,8 +155,11 @@ streamed rootfs layers in the local artifact store; `build.caches` host
 directories are mounted into the guest as Plan9 shares and excluded from the
 output. See [Install Paca](install.md#linux-guest-assets) for Linux guest assets.
 
-Build secrets use `--secret id=env:VAR` or `--secret id=file:/path`. They are
-copied to the step target and removed before the next step. Declared caches are
+Build secrets use `--secret id=store:NAME`, `--secret id=env:VAR`,
+`--secret id=file:/path` or `--secret id=command:...`. They are mounted
+read-only on the host share for the build guest and linked at their targets;
+the value is not copied into the guest rootfs or committed image, and steps
+that use secrets are not cached. See [Secrets](secrets.md). Declared caches are
 persistent host directories mounted at their target (and, on Windows, copied
 into and out of the guest around steps through the agent). `cache: true` steps use
 the local cache; `--no-cache` bypasses it. On Linux the cache uses GNU tar

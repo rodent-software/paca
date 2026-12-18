@@ -585,6 +585,7 @@ func (b *windowsBuild) ensureWindowsRun(ctx context.Context) error {
 		MemoryMiB:   b.memoryMiB,
 		VTPM:        b.vtpm,
 		WatchParent: true,
+		Secrets:     b.secretSpecs,
 	}
 	if b.parentSnapshot != nil {
 		if b.cache == nil {
