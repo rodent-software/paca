@@ -5,8 +5,9 @@ Paca backends**, 2026-12-15. `internal/hypervisor/kvm` boots the product Linux
 guest directly on `/dev/kvm`; the original harness remains in `spike/kvm` for
 experiments. Cloud Hypervisor and `virtiofsd` were removed and other Linux
 architectures return an unsupported-architecture error. The arm64 KVM path is
-built and its generated DTB/guest assets were boot-tested under QEMU TCG, but it
-still needs a run on real arm64 KVM hardware.
+**experimental**: it is built and its generated DTB/guest assets were
+boot-tested under QEMU TCG, but it has not been validated on real arm64 KVM
+hardware.
 
 This spike started from the replacement question: how much of Paca's Linux
 guest path is KVM, and how much is Cloud Hypervisor's device model? A small Go
@@ -213,7 +214,7 @@ the guest basename returned 0 without creating the file; the shared
 `copyOutDirectory` helper now tracks the extracted name so both Linux and
 macOS-Linux-guest copy paths rename it to the requested destination.
 
-## arm64 direct backend
+## arm64 direct backend (experimental)
 
 `internal/hypervisor/kvm/direct_vmm_arm64.go` adds the arm64 path using the
 same shared virtio devices (now with a guest-physical memory base) and
@@ -252,8 +253,8 @@ Validation done from the amd64 host:
 
 Still unverified: the actual arm64 `/dev/kvm` VMM path on arm64 hardware
 (KVM_ARM_VCPU_INIT/VGIC ioctls, PSCI CPU_ON, and the PL011 MMIO model against
-the kernel driver). The arm64 path should not be treated as hardware-proven
-until that run is done.
+the kernel driver). The arm64 path is experimental and should not be treated
+as hardware-proven until that run is done.
 
 ## Findings for the product implementation
 
@@ -289,11 +290,12 @@ until that run is done.
 
 ## Next steps
 
-1. Run the arm64 direct backend on real arm64 KVM hardware and exercise
-   run/create/exec/cp, SMP, NAT, virtio-9p and virtio-blk; fix anything the
-   KVM ioctl/VGIC/PL011 hardware path exposes. The arm64 layout currently caps
-   vCPUs at 123 (single GICR region in the QEMU-virt-style memory map); raise
-   that if arm64 hosts with more CPUs need larger `--cpu` values.
+1. Before arm64 can leave experimental, run the arm64 direct backend on real
+   arm64 KVM hardware and exercise run/create/exec/cp, SMP, NAT, virtio-9p and
+   virtio-blk; fix anything the KVM ioctl/VGIC/PL011 hardware path exposes.
+   The arm64 layout currently caps vCPUs at 123 (single GICR region in the
+   QEMU-virt-style memory map); raise that if arm64 hosts with more CPUs need
+   larger `--cpu` values.
 2. ~~Remove the leftover Cloud Hypervisor runtime plumbing and fallback.~~
    Completed: Cloud Hypervisor and `virtiofsd` support are removed; other Linux
    architectures return an unsupported-architecture error.
@@ -333,7 +335,7 @@ Validated through the real CLI on this amd64 host after the migration:
   aggregate on this host (256 KiB msize and per-share worker pool);
 - no `virtiofsd` processes remain, and the arm64 direct backend compiles with
   the same virtio-9p device and DTB virtio-mmio node; real arm64 KVM hardware
-  validation is still tracked in issue #134.
+  validation has not been performed and the arm64 backend is experimental.
 
 The `--rootfs copy` path now writes directly through the rw rootfs 9P share;
 `memory` and `disk` keep the overlay/scratch model. `Txattrwalk` and

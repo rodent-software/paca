@@ -71,7 +71,7 @@ Host backends:
 
 | Host | Hypervisor | Why |
 |---|---|---|
-| Linux x86_64/arm64 | KVM: in-process direct KVM VMM and virtio-9p file server (no external VMM or filesystem daemon); see [spikes/direct-kvm.md](spikes/direct-kvm.md) | Direct KVM replaced Cloud Hypervisor on x86_64 and arm64; other Linux architectures are unsupported; arm64 hardware KVM validation still pending; see S0 below |
+| Linux x86_64/arm64 | KVM: in-process direct KVM VMM and virtio-9p file server (no external VMM or filesystem daemon); see [spikes/direct-kvm.md](spikes/direct-kvm.md) | Direct KVM replaced Cloud Hypervisor on x86_64; other Linux architectures are unsupported. arm64 KVM is experimental: built and TCG-tested, but not yet validated on real arm64 KVM hardware; see S0 below |
 | macOS on Apple silicon | Virtualization.framework | The only supported and licensed way to run macOS guests, and a supported Linux guest path |
 | macOS on Intel | Virtualization.framework | Supported Linux guest path (`linux/amd64`); Apple's framework has no macOS guest boot loader on x86_64 |
 | Windows 11 Pro/Enterprise/Server | Hyper-V through HCS | The local VM API Microsoft uses for WSL, Windows Sandbox and containers |
@@ -80,7 +80,7 @@ Guest support, and the order it is being built:
 
 | Host \ Guest | Linux | Windows | macOS |
 |---|---|---|---|
-| Linux (KVM) | **implemented** — direct in-process VMM (9P rootfs, NAT, publish) | not supported | not supported |
+| Linux (KVM) | **implemented** on amd64 — direct in-process VMM (9P rootfs, NAT, publish); **experimental** on arm64 (same VMM; built and TCG-tested, not yet validated on arm64 KVM hardware) | not supported | not supported |
 | macOS (VZ) | **implemented** (host-arch rootfs; VZLinuxBootLoader, virtio-fs, vsock NAT) | not supported | **implemented** on Apple silicon (Go/VZ; disk/NVRAM restore and pre-booted warm pool) |
 | Windows (HCS) | **implemented** for `linux/amd64` rootfs (`run`/`create`/`exec`/`cp`/`commit`/`ip`, HCN NAT networking, `--share` via Plan9, `--publish`, warm pool including `--rootfs disk`, Linux Pacafile builds with copy/run/secrets, step caching/`build.caches` and streamed rootfs layers; Linux snapshot restore unsupported by HCS and vTPM/UEFI not offered) | **implemented** (HCS lifecycle, HvSocket agent, VHDX builder with step cache, agent-tunnelled publish, HCN NAT networking, VSMB host shares, warm pool, snapshot restore, opt-in vTPM) | not supported |
 
@@ -124,10 +124,12 @@ current host.
 Follow-up: [spikes/direct-kvm.md](spikes/direct-kvm.md) then replaced Cloud
 Hypervisor on `linux/amd64` and `linux/arm64` with Paca's own in-process
 direct-KVM VMM and in-process virtio-9p share server, keeping the same agent
-and NAT paths. The arm64 path is built and its DTB/guest assets boot under QEMU
-TCG, but it still needs a real arm64 KVM hardware run. Cloud Hypervisor and
-`virtiofsd` support has been removed; other Linux architectures are unsupported,
-and x86_64/arm64 production has no external VMM or filesystem-daemon dependency.
+and NAT paths. The amd64 path is validated. The arm64 path is experimental:
+it is built and its DTB/guest assets boot under QEMU TCG, but it has not been
+validated on real arm64 KVM hardware and is not treated as hardware-proven.
+Cloud Hypervisor and `virtiofsd` support has been removed; other Linux
+architectures are unsupported, and the Linux backends have no external VMM or
+filesystem-daemon dependency.
 Windows guests on Linux KVM were later dropped from scope as well; the
 Windows-capable direct-VMM spike was removed and Linux KVM remains
 Linux-rootfs only.

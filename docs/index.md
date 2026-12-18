@@ -23,13 +23,17 @@ OCI images or run Docker or Podman containers.
 
 | Host | Supported guests |
 | --- | --- |
-| Linux with KVM | Linux on the host's architecture (amd64 or arm64) |
+| Linux with KVM | Linux on the host's architecture: amd64, or arm64 (experimental) |
 | Apple silicon Mac | macOS arm64 and Linux arm64 |
 | Intel Mac | Linux amd64 |
 | Windows 11 with Hyper-V | Windows amd64 and Linux amd64 |
 
 Paca does not emulate a different CPU architecture. macOS guests require
 Apple silicon, and Windows guests require a Windows Hyper-V host.
+
+Linux/arm64 KVM is experimental: it is built and its device tree and guest
+assets boot under QEMU TCG, but it has not been validated on real arm64 KVM
+hardware.
 
 Paca is in public alpha. Commands and image formats may change between
 releases.

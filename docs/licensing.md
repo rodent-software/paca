@@ -1,13 +1,14 @@
 # Licensing
 
 Status: audit of the S0 engine choice, updated after the x86_64/arm64 direct
-KVM VMM replaced Cloud Hypervisor and the Cloud Hypervisor fallback was removed.
+KVM VMM replaced Cloud Hypervisor and the Cloud Hypervisor fallback was removed
+(arm64 KVM is experimental).
 This is an engineering summary, not legal advice; have counsel review the
 release bundle and EULA before a commercial ship.
 
-## Direct KVM VMM (x86_64 and arm64)
+## Direct KVM VMM (x86_64 validated, arm64 experimental)
 
-On `linux/amd64` and `linux/arm64` Paca now boots guests with its own in-process
+On `linux/amd64` and `linux/arm64` (experimental) Paca now boots guests with its own in-process
 VMM and virtio-9p file server in `internal/hypervisor/kvm` using only `/dev/kvm`,
 Go's standard library, and `golang.org/x/sys/unix` (BSD-3-Clause, already in
 Paca's permissive Go module graph). No Cloud Hypervisor or `virtiofsd` binary is

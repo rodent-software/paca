@@ -17,7 +17,7 @@ On an x86-64 Linux PC, an Intel Mac, or Windows:
 paca image pull ssh://git@rodent.software/paca.git/images/alpine:3.22.8-amd64 --name paca-quickstart
 ```
 
-On arm64 Linux or an Apple silicon Mac:
+On an Apple silicon Mac, or on arm64 Linux (the arm64 Linux KVM host backend is experimental):
 
 ```sh
 paca image pull ssh://git@rodent.software/paca.git/images/alpine:3.22.8-arm64 --name paca-quickstart

@@ -6,7 +6,7 @@
 > `paca run` and the current build scripts under `scripts/`.
 Status: **S0 is met (historical)**. All three engines were measured and Cloud
 Hypervisor was chosen for S0; it was later replaced on linux/amd64 and
-linux/arm64 by Paca's direct KVM VMM and removed from the product. The
+linux/arm64 (experimental) by Paca's direct KVM VMM and removed from the product. The
 Cloud Hypervisor vTPM and snapshot/restore paths were exercised during the
 spike only. This is not the parity claim: it is
 the engine-selection gate in [scope.md](../scope.md). The 50-VM density run is
