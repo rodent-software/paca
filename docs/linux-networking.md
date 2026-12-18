@@ -49,7 +49,9 @@ on port 80. Publishing works in both network modes.
 For a macOS guest, the default network mode is NAT. Use
 `paca create <image> --network nat --publish 8080:80` to create a VM and
 publish a service. Paca forwards to the guest's NAT address, so bind the
-service to that address or to all guest interfaces.
+service to that address or to all guest interfaces. With `--policy`, the
+guest uses Paca's host netstack over a file-handle network attachment and
+published ports are forwarded through the guest agent to guest loopback.
 
 For guests on Hyper-V, the host firewall controls access to services on
 the host. For Linux guests on Windows HCS, policy runs (`--policy`) use

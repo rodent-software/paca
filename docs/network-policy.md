@@ -25,6 +25,8 @@ Host-enforced policy runs are supported for:
 
 - Linux guests on Linux KVM
 - Linux guests on macOS VZ
+- macOS guests on macOS VZ (`VZFileHandleNetworkDeviceAttachment` + the same
+  netstack gateway)
 - Linux guests on Windows HCS (HvSocket + `paca-net` netstack, the same
   policy gateway as KVM/VZ)
 - Windows guests on Windows HCS (HCN endpoint ACL)
@@ -32,8 +34,22 @@ Host-enforced policy runs are supported for:
 Other cells reject `--policy` with a clear error rather than running without
 enforcement:
 
-- macOS guests on Apple Virtualization.framework
 - Pacafile builds and snapshot restores that do not support the option
+
+### macOS VZ notes
+
+A macOS policy run replaces Virtualization.framework's host NAT attachment
+with `VZFileHandleNetworkDeviceAttachment` connected to the per-run host
+netstack gateway. Paca configures the guest with the gateway's fixed network:
+address `192.168.127.2` and gateway/DNS `192.168.127.1`. If the file-handle
+attachment cannot be created or fails to
+validate, the run fails before boot instead of silently falling back to host
+NAT.
+
+Published ports on a macOS policy run are forwarded through the guest agent to
+guest loopback, so bind the service to `127.0.0.1` or all interfaces. The
+legacy no-policy macOS NAT path is unchanged and still forwards to the guest's
+NAT address.
 
 ### Windows HCS notes
 
@@ -184,9 +200,10 @@ a `.1` backup when it reaches 16 MiB. Log files are created with mode `0600`.
 ## Interactions
 
 - **Warm pools and snapshots:** policy snapshots are stored with the run. The
-  supported cells currently do not use warm pools for policy runs; snapshots
-  reject policy runs where their network mode is fixed to `none` (including
-  Windows HCS snapshots).
+  supported cells currently do not use warm pools for policy runs (`--policy`
+  cannot be combined with `--pool` or `paca pool fill`); snapshots reject
+  policy runs where their network mode is fixed to `none` (including Windows
+  HCS snapshots).
 - **`--network none`:** still the only truly networkless mode. Policy never
   creates a network device and is never a substitute for VM isolation.
 - **Windows guest logging:** Windows guest policy runs are enforced by HCN

@@ -66,6 +66,7 @@ static PacaVZ *paca_vz_create(const char *disk_path,
                               unsigned int cpu_count,
                               unsigned long long memory_size,
                               const char *network_mode,
+                              int network_fd,
                               const char *mac_address,
                               const char *shares_json,
                               char **error) {
@@ -145,12 +146,36 @@ static PacaVZ *paca_vz_create(const char *disk_path,
         configuration.socketDevices = @[socket];
 
         NSString *mode = [NSString stringWithUTF8String:network_mode != NULL ? network_mode : "none"];
-        if ([mode isEqualToString:@"nat"]) {
-            VZNATNetworkDeviceAttachment *nat =
-                [[[VZNATNetworkDeviceAttachment alloc] init] autorelease];
+        if ([mode isEqualToString:@"nat"] || [mode isEqualToString:@"filehandle"]) {
             VZVirtioNetworkDeviceConfiguration *network =
                 [[[VZVirtioNetworkDeviceConfiguration alloc] init] autorelease];
-            network.attachment = nat;
+            if ([mode isEqualToString:@"nat"]) {
+                VZNATNetworkDeviceAttachment *nat =
+                    [[[VZNATNetworkDeviceAttachment alloc] init] autorelease];
+                network.attachment = nat;
+            } else {
+                if (network_fd < 0) {
+                    paca_vz_set_error(error, @"file handle network attachment needs a datagram socket");
+                    [configuration release];
+                    return NULL;
+                }
+                int fd = dup(network_fd);
+                if (fd < 0) {
+                    paca_vz_set_error(error, @"could not duplicate the network socket");
+                    [configuration release];
+                    return NULL;
+                }
+                NSFileHandle *handle = [[[NSFileHandle alloc]
+                    initWithFileDescriptor:fd closeOnDealloc:YES] autorelease];
+                VZFileHandleNetworkDeviceAttachment *fileHandle =
+                    [[[VZFileHandleNetworkDeviceAttachment alloc] initWithFileHandle:handle] autorelease];
+                if (fileHandle == nil) {
+                    paca_vz_set_error(error, @"could not create the file handle network attachment");
+                    [configuration release];
+                    return NULL;
+                }
+                network.attachment = fileHandle;
+            }
             VZMACAddress *mac = [[[VZMACAddress alloc] initWithString:
                 [NSString stringWithUTF8String:mac_address != NULL ? mac_address : ""]] autorelease];
             if (mac == nil) {
@@ -249,6 +274,7 @@ static PacaVZ *paca_vz_create(const char *disk_path,
                               unsigned int cpu_count,
                               unsigned long long memory_size,
                               const char *network_mode,
+                              int network_fd,
                               const char *mac_address,
                               const char *shares_json,
                               char **error) {
@@ -259,6 +285,7 @@ static PacaVZ *paca_vz_create(const char *disk_path,
     (void)cpu_count;
     (void)memory_size;
     (void)network_mode;
+    (void)network_fd;
     (void)mac_address;
     (void)shares_json;
     paca_vz_set_error(error, @"macOS guests require Apple silicon; Virtualization.framework has no x86_64 macOS boot loader");

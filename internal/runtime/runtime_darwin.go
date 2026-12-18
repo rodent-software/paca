@@ -55,14 +55,8 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return run.State{}, fmt.Errorf("image %s is %s/%s; this macOS host runs darwin/arm64 disk images and host-architecture linux rootfs images",
 			img.Name, img.Config.OS, img.Config.Arch)
 	}
-	if len(options.Policies) > 0 {
-		return run.State{}, errors.New("network policy is not supported for macOS guests yet")
-	}
 	if options.VTPM {
 		return run.State{}, errors.New("--vtpm is only supported for Windows HCS guests on Windows hosts")
-	}
-	if err := image.ValidateGuestPlatform(img.Config, runtime.GOOS, runtime.GOARCH, "vz"); err != nil {
-		return run.State{}, fmt.Errorf("image %s: %w", img.Name, err)
 	}
 	if options.Network == "bridge" {
 		// Keep the historical bridge alias for macOS disk images. Linux
@@ -74,6 +68,15 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	if options.Network != "none" && options.Network != "nat" {
 		return run.State{}, fmt.Errorf("network must be none or nat")
+	}
+	if len(options.Policies) > 0 && options.Network != "nat" {
+		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
+	}
+	if len(options.Policies) > 0 && options.Pool && options.PoolSlot == "" {
+		return run.State{}, errors.New("--policy cannot be combined with --pool; warm pool slots do not carry a policy")
+	}
+	if err := image.ValidateGuestPlatform(img.Config, runtime.GOOS, runtime.GOARCH, "vz"); err != nil {
+		return run.State{}, fmt.Errorf("image %s: %w", img.Name, err)
 	}
 	if options.BootTimeout <= 0 {
 		options.BootTimeout = 180 * time.Second
@@ -121,6 +124,10 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
+	policy, err := preparePolicy(options.Policies, options.Network, runDir)
+	if err != nil {
+		return run.State{}, err
+	}
 
 	mac := stableMAC("run:" + name)
 	config := img.Config
@@ -137,6 +144,12 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	state := run.NewState(name, imageName, imageDir, runDir, img.Agent.Port)
 	state.MACAddress = mac
 	state.Network = &network
+	applyPolicyState(&state, policy, runDir)
+	if policy != nil {
+		state.GuestIP = stringPtr(guestNetworkIP)
+		state.GuestGateway = guestGatewayIP
+		state.GuestPrefix = 24
+	}
 	if options.CPUCount > 0 {
 		state.CPUCount = &options.CPUCount
 	}
@@ -223,6 +236,28 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if state.UsesNetwork() {
 		network = "nat"
 	}
+	policy, err := loadRunPolicy(runDir, state)
+	if err != nil {
+		return err
+	}
+	if policy != nil && network != "nat" {
+		return errors.New("network policy requires --network nat")
+	}
+	networkMode := network
+	var hostNetwork net.Conn
+	guestNetworkFD := -1
+	if policy != nil {
+		hostNetwork, guestNetworkFD, err = openVZNetworkPair()
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if guestNetworkFD >= 0 {
+				_ = syscall.Close(guestNetworkFD)
+			}
+		}()
+		networkMode = "filehandle"
+	}
 	cpu := img.Config.CPUCount
 	if state.CPUCount != nil && *state.CPUCount > 0 {
 		cpu = *state.CPUCount
@@ -241,7 +276,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		Directory:   runDir,
 		CPUCount:    cpu,
 		MemoryBytes: memory,
-		Network:     network,
+		Network:     networkMode,
 		Shares:      shares,
 		SerialLog:   filepath.Join(runDir, "serial.log"),
 		VZ: &hypervisor.VZConfig{
@@ -250,14 +285,31 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			HardwareModel: img.Config.HardwareModel,
 			ECID:          img.Config.ECID,
 			MACAddress:    state.MACAddress,
+			NetworkFD:     guestNetworkFD,
 		},
 	})
 	if err != nil {
+		if hostNetwork != nil {
+			_ = hostNetwork.Close()
+		}
 		return err
+	}
+	if guestNetworkFD >= 0 {
+		_ = syscall.Close(guestNetworkFD)
+		guestNetworkFD = -1
 	}
 	defer machine.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	if hostNetwork != nil {
+		guestNet, err := startDatagramNetwork(ctx, hostNetwork, state.Name, runDir, state.MACAddress, policy, nil)
+		if err != nil {
+			_ = hostNetwork.Close()
+			return err
+		}
+		defer guestNet.Close()
+		hostNetwork = nil
+	}
 
 	// Install the signal handler before boot so a cancelled boot is torn down
 	// like any other cancellation instead of leaving the VM to the process exit.
@@ -299,22 +351,30 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		if err != nil {
 			return err
 		}
-		err = configureNetwork(ctx, agent, state)
+		err = configureNetwork(ctx, agent, state, policy != nil)
 		agent.Close()
 		if err != nil {
 			return err
 		}
 	}
 	state, _ = run.Load(runDir)
-	forwarders, err := startForwards(state)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		for _, closer := range forwarders {
-			_ = closer.Close()
+	if policy != nil {
+		forwards, err := startAgentForwards(ctx, machine, state.AgentPort, state.Publish, nil)
+		if err != nil {
+			return err
 		}
-	}()
+		defer forwards.Close()
+	} else {
+		forwarders, err := startForwards(state)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			for _, closer := range forwarders {
+				_ = closer.Close()
+			}
+		}()
+	}
 	agent, err := connectAgent(ctx, machine, state.AgentPort)
 	if err != nil {
 		return err
@@ -361,19 +421,14 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	return nil
 }
 
-func configureNetwork(_ context.Context, client *guest.Client, state run.State) error {
+func configureNetwork(_ context.Context, client *guest.Client, state run.State, policyRun bool) error {
 	address := staticAddress("run:" + state.Name)
-	script := fmt.Sprintf(`count=0
-for i in $(seq 1 55); do
-  /sbin/ifconfig en0 inet %s netmask 255.255.255.0 >/dev/null 2>&1
-  if /sbin/ifconfig en0 | /usr/bin/awk '/inet /{print $2}' | /usr/bin/grep -qx '%s'; then
-    count=$((count + 1)); [ $count -ge 2 ] && break
-  else count=0; fi
-  sleep 1
-done
-/sbin/route -n add -net default 192.168.64.1 >/dev/null 2>&1
-printf 'nameserver 192.168.64.1\n' | /usr/bin/tee /etc/resolv.conf >/dev/null
-/sbin/ifconfig en0 | /usr/bin/awk '/inet /{print $2}'`, address, address)
+	gateway := "192.168.64.1"
+	if policyRun {
+		address = guestNetworkIP
+		gateway = guestGatewayIP
+	}
+	script := macOSNetworkScript(address, gateway)
 	var output strings.Builder
 	status, err := client.Exec(protocol.ExecRequest{Command: []string{"/bin/sh", "-c", script}}, guest.ExecOptions{
 		Timeout:  90 * time.Second,
@@ -383,8 +438,26 @@ printf 'nameserver 192.168.64.1\n' | /usr/bin/tee /etc/resolv.conf >/dev/null
 		return fmt.Errorf("could not configure guest networking: %v %s", err, output.String())
 	}
 	state.GuestIP = &address
+	if policyRun {
+		state.GuestGateway = gateway
+		state.GuestPrefix = 24
+	}
 	_ = state.Save()
 	return nil
+}
+
+func macOSNetworkScript(address, gateway string) string {
+	return fmt.Sprintf(`count=0
+for i in $(seq 1 55); do
+  /sbin/ifconfig en0 inet %s netmask 255.255.255.0 >/dev/null 2>&1
+  if /sbin/ifconfig en0 | /usr/bin/awk '/inet /{print $2}' | /usr/bin/grep -qx '%s'; then
+    count=$((count + 1)); [ $count -ge 2 ] && break
+  else count=0; fi
+  sleep 1
+done
+/sbin/route -n add -net default %s >/dev/null 2>&1
+printf 'nameserver %s\n' | /usr/bin/tee /etc/resolv.conf >/dev/null
+/sbin/ifconfig en0 | /usr/bin/awk '/inet /{print $2}'`, address, address, gateway, gateway)
 }
 
 func staticAddress(seed string) string {

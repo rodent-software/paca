@@ -57,6 +57,10 @@ type VZConfig struct {
 	HardwareModel string
 	ECID          string
 	MACAddress    string
+	// NetworkFD is the guest end of a connected datagram socketpair used by
+	// the filehandle network attachment. It is only read when spec.Network is
+	// "filehandle".
+	NetworkFD int
 }
 
 // HCSConfig holds Hyper-V/HCS guest options.

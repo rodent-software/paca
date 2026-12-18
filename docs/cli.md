@@ -43,7 +43,7 @@ Availability depends on the host and guest. See
 | `--cwd <path>`, `--user <user>`, `--env K=V` | `run`, `exec` | Set the guest working directory, user, or environment. Repeat `--env` for several variables. User selection depends on the guest. |
 | `--stdin` | `exec` | Forward standard input to the guest command. |
 | `--network <mode>`, `--publish <host-port>:<guest-port>` | `run`, `create` | Choose guest connectivity and publish TCP ports. See [Network access and ports](linux-networking.md). |
-| `--policy <preset\|file>` | `run`, `create` | Repeatable host-enforced egress policy layer, used with `--network nat` on KVM, macOS VZ, and Windows HCS cells. See [Egress network policy](network-policy.md). |
+| `--policy <preset\|file>` | `run`, `create` | Repeatable host-enforced egress policy layer, used with `--network nat` on KVM, macOS VZ (Linux and macOS guests), and Windows HCS cells. See [Egress network policy](network-policy.md). |
 | `--share <host>[:<tag>][:<guest-path>][:ro]` | `create`, Windows guest `run` | Mount a host directory in the VM. See [Copy and share files](vm-files.md). |
 | `--kernel <path>`, `--initramfs <path>` | `run`, `create` | Override the installed Linux guest boot assets. |
 | `--rootfs <mode>` | `run`, `create` | Choose how Paca stores writes to a Linux root filesystem. Values include `memory`, `disk`, and `copy`, depending on the host. |
