@@ -1,6 +1,6 @@
 ---
 title: "sandbox: decide OCI and in-guest Docker compatibility for agent use cases"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T17:19:01Z
 labels:
