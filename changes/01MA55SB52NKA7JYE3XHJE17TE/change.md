@@ -1,11 +1,15 @@
 ---
 title: "netpolicy: enforce policy on Windows HCS cells"
-state: open
+state: merged
 author: keenan
 base: main
 head: 64c5d6fd4a533f91cadd04d9c1dc0fa7d81df536
 head_ref: network-policy-windows
 created: 2026-12-18T18:14:19Z
+merged_base: 8cde8bc4d2d25c62d83af1a74ef24446d9f9b74c
+merged_head: 5d31a50a7f8e9a077a37badb919ae1ac96040168
+merged_by: keenan
+merged_at: 2026-12-18T20:40:23Z
 ---
 Stacked on #203 (`network-policy`). Adds L3/L4 egress policy enforcement for the
 Windows HCS cells that #203 left rejecting `--policy`.
