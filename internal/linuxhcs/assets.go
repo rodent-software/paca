@@ -53,6 +53,7 @@ var hcsModules = []string{
 	"mbcache",
 	"jbd2",
 	"ext4",
+	"tun",
 }
 
 // mkfsPackages supplies the e2fsprogs userland used to format a fresh scratch
@@ -177,6 +178,10 @@ func Install(ctx context.Context, homeDir string, options InstallOptions) (Asset
 	if err != nil {
 		return Assets{}, fmt.Errorf("no embedded Linux agent: %w; build Paca with scripts/build-agents.sh", err)
 	}
+	netBinary, err := agentbin.LinuxNetAMD64Binary()
+	if err != nil {
+		return Assets{}, fmt.Errorf("no embedded Linux paca-net: %w; build Paca with scripts/build-agents.sh", err)
+	}
 	client := options.Client
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Minute}
@@ -201,7 +206,7 @@ func Install(ctx context.Context, homeDir string, options InstallOptions) (Asset
 	if err != nil {
 		return Assets{}, err
 	}
-	initramfsData, err := buildInitramfs(initBinary, agentBinary, kernelVersion, modules, toolFiles)
+	initramfsData, err := buildInitramfs(initBinary, agentBinary, netBinary, kernelVersion, modules, toolFiles)
 	if err != nil {
 		return Assets{}, err
 	}
@@ -518,9 +523,9 @@ type cpioEntry struct {
 	dirMode bool
 }
 
-func buildInitramfs(initBinary, agentBinary []byte, kernelVersion string, modules []moduleFile, tools map[string]apkFile) ([]byte, error) {
-	if len(initBinary) == 0 || len(agentBinary) == 0 {
-		return nil, errors.New("initramfs needs paca-init and paca-agent binaries")
+func buildInitramfs(initBinary, agentBinary, netBinary []byte, kernelVersion string, modules []moduleFile, tools map[string]apkFile) ([]byte, error) {
+	if len(initBinary) == 0 || len(agentBinary) == 0 || len(netBinary) == 0 {
+		return nil, errors.New("initramfs needs paca-init, paca-agent and paca-net binaries")
 	}
 	entries := map[string]cpioEntry{}
 	addDir := func(name string) {
@@ -537,6 +542,7 @@ func buildInitramfs(initBinary, agentBinary []byte, kernelVersion string, module
 	}
 	addFile("init", 0100755, initBinary)
 	addFile("paca-agent", 0100755, agentBinary)
+	addFile("paca-net", 0100755, netBinary)
 	var moduleManifest strings.Builder
 	guestPaths := make([]string, 0, len(modules))
 	for _, module := range modules {

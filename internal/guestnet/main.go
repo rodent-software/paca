@@ -30,16 +30,17 @@ func Main() {
 		gateway = flag.String("gateway", "192.168.127.1", "default gateway")
 		mac     = flag.String("mac", "5a:94:ef:e4:0c:ee", "guest MAC address")
 		mtu     = flag.Int("mtu", 1500, "interface MTU")
+		listen  = flag.Bool("listen", false, "listen for the host instead of dialing it")
 	)
 	flag.Parse()
 	log.SetPrefix("paca-net: ")
 	log.SetFlags(0)
-	if err := run(uint32(*port), *iface, *address, *gateway, *mac, *mtu); err != nil {
+	if err := run(uint32(*port), *iface, *address, *gateway, *mac, *mtu, *listen); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(port uint32, iface, address, gateway, mac string, mtu int) error {
+func run(port uint32, iface, address, gateway, mac string, mtu int, listenMode bool) error {
 	tap, err := openTap(iface)
 	if err != nil {
 		return err
@@ -48,12 +49,21 @@ func run(port uint32, iface, address, gateway, mac string, mtu int) error {
 	if err := configure(iface, address, gateway, mac, mtu); err != nil {
 		return err
 	}
-	conn, err := dial(port, 30*time.Second)
+	var conn net.Conn
+	if listenMode {
+		conn, err = listen(port, 30*time.Second)
+	} else {
+		conn, err = dial(port, 30*time.Second)
+	}
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	log.Printf("connected to host vsock port %d on %s", port, iface)
+	if listenMode {
+		log.Printf("host connected on vsock port %d on %s", port, iface)
+	} else {
+		log.Printf("connected to host vsock port %d on %s", port, iface)
+	}
 
 	errorsCh := make(chan error, 2)
 	go func() { errorsCh <- tapToVsock(tap, conn, mtu) }()
@@ -141,6 +151,41 @@ func dial(port uint32, timeout time.Duration) (net.Conn, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+func listen(port uint32, timeout time.Duration) (net.Conn, error) {
+	deadline := time.Now().Add(timeout)
+	var fd int
+	var last error
+	for {
+		fd, last = unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if last == nil {
+			last = unix.Bind(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_ANY, Port: port})
+			if last == nil {
+				last = unix.Listen(fd, 4)
+			}
+			if last == nil {
+				break
+			}
+			_ = unix.Close(fd)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("listen on vsock port %d: %w", port, last)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	log.Printf("listening for host on vsock port %d", port)
+	accepted, _, err := unix.Accept(fd)
+	_ = unix.Close(fd)
+	if err != nil {
+		return nil, fmt.Errorf("accept vsock port %d: %w", port, err)
+	}
+	file := os.NewFile(uintptr(accepted), "paca-net-vsock")
+	if file == nil {
+		_ = unix.Close(accepted)
+		return nil, errors.New("could not wrap vsock descriptor")
+	}
+	return &vsockConn{File: file}, nil
 }
 
 type vsockConn struct{ *os.File }

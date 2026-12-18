@@ -382,6 +382,68 @@ func (m *machine) waitLinuxAgentListen(ctx context.Context, startedAt time.Time,
 	}
 }
 
+// ListenGuest accepts the guest paca-net connection over AF_VSOCK on a
+// numeric host port. It is only available for Linux HCS guests.
+func (m *machine) ListenGuest(ctx context.Context, port uint32) (net.Listener, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	started := m.started
+	linux := m.linux
+	runtimeID := m.runtimeID
+	m.mu.Unlock()
+	if !linux {
+		return nil, errors.New("hcs: guest network is only supported for Linux guests")
+	}
+	if !started {
+		return nil, errors.New("hcs: machine is not running")
+	}
+	if runtimeID == "" {
+		return nil, errors.New("hcs: machine has no runtime ID")
+	}
+	listenerCtx, cancel := context.WithCancel(ctx)
+	return &guestVsockListener{ctx: listenerCtx, cancel: cancel, runtimeID: runtimeID, port: port, done: make(chan struct{})}, nil
+}
+
+type guestVsockListener struct {
+	ctx       context.Context
+	cancel    context.CancelFunc
+	runtimeID string
+	port      uint32
+	done      chan struct{}
+	once      sync.Once
+}
+
+// Accept dials the guest's AF_VSOCK listener. The Linux guest registers the
+// paca-net listener inside the VM, so the host initiates the connection using
+// the compute-system RuntimeId, same as the agent channel.
+func (l *guestVsockListener) Accept() (net.Conn, error) {
+	conn, err := hvsocket.DialVsockRetry(l.ctx, l.runtimeID, l.port)
+	if err != nil {
+		if l.ctx.Err() != nil {
+			return nil, net.ErrClosed
+		}
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (l *guestVsockListener) Close() error {
+	l.once.Do(func() {
+		close(l.done)
+		l.cancel()
+	})
+	return nil
+}
+
+func (l *guestVsockListener) Addr() net.Addr { return guestVsockAddr(l.port) }
+
+type guestVsockAddr uint32
+
+func (a guestVsockAddr) Network() string { return "vsock" }
+func (a guestVsockAddr) String() string  { return fmt.Sprintf("vsock://%d", uint32(a)) }
+
 func (m *machine) State() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()

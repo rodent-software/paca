@@ -60,6 +60,9 @@ echo "building Linux guest init"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 	go build -trimpath -ldflags '-s -w -buildid=' \
 	-o internal/agentbin/bin/paca-init-linux-amd64 ./cmd/paca-init
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+	go build -trimpath -ldflags '-s -w -buildid=' \
+	-o internal/agentbin/bin/paca-net-linux-amd64 ./cmd/paca-net
 
 host_ldflags="-s -w -buildid= -X main.version=$version"
 case "$(uname -s)" in

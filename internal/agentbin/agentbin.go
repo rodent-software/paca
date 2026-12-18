@@ -107,5 +107,11 @@ func LinuxInitAMD64Binary() ([]byte, error) {
 	return linuxInitAMD64Binary()
 }
 
+// LinuxNetAMD64Binary returns the embedded Linux amd64 paca-net binary used
+// by the HCS net-policy initramfs.
+func LinuxNetAMD64Binary() ([]byte, error) {
+	return linuxNetAMD64Binary()
+}
+
 // Available reports whether this build carries the agents.
 func Available() bool { return available() }

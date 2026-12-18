@@ -5,6 +5,7 @@ package runtime
 import (
 	"archive/tar"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,7 @@ import (
 	"rodent.software/paca/internal/hypervisor/hcs"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/linuxhcs"
+	"rodent.software/paca/internal/netpolicy"
 	"rodent.software/paca/internal/protocol"
 	"rodent.software/paca/internal/run"
 )
@@ -66,12 +68,12 @@ func linuxHCSCommitCommand(shares []run.Share) string {
 }
 
 func validateLinuxWindowsRunOptions(options RunOptions) (string, []run.Share, error) {
-	if len(options.Policies) > 0 {
-		return "", nil, errors.New("network policy is not supported for Linux guests on Windows yet")
-	}
 	network, err := validateWindowsNetwork(options.Network)
 	if err != nil {
 		return "", nil, fmt.Errorf("network %q is not supported for Linux guests on Windows; use none or nat", options.Network)
+	}
+	if len(options.Policies) > 0 && network != "nat" {
+		return "", nil, errors.New("--policy requires --network nat; --network none has no network")
 	}
 	if options.VTPM {
 		return "", nil, errors.New("--vtpm is only supported for Windows guests")
@@ -98,12 +100,12 @@ func validateLinuxWindowsRunOptions(options RunOptions) (string, []run.Share, er
 }
 
 func validateLinuxWindowsCreateOptions(options CreateOptions) (string, []run.Share, error) {
-	if len(options.Policies) > 0 {
-		return "", nil, errors.New("network policy is not supported for Linux guests on Windows yet")
-	}
 	network, err := validateWindowsNetwork(options.Network)
 	if err != nil {
 		return "", nil, fmt.Errorf("network %q is not supported for Linux guests on Windows; use none or nat", options.Network)
+	}
+	if len(options.Policies) > 0 && network != "nat" {
+		return "", nil, errors.New("--policy requires --network nat; --network none has no network")
 	}
 	if options.VTPM {
 		return "", nil, errors.New("--vtpm is only supported for Windows guests")
@@ -388,7 +390,7 @@ func writeLinuxHCSShareSpec(transport string, shares []run.Share) error {
 	return os.WriteFile(target, data, 0o644)
 }
 
-func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int, scratch bool) string {
+func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int, scratch bool, vsockPort uint32) string {
 	scratchValue := "0"
 	if scratch {
 		scratchValue = "1"
@@ -403,8 +405,14 @@ func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int, s
 		if prefix <= 0 {
 			prefix = 24
 		}
-		cmdline += " paca.net=1 paca.net_transport=hcn paca.net_ip=" + ip + "/" + fmt.Sprintf("%d", prefix) +
-			" paca.net_gateway=" + gateway + " paca.net_dns=" + gateway + ",8.8.8.8"
+		if vsockPort > 0 {
+			cmdline += " paca.net=1 paca.net_transport=vsock paca.net_listen=1 paca.net_port=" + strconv.FormatUint(uint64(vsockPort), 10) +
+				" paca.net_ip=" + ip + "/" + fmt.Sprintf("%d", prefix) +
+				" paca.net_gateway=" + gateway + " paca.net_dns=" + gateway
+		} else {
+			cmdline += " paca.net=1 paca.net_transport=hcn paca.net_ip=" + ip + "/" + fmt.Sprintf("%d", prefix) +
+				" paca.net_gateway=" + gateway + " paca.net_dns=" + gateway + ",8.8.8.8"
+		}
 	} else {
 		cmdline += " paca.net=0"
 	}
@@ -437,7 +445,7 @@ func linuxTransportLayers(runDir string) ([]string, error) {
 	return names, nil
 }
 
-func newLinuxHCSMachine(runDir string, state run.State, img image.Image, transport string, layers []string, kernel, initramfs string) (hypervisor.Machine, error) {
+func newLinuxHCSMachine(runDir string, state run.State, img image.Image, transport string, layers []string, kernel, initramfs string, policy *netpolicy.Policy) (hypervisor.Machine, error) {
 	cpu, memory, err := linuxWindowsResources(img, valueOrZero(state.CPUCount), valueOrZero(state.MemoryMiB))
 	if err != nil {
 		return nil, err
@@ -447,11 +455,29 @@ func newLinuxHCSMachine(runDir string, state run.State, img image.Image, transpo
 		network = *state.Network
 	}
 	ip, gateway, prefix := "", "", 0
+	vsockPort := uint32(0)
 	if network == "nat" {
-		if state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" || state.EndpointID == "" || state.MACAddress == "" {
-			return nil, errors.New("nat run state is missing endpoint or guest address")
+		if policy != nil {
+			if state.NetworkPort == 0 {
+				return nil, errors.New("policy run state is missing the guest network vsock port")
+			}
+			ip, gateway, prefix = guestNetworkIP, guestGatewayIP, 24
+			if state.GuestIP != nil && *state.GuestIP != "" {
+				ip = *state.GuestIP
+			}
+			if state.GuestGateway != "" {
+				gateway = state.GuestGateway
+			}
+			if state.GuestPrefix > 0 {
+				prefix = state.GuestPrefix
+			}
+			vsockPort = state.NetworkPort
+		} else {
+			if state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" || state.EndpointID == "" || state.MACAddress == "" {
+				return nil, errors.New("nat run state is missing endpoint or guest address")
+			}
+			ip, gateway, prefix = *state.GuestIP, state.GuestGateway, state.GuestPrefix
 		}
-		ip, gateway, prefix = *state.GuestIP, state.GuestGateway, state.GuestPrefix
 	}
 	shares := make([]hypervisor.Share, 0, len(state.Shares))
 	if len(state.Shares) == 0 {
@@ -461,24 +487,37 @@ func newLinuxHCSMachine(runDir string, state run.State, img image.Image, transpo
 			shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: share.ReadOnly})
 		}
 	}
+	specNetwork := network
+	hcsConfig := &hypervisor.HCSConfig{}
+	if policy != nil {
+		specNetwork = "none"
+	} else if network == "nat" {
+		hcsConfig.EndpointID = state.EndpointID
+		hcsConfig.MACAddress = state.MACAddress
+	}
 	return hcs.NewMachine(hypervisor.Spec{
 		Directory:   runDir,
 		CPUCount:    cpu,
 		MemoryBytes: uint64(memory) << 20,
-		Network:     network,
+		Network:     specNetwork,
 		Shares:      shares,
 		SerialLog:   filepath.Join(runDir, "serial.log"),
 		Linux: &hypervisor.LinuxConfig{
 			KernelPath:      kernel,
 			InitramfsPath:   initramfs,
-			KernelCmdline:   linuxHCSCmdline(layers, network, ip, gateway, prefix, state.ScratchDisk != ""),
+			KernelCmdline:   linuxHCSCmdline(layers, network, ip, gateway, prefix, state.ScratchDisk != "", vsockPort),
 			ScratchDiskPath: state.ScratchDisk,
 		},
-		HCS: &hypervisor.HCSConfig{
-			EndpointID: state.EndpointID,
-			MACAddress: state.MACAddress,
-		},
+		HCS: hcsConfig,
 	})
+}
+
+func allocateLinuxHCSNetPort() (uint32, error) {
+	var raw [2]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return 0, err
+	}
+	return uint32(20000 + int(binary.BigEndian.Uint16(raw[:]))%40000), nil
 }
 
 func valueOrZero(value *int) int {
@@ -556,12 +595,20 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return 0, err
 	}
+	var policy *netpolicy.Policy
 	cleanup := true
 	defer func() {
 		if cleanup && !options.Keep {
+			if policy != nil {
+				preserveNetworkLog(homeDir, runDir, name, options.Log)
+			}
 			_ = os.RemoveAll(runDir)
 		}
 	}()
+	policy, err = preparePolicy(options.Policies, network, runDir)
+	if err != nil {
+		return 0, err
+	}
 	transport, layers, err := prepareLinuxHCSTransport(img, runDir)
 	if err != nil {
 		return 0, err
@@ -580,18 +627,28 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 		}
 	}
 	var endpoint *hcn.EndpointInfo
+	var networkPort uint32
 	if network == "nat" {
-		mac, err := newWindowsMACAddress()
-		if err != nil {
-			return 0, fmt.Errorf("generate MAC address: %w", err)
+		if policy != nil {
+			port, err := allocateLinuxHCSNetPort()
+			if err != nil {
+				return 0, err
+			}
+			networkPort = port
+			options.Log(fmt.Sprintf("network nat %s (gateway %s, policy %s)", guestNetworkIP, guestGatewayIP, policy.Digest))
+		} else {
+			mac, err := newWindowsMACAddress()
+			if err != nil {
+				return 0, fmt.Errorf("generate MAC address: %w", err)
+			}
+			ep, err := prepareWindowsNATEndpoint(homeDir, name, mac)
+			if err != nil {
+				return 0, err
+			}
+			endpoint = &ep
+			defer func() { _ = deleteWindowsNATEndpoint(ep.ID) }()
+			options.Log(fmt.Sprintf("network nat %s (gateway %s)", ep.IP, ep.Gateway))
 		}
-		ep, err := prepareWindowsNATEndpoint(homeDir, name, mac)
-		if err != nil {
-			return 0, err
-		}
-		endpoint = &ep
-		defer func() { _ = deleteWindowsNATEndpoint(ep.ID) }()
-		options.Log(fmt.Sprintf("network nat %s (gateway %s)", ep.IP, ep.Gateway))
 	}
 	for _, share := range shares {
 		mode := ""
@@ -603,6 +660,7 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	state := run.NewState(name, target, img.Dir, runDir, image.LinuxAgentPort)
 	state.PID = int32(os.Getpid())
 	state.Network = &network
+	applyPolicyState(&state, policy, runDir)
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memory
 	state.KernelPath = assets.KernelPath
@@ -617,11 +675,18 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 		state.GuestIP = &ip
 		state.GuestGateway = endpoint.Gateway
 		state.GuestPrefix = endpoint.PrefixLength
+	} else if policy != nil {
+		ip := guestNetworkIP
+		state.MACAddress = guestNetworkMAC
+		state.GuestIP = &ip
+		state.GuestGateway = guestGatewayIP
+		state.GuestPrefix = 24
+		state.NetworkPort = networkPort
 	}
 	if err := state.Save(); err != nil {
 		return 0, err
 	}
-	machine, err := newLinuxHCSMachine(runDir, state, img, transport, layers, assets.KernelPath, assets.InitramfsPath)
+	machine, err := newLinuxHCSMachine(runDir, state, img, transport, layers, assets.KernelPath, assets.InitramfsPath, policy)
 	if err != nil {
 		return 0, err
 	}
@@ -632,6 +697,13 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 		return 0, err
 	}
 	defer func() { _ = machine.Stop(context.Background()) }()
+	if network == "nat" && policy != nil {
+		guestNet, err := startLinuxNetworkOnPort(ctx, machine, name, runDir, policy, options.Log, state.NetworkPort)
+		if err != nil {
+			return 0, err
+		}
+		defer guestNet.Close()
+	}
 	conn, err := machine.AgentConn(ctx, image.LinuxAgentPort, options.BootTimeout)
 	if err != nil {
 		if serial := linuxSerialTail(runDir); serial != "" {
@@ -725,12 +797,17 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return run.State{}, err
 	}
+	var policy *netpolicy.Policy
 	cleanup := true
 	defer func() {
 		if cleanup {
 			_ = os.RemoveAll(runDir)
 		}
 	}()
+	policy, err = preparePolicy(options.Policies, network, runDir)
+	if err != nil {
+		return run.State{}, err
+	}
 	transport, _, err := prepareLinuxHCSTransport(img, runDir)
 	if err != nil {
 		return run.State{}, err
@@ -749,26 +826,36 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 		}
 	}
 	var endpoint *hcn.EndpointInfo
+	var networkPort uint32
 	endpointOwned := false
 	if network == "nat" {
-		mac, err := newWindowsMACAddress()
-		if err != nil {
-			return run.State{}, fmt.Errorf("generate MAC address: %w", err)
-		}
-		ep, err := prepareWindowsNATEndpoint(homeDir, name, mac)
-		if err != nil {
-			return run.State{}, err
-		}
-		endpoint = &ep
-		endpointOwned = true
-		defer func() {
-			if endpointOwned {
-				_ = deleteWindowsNATEndpoint(ep.ID)
+		if policy != nil {
+			port, err := allocateLinuxHCSNetPort()
+			if err != nil {
+				return run.State{}, err
 			}
-		}()
+			networkPort = port
+		} else {
+			mac, err := newWindowsMACAddress()
+			if err != nil {
+				return run.State{}, fmt.Errorf("generate MAC address: %w", err)
+			}
+			ep, err := prepareWindowsNATEndpoint(homeDir, name, mac)
+			if err != nil {
+				return run.State{}, err
+			}
+			endpoint = &ep
+			endpointOwned = true
+			defer func() {
+				if endpointOwned {
+					_ = deleteWindowsNATEndpoint(ep.ID)
+				}
+			}()
+		}
 	}
 	state := run.NewState(name, imageName, img.Dir, runDir, image.LinuxAgentPort)
 	state.Network = &network
+	applyPolicyState(&state, policy, runDir)
 	state.CPUCount = &cpu
 	state.MemoryMiB = &memory
 	state.KernelPath = assets.KernelPath
@@ -793,6 +880,13 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 		state.GuestIP = &ip
 		state.GuestGateway = endpoint.Gateway
 		state.GuestPrefix = endpoint.PrefixLength
+	} else if policy != nil {
+		ip := guestNetworkIP
+		state.MACAddress = guestNetworkMAC
+		state.GuestIP = &ip
+		state.GuestGateway = guestGatewayIP
+		state.GuestPrefix = 24
+		state.NetworkPort = networkPort
 	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
@@ -839,15 +933,25 @@ func daemonLinuxWindows(runDir string, bootTimeout time.Duration, parentPID int3
 			return fmt.Errorf("Linux guests on Windows support only none or nat, got %q", *state.Network)
 		}
 	}
+	policy, err := loadRunPolicy(runDir, state)
+	if err != nil {
+		return err
+	}
 	if network == "nat" {
-		if state.EndpointID == "" || state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" {
-			return errors.New("nat run state is missing endpoint or guest address")
-		}
-		defer func() {
-			if err := deleteWindowsNATEndpoint(state.EndpointID); err != nil {
-				fmt.Fprintf(os.Stderr, "paca: cleanup NAT endpoint %s: %v\n", state.EndpointID, err)
+		if policy != nil {
+			if state.NetworkPort == 0 || state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" {
+				return errors.New("policy run state is missing guest network address or port")
 			}
-		}()
+		} else {
+			if state.EndpointID == "" || state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" {
+				return errors.New("nat run state is missing endpoint or guest address")
+			}
+			defer func() {
+				if err := deleteWindowsNATEndpoint(state.EndpointID); err != nil {
+					fmt.Fprintf(os.Stderr, "paca: cleanup NAT endpoint %s: %v\n", state.EndpointID, err)
+				}
+			}()
+		}
 	}
 	if bootTimeout <= 0 {
 		bootTimeout = 60 * time.Second
@@ -872,7 +976,7 @@ func daemonLinuxWindows(runDir string, bootTimeout time.Duration, parentPID int3
 	transport := filepath.Join(runDir, "transport")
 	state.KernelPath = assets.KernelPath
 	state.InitramfsPath = assets.InitramfsPath
-	machine, err := newLinuxHCSMachine(runDir, state, img, transport, layers, assets.KernelPath, assets.InitramfsPath)
+	machine, err := newLinuxHCSMachine(runDir, state, img, transport, layers, assets.KernelPath, assets.InitramfsPath, policy)
 	if err != nil {
 		return err
 	}
@@ -925,6 +1029,16 @@ func daemonLinuxWindows(runDir string, bootTimeout time.Duration, parentPID int3
 	}
 	if err := machine.Start(ctx); err != nil {
 		return err
+	}
+	var guestNet *linuxNetwork
+	if network == "nat" && policy != nil {
+		guestNet, err = startLinuxNetworkOnPort(ctx, machine, state.Name, runDir, policy, func(message string) {
+			fmt.Fprintln(os.Stderr, message)
+		}, state.NetworkPort)
+		if err != nil {
+			return err
+		}
+		defer guestNet.Close()
 	}
 	if err := waitWindowsAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 		return err

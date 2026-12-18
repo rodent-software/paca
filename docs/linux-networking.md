@@ -52,7 +52,12 @@ publish a service. Paca forwards to the guest's NAT address, so bind the
 service to that address or to all guest interfaces.
 
 For guests on Hyper-V, the host firewall controls access to services on
-the host.
+the host. For Linux guests on Windows HCS, policy runs (`--policy`) use
+`paca-net` over HvSocket and the host netstack gateway instead of the legacy
+HCN NAT adapter; reinstall the Linux assets with
+`paca assets install-linux --force` so the initramfs includes `paca-net` and
+`tun`. Windows guest policy runs keep an HCN NAT adapter and enforce the policy
+with host-side endpoint ACLs.
 
 ## Restrict outbound access
 
@@ -65,8 +70,7 @@ paca run paca-quickstart --network nat --policy closed -- /bin/busybox true
 ```
 
 See [Egress network policy](network-policy.md) for the rule format, presets,
-host loopback, and how to inspect the per-run decision log with
-`paca network log <run>`.
+and how to inspect the per-run decision log with `paca network log <run>`.
 
 For repeated jobs, see [Warm pools and snapshots](vm-pools.md). To save a
 guest setup for later workloads, [build an image](build-image.md).

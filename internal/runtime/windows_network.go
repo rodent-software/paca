@@ -33,6 +33,22 @@ func prepareWindowsNATEndpoint(homeDir, runName, mac string) (hcn.EndpointInfo, 
 	return endpoint, nil
 }
 
+func deleteWindowsRunEndpoint(endpointID, networkID string) error {
+	if strings.TrimSpace(networkID) != "" {
+		var lastErr error
+		for attempt := 0; attempt < 50; attempt++ {
+			if err := hcn.DeletePolicyNATEndpoint(endpointID, networkID); err != nil {
+				lastErr = err
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
+			return nil
+		}
+		return lastErr
+	}
+	return deleteWindowsNATEndpoint(endpointID)
+}
+
 func deleteWindowsNATEndpoint(endpointID string) error {
 	if strings.TrimSpace(endpointID) == "" {
 		return nil

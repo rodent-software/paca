@@ -21,13 +21,37 @@ addresses or CIDR prefixes in rules and keep the allowed destinations explicit.
 
 ## Supported cells
 
-Host-enforced policy runs are currently supported for Linux guests on Linux KVM
-and for Linux guests on macOS VZ. Other cells reject `--policy` with a clear
-error rather than running without enforcement:
+Host-enforced policy runs are supported for:
 
-- Windows guests and Linux guests on Windows HCS
+- Linux guests on Linux KVM
+- Linux guests on macOS VZ
+- Linux guests on Windows HCS (HvSocket + `paca-net` netstack, the same
+  policy gateway as KVM/VZ)
+- Windows guests on Windows HCS (HCN endpoint ACL)
+
+Other cells reject `--policy` with a clear error rather than running without
+enforcement:
+
 - macOS guests on Apple Virtualization.framework
 - Pacafile builds and snapshot restores that do not support the option
+
+### Windows HCS notes
+
+Linux guests on Windows HCS use the same netstack gateway as KVM/VZ over an
+HvSocket connection from `paca-net`. Reinstall the Linux guest assets with
+`paca assets install-linux --force` after upgrading so the initramfs contains
+`paca-net` and `tun`. They write full per-flow TCP/UDP decisions to
+`network.jsonl`.
+
+Windows guests on Windows HCS use a dedicated per-run HCN NAT network and a
+host-side endpoint ACL compiled from the policy. There is no proxy or
+proxy-variable configuration: TCP and UDP traffic is filtered directly by
+destination IP, port and protocol, so arbitrary non-HTTP TCP and UDP clients
+work through explicit IP/port rules. The run's gateway DNS resolver is always
+reachable for name resolution; DNS itself is not policy-filtered. HCN does not
+expose per-flow ACL decision logs, so a Windows guest policy run's
+`network.jsonl` records the `policy.load` event but not individual connection
+decisions.
 
 ## Policy files
 
@@ -106,8 +130,9 @@ Non-policy `--network nat` runs on KVM and macOS VZ expose the virtual address
 `192.168.127.254` as host loopback (`127.0.0.1`). Policy runs do not provide
 that host-loopback forward: the L3/L4 policy gateway only forwards destinations
 matched directly by policy rules, and guest access to host loopback is not an
-L3/L4 policy feature. The internal gateway and DNS resolver remain reachable
-for boot and policy enforcement; they are not arbitrary host services.
+L3/L4 policy feature. Policy runs on Windows HCS cells likewise do not forward
+host loopback. The internal gateway and DNS resolver remain reachable for boot
+and policy enforcement; they are not arbitrary host services.
 
 `--publish <host-port>:<guest-port>` is host-to-guest ingress and is unaffected
 by egress policy. It still listens only on host loopback. `--share` is a
@@ -159,17 +184,23 @@ a `.1` backup when it reaches 16 MiB. Log files are created with mode `0600`.
 ## Interactions
 
 - **Warm pools and snapshots:** policy snapshots are stored with the run. The
-  supported Linux KVM/VZ cells currently do not use warm pools for these runs;
-  snapshots reject policy runs where their network mode is fixed to `none`.
+  supported cells currently do not use warm pools for policy runs; snapshots
+  reject policy runs where their network mode is fixed to `none` (including
+  Windows HCS snapshots).
 - **`--network none`:** still the only truly networkless mode. Policy never
   creates a network device and is never a substitute for VM isolation.
+- **Windows guest logging:** Windows guest policy runs are enforced by HCN
+  endpoint ACLs and record only `policy.load` in `network.jsonl`; per-flow
+  `tcp.connect` and `udp.flow` decision logs are available on the netstack
+  cells (Linux KVM/VZ, Linux HCS, and macOS VZ guests).
 - **Host-side gateways and MCP:** out of scope for Paca. The policy model covers
   guest egress only.
 
 ## Security notes
 
-- Enforcement and logging happen in the host gateway process; the guest is not
-  trusted to configure or obey policy.
+- Enforcement happens on the host: the host gateway process on netstack cells
+  and host-side HCN endpoint ACLs on Windows guests; the guest is not trusted
+  to configure or obey policy.
 - Matching is on destination IP, port and protocol. There is no hostname or
   payload inspection, and DNS resolution is not an enforcement boundary.
 - The policy snapshot and log are host files with mode `0600`. Guest read

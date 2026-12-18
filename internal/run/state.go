@@ -40,6 +40,8 @@ type State struct {
 	GuestGateway    string            `json:"guestGateway,omitempty"`
 	GuestPrefix     int               `json:"guestPrefix,omitempty"`
 	EndpointID      string            `json:"endpointID,omitempty"`
+	NetworkID       string            `json:"networkID,omitempty"`
+	NetworkPort     uint32            `json:"networkPort,omitempty"`
 	Publish         []string          `json:"publish,omitempty"`
 	NetworkPolicy   string            `json:"networkPolicy,omitempty"`
 	NetworkLog      string            `json:"networkLog,omitempty"`

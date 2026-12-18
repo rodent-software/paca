@@ -40,6 +40,11 @@ type Logger struct {
 	size     int64
 }
 
+// OpenLogger creates a bounded JSONL decision logger for a policy run.
+func OpenLogger(path, run, policy string) (*Logger, error) {
+	return newLogger(path, run, policy, 0)
+}
+
 func newLogger(path, run, policy string, maxBytes int64) (*Logger, error) {
 	if path == "" {
 		return &Logger{run: run, policy: policy}, nil
@@ -51,6 +56,7 @@ func newLogger(path, run, policy string, maxBytes int64) (*Logger, error) {
 	if err != nil {
 		return nil, err
 	}
+	_ = file.Chmod(0o600)
 	info, err := file.Stat()
 	if err != nil {
 		file.Close()
@@ -61,6 +67,9 @@ func newLogger(path, run, policy string, maxBytes int64) (*Logger, error) {
 	}
 	return &Logger{file: file, path: path, run: run, policy: policy, maxBytes: maxBytes, size: info.Size()}, nil
 }
+
+// Log appends one decision event.
+func (l *Logger) Log(event Event) { l.log(event) }
 
 func (l *Logger) log(event Event) {
 	if l == nil {
@@ -110,10 +119,14 @@ func (l *Logger) rotate() error {
 	if err != nil {
 		return err
 	}
+	_ = file.Chmod(0o600)
 	l.file = file
 	l.size = 0
 	return nil
 }
+
+// Close closes the log file.
+func (l *Logger) Close() error { return l.close() }
 
 func (l *Logger) close() error {
 	if l == nil {

@@ -34,6 +34,17 @@ The installer registers the agent as a service that starts with Windows.
 `paca image prepare` records the location of that agent. If you installed it
 outside `C:\Program Files\Paca`, pass its full guest path with `--agent`.
 
+## Host-enforced egress policy
+
+Windows guests and Linux guests on Windows HCS accept `--policy <preset|file>`
+with `--network nat`. Linux policy runs use `paca-net` over HvSocket with the
+same host netstack gateway as KVM/VZ; reinstall the Linux assets with
+`paca assets install-linux --force` so the initramfs includes `paca-net` and
+`tun`. Windows policy runs use a dedicated per-run HCN NAT network and compile
+the L3/L4 policy into host-side endpoint ACLs, so TCP and UDP clients work
+without proxy configuration. See [Egress network policy](network-policy.md) for
+the rule format, presets, and logging notes.
+
 ## Check the image
 
 Run the following command on the host. The guest should print `hello`.
