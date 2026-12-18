@@ -12,10 +12,10 @@ import (
 
 func TestPreparePolicyRequiresNetworkNATAndSnapshots(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := preparePolicy([]string{"locked-down"}, "none", dir); err == nil || !strings.Contains(err.Error(), "--network nat") {
+	if _, err := preparePolicy([]string{"closed"}, "none", dir); err == nil || !strings.Contains(err.Error(), "--network nat") {
 		t.Fatalf("none policy error = %v", err)
 	}
-	policy, err := preparePolicy([]string{"locked-down"}, "nat", dir)
+	policy, err := preparePolicy([]string{"closed"}, "nat", dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -274,14 +274,24 @@ rules:
 }
 
 func TestSnapshotRoundTripAndDigest(t *testing.T) {
-	policy, err := Load([]string{"balanced"})
+	dir := t.TempDir()
+	source := writePolicy(t, dir, "policy.yaml", `version: 1
+default: deny
+rules:
+  - id: api
+    action: allow
+    domain: api.example.com
+    ports: [443]
+    protocols: [tcp]
+`)
+	policy, err := Load([]string{source})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(policy.Digest, "sha256:") {
 		t.Fatalf("digest = %q", policy.Digest)
 	}
-	path := filepath.Join(t.TempDir(), "snapshot.json")
+	path := filepath.Join(dir, "snapshot.json")
 	if err := policy.SaveSnapshot(path); err != nil {
 		t.Fatal(err)
 	}
@@ -292,9 +302,9 @@ func TestSnapshotRoundTripAndDigest(t *testing.T) {
 	if reloaded.Digest != policy.Digest {
 		t.Fatalf("digest changed: %q != %q", reloaded.Digest, policy.Digest)
 	}
-	decision := reloaded.Evaluate(Destination{Domain: "github.com", IP: netip.MustParseAddr("203.0.113.1"), Port: 443, Protocol: "tcp"})
+	decision := reloaded.Evaluate(Destination{Domain: "api.example.com", IP: netip.MustParseAddr("203.0.113.1"), Port: 443, Protocol: "tcp"})
 	if !decision.Allow {
-		t.Fatalf("balanced github.com denied: %+v", decision)
+		t.Fatalf("allowed api.example.com denied: %+v", decision)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -305,5 +315,28 @@ func TestSnapshotRoundTripAndDigest(t *testing.T) {
 	}
 	if _, err := LoadSnapshot(path); err == nil {
 		t.Fatal("tampered snapshot accepted")
+	}
+}
+
+func TestPresets(t *testing.T) {
+	if names := PresetNames(); len(names) != 2 || names[0] != "closed" || names[1] != "open" {
+		t.Fatalf("preset names = %v", names)
+	}
+	closed, err := Load([]string{"closed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision := closed.Evaluate(Destination{Domain: "example.com", Port: 443, Protocol: "tcp"}); decision.Allow {
+		t.Fatalf("closed allowed destination: %+v", decision)
+	}
+	open, err := Load([]string{"open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision := open.Evaluate(Destination{Domain: "example.com", Port: 443, Protocol: "tcp"}); !decision.Allow {
+		t.Fatalf("open denied destination: %+v", decision)
+	}
+	if _, err := Load([]string{"balanced"}); err == nil {
+		t.Fatal("removed balanced preset still accepted")
 	}
 }

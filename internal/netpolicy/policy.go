@@ -321,7 +321,7 @@ func compileRule(raw rawRule) (rule, error) {
 }
 
 // PresetNames lists the built-in policy presets.
-func PresetNames() []string { return []string{"locked-down", "balanced", "open"} }
+func PresetNames() []string { return []string{"closed", "open"} }
 
 // Load compiles one or more policy sources. A source is either a preset name
 // or a path to a YAML/JSON policy file. Layers are evaluated monotonically so
@@ -639,96 +639,12 @@ func LoadSnapshot(path string) (*Policy, error) {
 }
 
 var presets = map[string]string{
-	"locked-down": `version: 1
+	"closed": `version: 1
 default: deny
 rules: []
 `,
 	"open": `version: 1
 default: allow
 rules: []
-`,
-	"balanced": `version: 1
-default: deny
-rules:
-  - id: github
-    action: allow
-    domain: github.com
-    ports: [443]
-    protocols: [tcp]
-  - id: github-subdomains
-    action: allow
-    domain: "*.github.com"
-    ports: [443]
-    protocols: [tcp]
-  - id: githubusercontent
-    action: allow
-    domain: "*.githubusercontent.com"
-    ports: [443]
-    protocols: [tcp]
-  - id: pypi
-    action: allow
-    domain: pypi.org
-    ports: [443]
-    protocols: [tcp]
-  - id: pythonhosted
-    action: allow
-    domain: files.pythonhosted.org
-    ports: [443]
-    protocols: [tcp]
-  - id: npm
-    action: allow
-    domain: registry.npmjs.org
-    ports: [443]
-    protocols: [tcp]
-  - id: go-proxy
-    action: allow
-    domain: proxy.golang.org
-    ports: [443]
-    protocols: [tcp]
-  - id: go-sum
-    action: allow
-    domain: sum.golang.org
-    ports: [443]
-    protocols: [tcp]
-  - id: crates
-    action: allow
-    domain: crates.io
-    ports: [443]
-    protocols: [tcp]
-  - id: crates-static
-    action: allow
-    domain: static.crates.io
-    ports: [443]
-    protocols: [tcp]
-  - id: crates-index
-    action: allow
-    domain: index.crates.io
-    ports: [443]
-    protocols: [tcp]
-  - id: debian
-    action: allow
-    domain: deb.debian.org
-    ports: [443, 80]
-    protocols: [tcp]
-  - id: debian-security
-    action: allow
-    domain: security.debian.org
-    ports: [443, 80]
-    protocols: [tcp]
-  - id: ubuntu
-    action: allow
-    domain: archive.ubuntu.com
-    ports: [443, 80]
-    protocols: [tcp]
-  - id: ubuntu-security
-    action: allow
-    domain: security.ubuntu.com
-    ports: [443, 80]
-    protocols: [tcp]
-  - id: alpine
-    action: allow
-    domain: dl-cdn.alpinelinux.org
-    ports: [443, 80]
-    protocols: [tcp]
 `,
 }

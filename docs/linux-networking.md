@@ -61,7 +61,7 @@ record allow/deny decisions. Omitting `--policy` keeps the unrestricted NAT
 behaviour described above.
 
 ```sh
-paca run paca-quickstart --network nat --policy locked-down -- /bin/busybox true
+paca run paca-quickstart --network nat --policy closed -- /bin/busybox true
 ```
 
 See [Egress network policy](network-policy.md) for the rule format, presets,

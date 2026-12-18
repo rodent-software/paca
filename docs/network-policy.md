@@ -5,7 +5,7 @@ host can route. Add `--policy` to run the guest behind a host-enforced egress
 gateway instead:
 
 ```sh
-paca run paca-quickstart --network nat --policy locked-down -- /bin/busybox true
+paca run paca-quickstart --network nat --policy closed -- /bin/busybox true
 ```
 
 Policy runs are opt-in. Omitting `--policy` keeps the existing `--network nat`
@@ -103,13 +103,9 @@ reached.
 Pass a preset name instead of a file path. Presets are versioned built-in
 policies:
 
-- `locked-down`: default deny with no external allow rules. Internal
-  DHCP/DNS gateway plumbing still works, but the guest cannot reach any
-  external destination or host loopback service until a policy adds an allow.
-- `balanced`: default deny plus allow rules for common development endpoints
-  over HTTPS (GitHub and raw content, PyPI, npm, Go proxy and checksum,
-  crates.io, Debian/Ubuntu and Alpine package mirrors), plus HTTP/HTTPS for
-  package mirrors.
+- `closed`: default deny with no external allow rules. Internal DHCP/DNS
+  gateway plumbing still works, but the guest cannot reach any external
+  destination or host loopback service until a policy adds an allow.
 - `open`: default allow with no implicit denies. It still does not allow host
   loopback implicitly and keeps the full decision log.
 
@@ -118,7 +114,7 @@ monotonic (explicit deny wins and every layer must allow):
 
 ```sh
 paca run paca-quickstart --network nat \
-  --policy locked-down --policy ./allow-forge.yaml -- /bin/busybox true
+  --policy closed --policy ./allow-forge.yaml -- /bin/busybox true
 ```
 
 The effective policy is written to `network-policy.json` in the run directory
