@@ -207,3 +207,63 @@ func TestSaveWithReferenceOverride(t *testing.T) {
 		t.Fatalf("reference annotation = %q, want %q", got, manifestRef.String())
 	}
 }
+
+func TestSaveAndMaterializeDefaultPolicy(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "source")
+	if err := os.MkdirAll(filepath.Join(dir, "rootfs", "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "config.json"), `{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs","cpuCount":2,"memorySize":536870912,"macAddress":"02:00:00:00:00:01"}`)
+	write(t, filepath.Join(dir, "rootfs", "etc", "os-release"), "Paca")
+	policy := "version: 1\ndefault: deny\nrules: []\n"
+	write(t, filepath.Join(dir, "policy.yaml"), policy)
+	img, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(img.Policy) != policy || img.PolicyDigest() != artifact.FromBytes([]byte(policy)).String() {
+		t.Fatalf("loaded policy = %q/%s", img.Policy, img.PolicyDigest())
+	}
+	store, err := artifact.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := artifact.ParseReference("paca://example/policy:latest")
+	digest, err := Save(ctx, img, ref, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := store.GetManifest(ctx, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyDigest := artifact.FromBytes([]byte(policy))
+	if manifest.Annotations[artifact.AnnotationPolicy] != policyDigest.String() {
+		t.Fatalf("policy annotation = %q, want %s", manifest.Annotations[artifact.AnnotationPolicy], policyDigest)
+	}
+	found := false
+	for _, blob := range manifest.Blobs {
+		if blob.MediaType == artifact.MediaTypePolicy {
+			found = blob.Digest == policyDigest
+		}
+	}
+	if !found {
+		t.Fatalf("manifest has no policy blob: %+v", manifest.Blobs)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Materialize(ctx, manifest, "out", out, false, store, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "policy.yaml"))
+	if err != nil || string(got) != policy {
+		t.Fatalf("materialized policy = %q, %v", got, err)
+	}
+	reloaded, err := Load(out)
+	if err != nil || string(reloaded.Policy) != policy {
+		t.Fatalf("reloaded policy = %q, %v", reloaded.Policy, err)
+	}
+	if got := reloaded.Summary().PolicyDigest; got != policyDigest.String() {
+		t.Fatalf("summary policy digest = %q, want %s", got, policyDigest)
+	}
+}

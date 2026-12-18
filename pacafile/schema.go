@@ -76,7 +76,8 @@ const pacafileSchema = `{
         "workdir": {"type": "string"},
         "user": {"type": "string"},
         "entrypoint": {"type": "array", "items": {"type": "string"}},
-        "cmd": {"type": "array", "items": {"type": "string"}}
+        "cmd": {"type": "array", "items": {"type": "string"}},
+        "policy": {"type": "string", "description": "Default egress policy preset name or YAML/JSON policy file path embedded in the image artifact."}
       }
     }
   },

@@ -57,6 +57,7 @@ an OCI config.
 | `application/vnd.paca.vhdx.chunk.v1` | Uncompressed Windows VHDX disk chunk (Hyper-V/HCS) |
 | `application/vnd.paca.vhdx.chunk.v1+gzip` | Gzip-compressed Windows VHDX disk chunk (Hyper-V/HCS) |
 | `application/vnd.paca.agent.v1+json` | Paca guest-agent marker |
+| `application/vnd.paca.policy.v1+yaml` | Default egress network policy document |
 
 The compression suffix is part of the media type. The current writer splits the
 uncompressed rootfs tar stream with content-defined chunking and gzip-compresses
@@ -107,8 +108,8 @@ are not valid output image media types:
 - The manifest records the chunking algorithm in `org.paca.chunking`.
 - Incremental cache snapshots use the same layout with
   `application/vnd.paca.rootfs.incremental.chunk.v1+gzip`.
-- Legacy monolithic rootfs layers remain readable. Config, agent marker, NVRAM,
-  and cache `snar` blobs are small and stay unchunked.
+- Legacy monolithic rootfs layers remain readable. Config, agent marker,
+  policy, NVRAM, and cache `snar` blobs are small and stay unchunked.
 
 ## Annotations
 
@@ -125,6 +126,7 @@ Manifest annotations currently used:
 - `org.paca.builder`
 - `org.paca.builder-version`
 - `org.paca.context`
+- `org.paca.policy`
 - `org.paca.chunking`
 
 Blob annotations currently used:

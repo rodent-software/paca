@@ -268,6 +268,25 @@ func compileRule(raw rawRule) (rule, error) {
 // PresetNames lists the built-in policy presets.
 func PresetNames() []string { return []string{"closed", "open"} }
 
+// IsPreset reports whether name is a built-in policy preset.
+func IsPreset(name string) bool {
+	_, ok := presets[name]
+	return ok
+}
+
+// SourceData returns the raw policy document for a built-in preset or a
+// YAML/JSON policy file path. It does not validate the document.
+func SourceData(source string) ([]byte, error) {
+	if data, ok := presets[source]; ok {
+		return []byte(data), nil
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return nil, fmt.Errorf("policy %q: %w", source, err)
+	}
+	return data, nil
+}
+
 // Load compiles one or more policy sources. A source is either a preset name
 // or a path to a YAML/JSON policy file. Layers are evaluated monotonically so
 // an explicit deny and a restrictive default in any layer remain binding.
@@ -287,13 +306,37 @@ func Load(sources []string) (*Policy, error) {
 	return policy, nil
 }
 
-func loadSource(source string) (*Layer, error) {
-	if data, ok := presets[source]; ok {
-		return parseLayer([]byte(data), source)
-	}
-	data, err := os.ReadFile(source)
+// LoadData compiles one policy document. source labels the layer in snapshots
+// and decision logs (for example an image digest for an embedded default).
+func LoadData(data []byte, source string) (*Policy, error) {
+	layer, err := parseLayer(data, source)
 	if err != nil {
-		return nil, fmt.Errorf("policy %q: %w", source, err)
+		return nil, err
+	}
+	policy := &Policy{Layers: []*Layer{layer}}
+	policy.Digest = digestLayers(policy.Layers)
+	return policy, nil
+}
+
+// Merge combines compiled policies in order. The resulting digest is the
+// canonical digest of the merged layers, so the same rules have the same
+// identity regardless of how they were authored.
+func Merge(policies ...*Policy) *Policy {
+	merged := &Policy{}
+	for _, policy := range policies {
+		if policy == nil {
+			continue
+		}
+		merged.Layers = append(merged.Layers, policy.Layers...)
+	}
+	merged.Digest = digestLayers(merged.Layers)
+	return merged
+}
+
+func loadSource(source string) (*Layer, error) {
+	data, err := SourceData(source)
+	if err != nil {
+		return nil, err
 	}
 	return parseLayer(data, source)
 }

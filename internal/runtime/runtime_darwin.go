@@ -72,7 +72,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if len(options.Policies) > 0 && options.Network != "nat" {
 		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
 	}
-	if len(options.Policies) > 0 && options.Pool && options.PoolSlot == "" {
+	if (len(options.Policies) > 0 || (!options.NoImagePolicy && len(img.Policy) > 0 && options.Network == "nat")) && options.Pool && options.PoolSlot == "" {
 		return run.State{}, errors.New("--policy cannot be combined with --pool; warm pool slots do not carry a policy")
 	}
 	if len(options.Secrets) > 0 && (options.Pool || options.PoolSlot != "" || options.Snapshot != "" || options.SnapshotDiskPath != "") {
@@ -131,7 +131,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
-	policy, err := preparePolicy(options.Policies, options.Network, runDir)
+	policy, err := preparePolicyForImage(img, options.Policies, options.Network, runDir, options.NoImagePolicy)
 	if err != nil {
 		return run.State{}, err
 	}
@@ -1001,6 +1001,11 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 	}
 	for _, file := range []string{filepath.Base(img.DiskPath()), "nvram.bin", "config.json", "agent.json"} {
 		if err := cloneFile(filepath.Join(state.RunDirectory, file), filepath.Join(target, file)); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(filepath.Join(state.RunDirectory, "policy.yaml")); err == nil {
+		if err := cloneFile(filepath.Join(state.RunDirectory, "policy.yaml"), filepath.Join(target, "policy.yaml")); err != nil {
 			return err
 		}
 	}

@@ -226,6 +226,12 @@ func parseCreateArgs(args []string, defaultBoot int, extra createFlagHandler) (c
 				return state, err
 			}
 			state.Options.Policies = append(state.Options.Policies, value)
+		case arg == "--no-image-policy" || strings.HasPrefix(arg, "--no-image-policy="):
+			value, err := optionBoolValue(args, &i, "--no-image-policy")
+			if err != nil {
+				return state, err
+			}
+			state.Options.NoImagePolicy = value
 		case arg == "--boot-timeout" || strings.HasPrefix(arg, "--boot-timeout="):
 			value, err := optionIntValue(args, &i, "--boot-timeout")
 			if err != nil {

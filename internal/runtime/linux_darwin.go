@@ -82,7 +82,7 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 		}
 	}()
 	var policy *netpolicy.Policy
-	policy, err = preparePolicy(options.Policies, options.Network, runDir)
+	policy, err = preparePolicyForImage(img, options.Policies, options.Network, runDir, options.NoImagePolicy)
 	if err != nil {
 		return run.State{}, err
 	}

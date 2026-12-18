@@ -128,6 +128,14 @@ func runCommand(args []string) error {
 			options.Policies = append(options.Policies, args[i])
 		case strings.HasPrefix(args[i], "--policy="):
 			options.Policies = append(options.Policies, strings.TrimPrefix(args[i], "--policy="))
+		case args[i] == "--no-image-policy":
+			options.NoImagePolicy = true
+		case strings.HasPrefix(args[i], "--no-image-policy="):
+			value, err := strconv.ParseBool(strings.TrimPrefix(args[i], "--no-image-policy="))
+			if err != nil {
+				return fmt.Errorf("--no-image-policy needs a boolean: %w", err)
+			}
+			options.NoImagePolicy = value
 		case args[i] == "--secret":
 			if err := runNextValue(args, &i, "--secret"); err != nil {
 				return err

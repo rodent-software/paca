@@ -96,7 +96,7 @@ func shellQuote(value string) string {
 }
 
 func copyImageMetadata(source, destination string) error {
-	for _, name := range []string{"config.json", "agent.json", "manifest.json", "source.json"} {
+	for _, name := range []string{"config.json", "agent.json", "policy.yaml", "manifest.json", "source.json"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue

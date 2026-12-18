@@ -55,6 +55,7 @@ image:                   # optional runtime defaults
   env:
     GOMODCACHE: /cache/go-mod
   workdir: /workspace
+  policy: closed         # optional default egress policy preset or file
 ```
 
 Only one of `run`, `copy` or `reboot` may appear in a step. `reboot` is a bare
@@ -100,6 +101,14 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
   targets; values are not copied into the guest rootfs or image, and steps that
   reference secrets are not cached. See [Secrets](secrets.md).
 - Caches are declared under `build.caches` and referenced by step ID.
+- `image.policy` is optional. It names a built-in policy preset (`closed` or
+  `open`) or a YAML/JSON policy file, resolved relative to the build context
+  directory (or the current directory when `context` is unset). The build
+  validates the policy and embeds it in the image artifact as a
+  `application/vnd.paca.policy.v1+yaml` blob; it is not copied into the guest
+  rootfs. Pin or review the policy file like any other build input, and see
+  [Egress network policy](network-policy.md) for how the default applies at
+  run time.
 
 ## Example
 
@@ -193,15 +202,17 @@ A successful build writes `<Pacafile>.lock` with:
 
 - the resolved base digest;
 - the output digest;
+- the default policy digest when `image.policy` is set;
 - the builder name and version;
 - the build-context digest when the context can affect the build;
 - the build timestamp.
 
 The output manifest carries the matching `org.paca.pacafile`, `org.paca.base`,
 `org.paca.builder`, `org.paca.builder-version` and `org.paca.context`
-annotations. `org.paca.context` is omitted when no context directory or
-relative copy source is used. The context digest excludes the Pacafile lock
-file, so writing the lock cannot change the next build's digest.
+annotations, plus `org.paca.policy` when a default policy is embedded.
+`org.paca.context` is omitted when no context directory or relative copy or
+policy source is used. The context digest excludes the Pacafile lock file, so
+writing the lock cannot change the next build's digest.
 
 ## Step cache
 

@@ -116,7 +116,7 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 			_ = os.RemoveAll(runDir)
 		}
 	}()
-	policy, err = preparePolicy(options.Policies, options.Network, runDir)
+	policy, err = preparePolicyForImage(img, options.Policies, options.Network, runDir, options.NoImagePolicy)
 	if err != nil {
 		return 0, err
 	}

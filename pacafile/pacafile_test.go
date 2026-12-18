@@ -535,3 +535,53 @@ func TestWindowsResolveRequiresMatchingHost(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 }
+
+func TestImagePolicyResolution(t *testing.T) {
+	text := beforeBuild(validLinux, "image:\n  policy: closed\n")
+	file, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Image.Policy != "closed" {
+		t.Fatalf("policy = %q", file.Image.Policy)
+	}
+	if PolicyUsesContext(file) {
+		t.Fatal("preset policy marked as a context input")
+	}
+	data, source, err := ResolvePolicy(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source != "closed" || !strings.Contains(string(data), "default: deny") {
+		t.Fatalf("policy = %q from %q", data, source)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte("version: 1\ndefault: deny\nrules: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file = File{
+		Context: Context{Dir: dir},
+		Image:   Image{Policy: "policy.yaml"},
+		Build:   Build{Steps: []Step{{Run: stringPtrForTest("true")}}},
+	}
+	if !PolicyUsesContext(file) {
+		t.Fatal("relative policy file was not marked as a context input")
+	}
+	if err := CheckFiles(file); err != nil {
+		t.Fatal(err)
+	}
+	file.Image.Policy = "missing.yaml"
+	if err := CheckFiles(file); err == nil || !strings.Contains(err.Error(), "missing.yaml") {
+		t.Fatalf("missing policy error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("version: 1\ndefault: nope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file.Image.Policy = "bad.yaml"
+	if err := CheckFiles(file); err == nil || !strings.Contains(err.Error(), "default must be allow or deny") {
+		t.Fatalf("invalid policy error = %v", err)
+	}
+}
+
+func stringPtrForTest(value string) *string { return &value }

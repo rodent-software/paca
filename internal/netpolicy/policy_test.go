@@ -340,3 +340,27 @@ func TestPresets(t *testing.T) {
 		t.Fatal("removed balanced preset still accepted")
 	}
 }
+
+func TestLoadDataAndMerge(t *testing.T) {
+	base, err := LoadData([]byte("version: 1\ndefault: allow\nrules:\n  - id: block\n    action: deny\n    ip: 203.0.113.5\n    ports: [443]\n    protocols: [tcp]\n"), "image:sha256:base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base.Layers[0].Source != "image:sha256:base" {
+		t.Fatalf("source = %q", base.Layers[0].Source)
+	}
+	extra, err := Load([]string{"open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := Merge(base, extra)
+	if len(merged.Layers) != 2 || merged.Digest == "" {
+		t.Fatalf("merged = %+v", merged)
+	}
+	if decision := merged.Evaluate(Destination{IP: netip.MustParseAddr("203.0.113.5"), Port: 443, Protocol: "tcp"}); decision.Allow {
+		t.Fatalf("merged policy allowed explicitly denied destination: %+v", decision)
+	}
+	if _, err := LoadData([]byte("version: 1\ndefault: maybe\n"), "bad"); err == nil {
+		t.Fatal("invalid policy document accepted")
+	}
+}

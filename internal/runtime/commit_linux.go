@@ -162,7 +162,7 @@ func exportRootfs(homeDir string, state run.State) (string, func(), error) {
 // image. The exported rootfs does not contain either file, and a committed
 // image must keep the base's process defaults and its guest agent.
 func copyRunConfig(runDir, imageDir string) {
-	for _, name := range []string{"config.json", "agent.json"} {
+	for _, name := range []string{"config.json", "agent.json", "policy.yaml"} {
 		data, err := os.ReadFile(filepath.Join(runDir, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue

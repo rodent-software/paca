@@ -153,7 +153,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 			_ = os.RemoveAll(runDir)
 		}
 	}()
-	policy, err = preparePolicy(options.Policies, network, runDir)
+	policy, err = preparePolicyForImage(img, options.Policies, network, runDir, options.NoImagePolicy)
 	if err != nil {
 		return 0, err
 	}
@@ -407,7 +407,7 @@ func windowsResources(img image.Image, requestedCPU, requestedMemory int) (int, 
 }
 
 func copyWindowsImageMetadata(source, destination string) error {
-	for _, name := range []string{"config.json", "agent.json", "manifest.json", "source.json"} {
+	for _, name := range []string{"config.json", "agent.json", "policy.yaml", "manifest.json", "source.json"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -577,7 +577,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 			_ = os.RemoveAll(runDir)
 		}
 	}()
-	policy, err = preparePolicy(options.Policies, network, runDir)
+	policy, err = preparePolicyForImage(img, options.Policies, network, runDir, options.NoImagePolicy)
 	if err != nil {
 		return run.State{}, err
 	}
@@ -1891,7 +1891,7 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 		return fmt.Errorf("merge VHDX chain: %w", err)
 	}
 	_ = os.Remove(mergeChild)
-	for _, name := range []string{"config.json", "agent.json"} {
+	for _, name := range []string{"config.json", "agent.json", "policy.yaml"} {
 		data, readErr := os.ReadFile(filepath.Join(state.RunDirectory, name))
 		if errors.Is(readErr, os.ErrNotExist) {
 			continue

@@ -8,10 +8,12 @@ destination address, port and protocol on the host:
 paca run paca-quickstart --network nat --policy closed -- /bin/busybox true
 ```
 
-Policy runs are opt-in. Omitting `--policy` keeps the existing `--network nat`
-behaviour. `--network none` remains the only no-network mode; it has no
-interface for a policy to control, and combining it with `--policy` is an
-error.
+An image built from a Pacafile with `image.policy` carries its own default
+policy. When networking is enabled with `--network nat`, that embedded policy is
+applied automatically as the lowest-precedence layer; see
+[Image default policies](#image-default-policies). `--network none` remains the
+only no-network mode; it has no interface for a policy to control, and
+combining it with `--policy` is an error.
 
 Policy is a host-enforced L3/L4 egress filter, not a substitute for VM
 isolation. It does not restrict `--share`, `--publish`, or the guest's ability
@@ -140,6 +142,39 @@ The effective policy is written to `network-policy.json` in the run directory
 with a SHA-256 digest. A named run's daemon reloads that snapshot, so later
 edits to the source files do not change a running run.
 
+## Image default policies
+
+A Pacafile can embed a default policy next to the image:
+
+```yaml
+image:
+  policy: closed                 # preset, or a path such as policies/agents/opencode.yaml
+```
+
+The policy document is stored as a content-addressed
+`application/vnd.paca.policy.v1+yaml` blob in the image manifest, so pulling or
+pushing the image distributes the policy with it without putting it in the
+guest rootfs. `Pacafile.lock` records the policy digest, and
+`paca image inspect` shows the loaded image's default policy digest.
+
+At run time:
+
+- The embedded default applies only when `--network nat` is used. It is the
+  first policy layer, so explicit `--policy` layers and admin/project policy
+  layers are applied on top and cannot weaken it: explicit denies still win
+  and restrictive defaults in the image policy remain binding.
+- `--no-image-policy` disables the image default for that run (for example to
+  use only a different policy you supply). If no other policy remains, the run
+  has no network policy.
+- `--network none` ignores the image default; there is no network to filter.
+- Missing or invalid embedded policy data fails before the guest boots.
+- Policy runs, including runs whose policy comes only from the image default,
+  do not use warm pools.
+
+`paca run image --network nat` therefore uses the image's default policy
+with no extra flags. Use `--policy` to add site-specific rules and
+`--no-image-policy` only when deliberately replacing the publisher's default.
+
 ## Host loopback, publish, and shares
 
 Non-policy `--network nat` runs on KVM and macOS VZ expose the virtual address
@@ -201,9 +236,9 @@ a `.1` backup when it reaches 16 MiB. Log files are created with mode `0600`.
 
 - **Warm pools and snapshots:** policy snapshots are stored with the run. The
   supported cells currently do not use warm pools for policy runs (`--policy`
-  cannot be combined with `--pool` or `paca pool fill`); snapshots reject
-  policy runs where their network mode is fixed to `none` (including Windows
-  HCS snapshots).
+  or an active image default policy cannot be combined with `--pool` or
+  `paca pool fill`); snapshots reject policy runs where their network mode is
+  fixed to `none` (including Windows HCS snapshots).
 - **`--network none`:** still the only truly networkless mode. Policy never
   creates a network device and is never a substitute for VM isolation.
 - **Windows guest logging:** Windows guest policy runs are enforced by HCN

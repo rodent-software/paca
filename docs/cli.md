@@ -47,6 +47,7 @@ Availability depends on the host and guest. See
 | `--stdin` | `exec` | Forward standard input to the guest command. |
 | `--network <mode>`, `--publish <host-port>:<guest-port>` | `run`, `create` | Choose guest connectivity and publish TCP ports. See [Network access and ports](linux-networking.md). |
 | `--policy <preset\|file>` | `run`, `create` | Repeatable host-enforced egress policy layer, used with `--network nat` on KVM, macOS VZ (Linux and macOS guests), and Windows HCS cells. See [Egress network policy](network-policy.md). |
+| `--no-image-policy` | `run`, `create` | Disable the default policy embedded in the image by its Pacafile. |
 | `--secret <id>=<source>[,target=<guest-path>]` | `run`, `create` | Mount a host secret read-only in the VM. Repeat for multiple secrets. Prefer `--secret-file` to keep source specifications out of process arguments. See [Secrets](secrets.md). |
 | `--secret-file <path\|->` | `run`, `create` | Read `id=source[,target=<guest-path>]` declarations from a file or standard input (`-`). Blank lines and `#` comments are ignored. |
 | `--share <host>[:<tag>][:<guest-path>][:ro]` | `create`, Windows guest `run` | Mount a host directory in the VM. See [Copy and share files](vm-files.md). |
@@ -106,7 +107,7 @@ persistent remote configuration.
 | `paca init [path]` | Write a starter Pacafile. The default path is `Pacafile` in the current directory. |
 | `paca build -f <file>` | Build an image from the given Pacafile. |
 | `paca build -f <file> --check` | Validate the Pacafile and its local inputs without starting a VM. |
-| `paca build -f <file> --print-plan` | Print the selected platform, resources, base, and target. |
+| `paca build -f <file> --print-plan` | Print the selected platform, resources, base, policy, and target. |
 | `paca build -f <file> --pin` | Resolve `from` in the local artifact store and rewrite it with the resolved digest. |
 | `paca build --schema` | Print the Pacafile JSON schema. |
 

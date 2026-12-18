@@ -101,13 +101,14 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			return fmt.Errorf("resources.memory: %w", err)
 		}
 		if _, err := runtime.Create(homeDir, baseName, runtime.CreateOptions{
-			Name:       "build-" + suffix,
-			Network:    plan.File.Build.Network,
-			RootfsMode: "copy",
-			CPUCount:   plan.File.Resources.CPU,
-			MemoryMiB:  memory,
-			Shares:     cacheShares,
-			Secrets:    secretSpecs,
+			Name:          "build-" + suffix,
+			Network:       plan.File.Build.Network,
+			NoImagePolicy: true,
+			RootfsMode:    "copy",
+			CPUCount:      plan.File.Resources.CPU,
+			MemoryMiB:     memory,
+			Shares:        cacheShares,
+			Secrets:       secretSpecs,
 		}); err != nil {
 			return err
 		}
@@ -220,6 +221,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return fmt.Errorf("load built image: %w", err)
 	}
+	policyData, policyDigest, err := outputPolicy(plan, built)
+	if err != nil {
+		return err
+	}
 	out, err := artifact.ParseReference(plan.Target)
 	if err != nil {
 		return err
@@ -228,6 +233,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		Log:         func(message string) { fmt.Fprintln(log, message) },
 		Annotations: buildAnnotations(plan, baseManifest.Digest, contextDigest),
 		Agent:       outputAgent(built),
+		Policy:      policyData,
 	}
 	digest, err := image.SaveWithOptions(ctx, built, out, store, saveOptions)
 	if err != nil {
@@ -248,6 +254,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		APIVersion:     pacafile.APIVersion,
 		Base:           baseManifest.Digest.String(),
 		Output:         digest.String(),
+		Policy:         policyDigest.String(),
 		Builder:        builder,
 		BuilderVersion: builderVersion,
 		Context:        contextDigest.String(),

@@ -12,15 +12,16 @@ import (
 // meaningful on one backend are documented as such; other platforms ignore
 // them or reject them at the API boundary.
 type CreateOptions struct {
-	Name        string
-	Network     string
-	Policies    []string
-	BootTimeout time.Duration
-	MemoryMiB   int
-	CPUCount    int
-	Shares      []run.Share
-	Secrets     []run.SecretSpec
-	Publish     []string
+	Name          string
+	Network       string
+	Policies      []string
+	NoImagePolicy bool
+	BootTimeout   time.Duration
+	MemoryMiB     int
+	CPUCount      int
+	Shares        []run.Share
+	Secrets       []run.SecretSpec
+	Publish       []string
 	// VTPM is only accepted by the Windows HCS runtime.
 	VTPM bool
 	// Linux guest overrides. Empty values use installed assets.

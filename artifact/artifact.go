@@ -83,6 +83,7 @@ const (
 	MediaTypeDiskChunkGzip          MediaType = "application/vnd.paca.disk.chunk.v1+gzip"
 	MediaTypeNVRAM                  MediaType = "application/vnd.paca.nvram.v1"
 	MediaTypeAgent                  MediaType = "application/vnd.paca.agent.v1+json"
+	MediaTypePolicy                 MediaType = "application/vnd.paca.policy.v1+yaml"
 	MediaTypeVHDXChunk              MediaType = "application/vnd.paca.vhdx.chunk.v1"
 	MediaTypeVHDXChunkGzip          MediaType = "application/vnd.paca.vhdx.chunk.v1+gzip"
 )
@@ -104,6 +105,7 @@ const (
 	AnnotationBuilderVersion     = "org.paca.builder-version"
 	AnnotationBase               = "org.paca.base"
 	AnnotationContext            = "org.paca.context"
+	AnnotationPolicy             = "org.paca.policy"
 )
 
 const (

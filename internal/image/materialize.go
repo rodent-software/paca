@@ -85,17 +85,8 @@ func Materialize(
 	if err := os.WriteFile(filepath.Join(tmp, "manifest.json"), manifestData, 0o644); err != nil {
 		return Source{}, err
 	}
-	for index, descriptor := range manifest.Blobs {
-		if descriptor.MediaType != artifact.MediaTypeAgent {
-			continue
-		}
-		data, err := readBlob(ctx, store, descriptor)
-		if err != nil {
-			return Source{}, fmt.Errorf("agent marker %d: %w", index, err)
-		}
-		if err := os.WriteFile(filepath.Join(tmp, "agent.json"), data, 0o644); err != nil {
-			return Source{}, err
-		}
+	if _, err := writeMetadataBlobs(ctx, manifest, store, tmp); err != nil {
+		return Source{}, err
 	}
 
 	rootfs := config.Boot == "rootfs" || config.DiskFormat == "rootfs" ||
@@ -113,7 +104,7 @@ func Materialize(
 			return Source{}, err
 		}
 		for _, descriptor := range others {
-			if descriptor.MediaType == artifact.MediaTypeAgent {
+			if descriptor.MediaType == artifact.MediaTypeAgent || descriptor.MediaType == artifact.MediaTypePolicy {
 				continue
 			}
 			return Source{}, fmt.Errorf("unsupported rootfs media type %s", descriptor.MediaType)
@@ -157,7 +148,7 @@ func Materialize(
 		var offset int64
 		for index, descriptor := range manifest.Blobs {
 			switch descriptor.MediaType {
-			case artifact.MediaTypeAgent:
+			case artifact.MediaTypeAgent, artifact.MediaTypePolicy:
 				continue
 			case artifact.MediaTypeNVRAM:
 				nvram, err := readBlob(ctx, store, descriptor)
@@ -247,6 +238,36 @@ func Materialize(
 		return Source{}, err
 	}
 	return source, nil
+}
+
+// writeMetadataBlobs extracts small metadata blobs next to the image payload:
+// the agent marker and an optional default network policy.
+func writeMetadataBlobs(ctx context.Context, manifest artifact.Manifest, store artifact.BlobStore, dir string) (hasPolicy bool, err error) {
+	for index, descriptor := range manifest.Blobs {
+		switch descriptor.MediaType {
+		case artifact.MediaTypeAgent:
+			data, err := readBlob(ctx, store, descriptor)
+			if err != nil {
+				return false, fmt.Errorf("agent marker %d: %w", index, err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "agent.json"), data, 0o644); err != nil {
+				return false, err
+			}
+		case artifact.MediaTypePolicy:
+			if hasPolicy {
+				return false, fmt.Errorf("blob %d: duplicate policy blob", index)
+			}
+			data, err := readBlob(ctx, store, descriptor)
+			if err != nil {
+				return false, fmt.Errorf("policy blob %d: %w", index, err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), data, 0o644); err != nil {
+				return false, err
+			}
+			hasPolicy = true
+		}
+	}
+	return hasPolicy, nil
 }
 
 func readBlob(ctx context.Context, store artifact.BlobStore, descriptor artifact.Descriptor) ([]byte, error) {

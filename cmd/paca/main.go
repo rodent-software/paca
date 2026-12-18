@@ -136,7 +136,7 @@ Usage:
   paca assets install-linux [--home <path>] [--force] [--repo <url>]
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--rootfs memory|disk|copy] [--cpu <n>]
-             [--memory <MiB>] [--network none|nat] [--policy <preset|file>]... [--user <user>] [--snapshot <name>]
+             [--memory <MiB>] [--network none|nat] [--policy <preset|file>]... [--no-image-policy] [--user <user>] [--snapshot <name>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]... [--vtpm]
              [--secret <id>=<source>[,target=<guest-path>]]...
              [--secret-file <path|->]...
@@ -144,7 +144,7 @@ Usage:
              [--boot-timeout <seconds>]
              [--timeout <seconds>] [--keep]
              [-- <command>]
-  paca create <image> [--name <name>] [--network none|nat|bridge] [--policy <preset|file>]... [--rootfs memory|disk|copy] [--memory <MiB>]
+  paca create <image> [--name <name>] [--network none|nat|bridge] [--policy <preset|file>]... [--no-image-policy] [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]... [--snapshot <name>] [--vtpm]
               [--secret <id>=<source>[,target=<guest-path>]]...
               [--secret-file <path|->]...
@@ -302,6 +302,9 @@ func buildCommand(args []string) {
 		fmt.Printf("platform   %s/%s\n", plan.Platform.OS, plan.Platform.Arch)
 		fmt.Printf("boot       %s\n", plan.Platform.Boot)
 		fmt.Printf("from       %s\n", definition.From)
+		if definition.Image.Policy != "" {
+			fmt.Printf("policy     %s\n", definition.Image.Policy)
+		}
 		fmt.Printf("backend    %s\n", plan.Backend)
 		fmt.Printf("shell      %s\n", plan.File.Build.Shell)
 		fmt.Printf("network    %s\n", effectiveNetwork(plan.Platform, plan.File.Build.Network))
@@ -661,6 +664,9 @@ func imageInspect(args []string) {
 		}
 	} else {
 		fmt.Println("agent      not prepared")
+	}
+	if summary.PolicyDigest != "" {
+		fmt.Printf("policy     %s (default)\n", summary.PolicyDigest)
 	}
 	if summary.AssembledAt != "" {
 		fmt.Printf("assembled  %s (%d chunks)\n", summary.AssembledAt, summary.Chunks)

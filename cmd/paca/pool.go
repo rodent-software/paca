@@ -186,6 +186,14 @@ func parsePoolFill(args []string) (runtime.CreateOptions, string, int, string, e
 			options.Policies = append(options.Policies, value)
 		case strings.HasPrefix(args[i], "--policy="):
 			options.Policies = append(options.Policies, strings.TrimPrefix(args[i], "--policy="))
+		case args[i] == "--no-image-policy":
+			options.NoImagePolicy = true
+		case strings.HasPrefix(args[i], "--no-image-policy="):
+			value, err := strconv.ParseBool(strings.TrimPrefix(args[i], "--no-image-policy="))
+			if err != nil {
+				return options, image, slots, homePath, err
+			}
+			options.NoImagePolicy = value
 		case args[i] == "--slots":
 			value, err := next("--slots")
 			if err != nil {

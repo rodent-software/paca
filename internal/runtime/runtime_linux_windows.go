@@ -605,7 +605,7 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 			_ = os.RemoveAll(runDir)
 		}
 	}()
-	policy, err = preparePolicy(options.Policies, network, runDir)
+	policy, err = preparePolicyForImage(img, options.Policies, network, runDir, options.NoImagePolicy)
 	if err != nil {
 		return 0, err
 	}
@@ -828,7 +828,7 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 			_ = os.RemoveAll(runDir)
 		}
 	}()
-	policy, err = preparePolicy(options.Policies, network, runDir)
+	policy, err = preparePolicyForImage(img, options.Policies, network, runDir, options.NoImagePolicy)
 	if err != nil {
 		return run.State{}, err
 	}
@@ -1458,7 +1458,7 @@ func commitLinuxWindows(homeDir, runName, imageName string, force bool, state ru
 }
 
 func copyLinuxRunConfig(runDir, imageDir string) {
-	for _, name := range []string{"config.json", "agent.json"} {
+	for _, name := range []string{"config.json", "agent.json", "policy.yaml"} {
 		data, err := os.ReadFile(filepath.Join(runDir, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue

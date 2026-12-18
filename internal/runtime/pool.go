@@ -141,7 +141,7 @@ func removePoolSlotLocked(homeDir, slot string) error {
 func PoolFingerprint(imageDir string) (string, error) {
 	digest := sha256.New()
 	prepareHostFingerprint(digest)
-	for _, name := range []string{"config.json", "agent.json", "source.json", "manifest.json"} {
+	for _, name := range []string{"config.json", "agent.json", "policy.yaml", "source.json", "manifest.json"} {
 		data, err := os.ReadFile(filepath.Join(imageDir, name))
 		if err == nil {
 			fmt.Fprintf(digest, "%s\x00%s\x00", name, data)
@@ -169,6 +169,9 @@ func poolProfileFor(homeDir, imageName string, options CreateOptions) (poolProfi
 	}
 	if options.VTPM || img.Config.VTPM {
 		return poolProfile{}, errors.New("--vtpm cannot be combined with --pool")
+	}
+	if !options.NoImagePolicy && len(img.Policy) > 0 && normalizePoolNetwork(options.Network) == "nat" {
+		return poolProfile{}, errors.New("image default policy cannot be combined with the warm pool; warm pool slots do not carry a policy")
 	}
 	fingerprint, err := PoolFingerprint(imageDir)
 	if err != nil {
@@ -653,6 +656,9 @@ func startPoolFill(homeDir, imageName string, options CreateOptions, target int)
 	}
 	args := []string{"__poolfill", "--home", homeDir, "--image", imageName,
 		"--network", options.Network, "--slots", strconv.Itoa(target)}
+	if options.NoImagePolicy {
+		args = append(args, "--no-image-policy")
+	}
 	if options.CPUCount > 0 {
 		args = append(args, "--cpu", strconv.Itoa(options.CPUCount))
 	}

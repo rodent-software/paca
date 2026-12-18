@@ -214,8 +214,11 @@ func builderProvenance(plan pacafile.Plan) (name, version string) {
 // buildContextDigest hashes the declared context when it can affect the build.
 // A build with no context and only absolute copy sources has no context input.
 func buildContextDigest(plan pacafile.Plan, lockPath string) (artifact.Digest, error) {
+	if _, _, err := pacafile.ResolvePolicy(plan.File); err != nil {
+		return "", err
+	}
 	contextDir := plan.File.Context.Dir
-	used := contextDir != ""
+	used := contextDir != "" || pacafile.PolicyUsesContext(plan.File)
 	if !used {
 		for _, step := range plan.File.Build.Steps {
 			if step.Copy != nil && !filepath.IsAbs(step.Copy.From) {
@@ -242,6 +245,24 @@ func buildContextDigest(plan pacafile.Plan, lockPath string) (artifact.Digest, e
 		return "", fmt.Errorf("digest build context %s: %w", contextDir, err)
 	}
 	return digest, nil
+}
+
+// outputPolicy resolves the default policy saved with a build. An explicit
+// image.policy in the Pacafile overrides any policy inherited from the base
+// image, and the policy is stored as a content-addressed artifact blob.
+func outputPolicy(plan pacafile.Plan, built image.Image) ([]byte, artifact.Digest, error) {
+	data, _, err := pacafile.ResolvePolicy(plan.File)
+	if err != nil {
+		return nil, "", err
+	}
+	if data == nil && len(built.Policy) > 0 {
+		data = built.Policy
+	}
+	var digest artifact.Digest
+	if len(data) > 0 {
+		digest = artifact.FromBytes(data)
+	}
+	return data, digest, nil
 }
 
 // buildAnnotations returns the provenance annotations written to the output

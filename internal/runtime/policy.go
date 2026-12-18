@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/netpolicy"
 	"rodent.software/paca/internal/run"
 )
@@ -16,18 +17,42 @@ const (
 	networkLogName     = "network.jsonl"
 )
 
-// preparePolicy loads and snapshots a run's effective policy before boot.
+// preparePolicy loads and snapshots a run's explicit policy before boot. It
+// keeps the no-image default used by callers that have no image yet.
 func preparePolicy(sources []string, network, runDir string) (*netpolicy.Policy, error) {
-	if len(sources) == 0 {
+	return preparePolicyForImage(image.Image{}, sources, network, runDir, false)
+}
+
+// preparePolicyForImage resolves the effective policy for a run. An image's
+// embedded default policy is the lowest-precedence layer and applies whenever
+// networking is enabled; explicit --policy sources are layered above it. Deny
+// rules and restrictive defaults in any layer remain binding.
+func preparePolicyForImage(img image.Image, sources []string, network, runDir string, noImagePolicy bool) (*netpolicy.Policy, error) {
+	if network != "nat" {
+		if len(sources) > 0 {
+			return nil, errors.New("--policy requires --network nat; --network none has no network")
+		}
 		return nil, nil
 	}
-	if network != "nat" {
-		return nil, errors.New("--policy requires --network nat; --network none has no network")
+	var policies []*netpolicy.Policy
+	if !noImagePolicy && len(img.Policy) > 0 {
+		imagePolicy, err := netpolicy.LoadData(img.Policy, "image:"+img.PolicyDigest())
+		if err != nil {
+			return nil, fmt.Errorf("image default policy: %w", err)
+		}
+		policies = append(policies, imagePolicy)
 	}
-	policy, err := netpolicy.Load(sources)
-	if err != nil {
-		return nil, err
+	if len(sources) > 0 {
+		explicit, err := netpolicy.Load(sources)
+		if err != nil {
+			return nil, err
+		}
+		policies = append(policies, explicit)
 	}
+	if len(policies) == 0 {
+		return nil, nil
+	}
+	policy := netpolicy.Merge(policies...)
 	if err := policy.SaveSnapshot(filepath.Join(runDir, policySnapshotName)); err != nil {
 		return nil, fmt.Errorf("save network policy: %w", err)
 	}

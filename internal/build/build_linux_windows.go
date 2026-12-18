@@ -131,13 +131,14 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 
 	startRun := func(imageName string) error {
 		_, err := pacaRuntime.Create(homeDir, imageName, pacaRuntime.CreateOptions{
-			Name:       runName,
-			Network:    network,
-			RootfsMode: "copy",
-			CPUCount:   plan.File.Resources.CPU,
-			MemoryMiB:  memory,
-			Shares:     cacheShares,
-			Secrets:    secretSpecs,
+			Name:          runName,
+			Network:       network,
+			NoImagePolicy: true,
+			RootfsMode:    "copy",
+			CPUCount:      plan.File.Resources.CPU,
+			MemoryMiB:     memory,
+			Shares:        cacheShares,
+			Secrets:       secretSpecs,
 		})
 		return err
 	}
@@ -283,6 +284,10 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 			return fmt.Errorf("load committed image: %w", err)
 		}
 	}
+	policyData, policyDigest, err := outputPolicy(plan, built)
+	if err != nil {
+		return err
+	}
 	out, err := artifact.ParseReference(plan.Target)
 	if err != nil {
 		return err
@@ -291,6 +296,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		Log:         func(message string) { fmt.Fprintln(log, message) },
 		Annotations: buildAnnotations(plan, baseManifest.Digest, contextDigest),
 		Agent:       outputAgent(built),
+		Policy:      policyData,
 	}
 	digest, err := image.SaveWithOptions(ctx, built, out, store, saveOptions)
 	if err != nil {
@@ -311,6 +317,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		APIVersion:     pacafile.APIVersion,
 		Base:           baseManifest.Digest.String(),
 		Output:         digest.String(),
+		Policy:         policyDigest.String(),
 		Builder:        builder,
 		BuilderVersion: builderVersion,
 		Context:        contextDigest.String(),

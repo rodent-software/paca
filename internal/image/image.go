@@ -51,6 +51,7 @@ type Image struct {
 	Dir           string
 	Config        Config
 	Agent         *AgentMarker
+	Policy        []byte
 	Source        *Source
 	Manifest      *artifact.Manifest
 	ManifestBytes []byte
@@ -61,6 +62,15 @@ type Image struct {
 
 // Prepared reports whether the image has an agent marker.
 func (i Image) Prepared() bool { return i.Agent != nil }
+
+// PolicyDigest returns the content digest of the image's default policy, or
+// the empty string when the image has none.
+func (i Image) PolicyDigest() string {
+	if len(i.Policy) == 0 {
+		return ""
+	}
+	return artifact.FromBytes(i.Policy).String()
+}
 
 // GuestPlatform is the image's guest platform.
 func (i Image) GuestPlatform() artifact.Platform {
@@ -110,6 +120,11 @@ func Load(dir string) (Image, error) {
 			return Image{}, fmt.Errorf("%s: agent.json: %w", absolute, err)
 		}
 		image.Agent = &marker
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Image{}, err
+	}
+	if data, err := os.ReadFile(filepath.Join(absolute, "policy.yaml")); err == nil {
+		image.Policy = data
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Image{}, err
 	}
@@ -187,6 +202,7 @@ type Summary struct {
 	InstalledAt    string             `json:"installedAt,omitempty"`
 	AssembledAt    string             `json:"assembledAt,omitempty"`
 	Chunks         int                `json:"chunks,omitempty"`
+	PolicyDigest   string             `json:"policyDigest,omitempty"`
 	Manifest       *artifact.Manifest `json:"manifest,omitempty"`
 }
 
@@ -223,6 +239,7 @@ func (i Image) Summary() Summary {
 		DiskFormat:     i.Config.EffectiveDiskFormat(),
 		VTPM:           i.Config.VTPM,
 		Prepared:       i.Prepared(),
+		PolicyDigest:   i.PolicyDigest(),
 		Manifest:       i.Manifest,
 		LegacyManifest: i.LegacyManifest,
 	}

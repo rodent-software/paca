@@ -13,8 +13,10 @@ lists their tags, architectures, and digests. Follow the [quickstart](quickstart
 to pull Alpine or [configure a remote](share-images.md) for other images.
 
 Run `paca image list` to see local image names. Run
-`paca image inspect paca-quickstart` to see the platform and source of the
-image pulled in the quickstart.
+`paca image inspect paca-quickstart` to see the platform, source, and any
+default egress policy digest of the image pulled in the quickstart. Images
+built with an `image.policy` field carry that policy as a separate artifact
+blob, so pulling or pushing the image distributes the policy with it.
 
 ## Bring your own base
 

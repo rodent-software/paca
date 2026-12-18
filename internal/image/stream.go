@@ -120,17 +120,8 @@ func MaterializeStreamed(
 	if err := os.WriteFile(filepath.Join(tmp, "manifest.json"), manifestData, 0o644); err != nil {
 		return Source{}, err
 	}
-	for index, descriptor := range manifest.Blobs {
-		if descriptor.MediaType != artifact.MediaTypeAgent {
-			continue
-		}
-		data, err := readBlob(ctx, store, descriptor)
-		if err != nil {
-			return Source{}, fmt.Errorf("agent marker %d: %w", index, err)
-		}
-		if err := os.WriteFile(filepath.Join(tmp, "agent.json"), data, 0o644); err != nil {
-			return Source{}, err
-		}
+	if _, err := writeMetadataBlobs(ctx, manifest, store, tmp); err != nil {
+		return Source{}, err
 	}
 	layerDir := filepath.Join(tmp, RootfsLayersDirectory)
 	if err := os.MkdirAll(layerDir, 0o755); err != nil {
@@ -141,7 +132,7 @@ func MaterializeStreamed(
 		return Source{}, err
 	}
 	for _, descriptor := range others {
-		if descriptor.MediaType == artifact.MediaTypeAgent {
+		if descriptor.MediaType == artifact.MediaTypeAgent || descriptor.MediaType == artifact.MediaTypePolicy {
 			continue
 		}
 		return Source{}, fmt.Errorf("unsupported rootfs media type %s", descriptor.MediaType)

@@ -15,6 +15,7 @@ func TestMediaTypeContract(t *testing.T) {
 		MediaTypeDiskChunkGzip:          "application/vnd.paca.disk.chunk.v1+gzip",
 		MediaTypeNVRAM:                  "application/vnd.paca.nvram.v1",
 		MediaTypeAgent:                  "application/vnd.paca.agent.v1+json",
+		MediaTypePolicy:                 "application/vnd.paca.policy.v1+yaml",
 		MediaTypeVHDXChunk:              "application/vnd.paca.vhdx.chunk.v1",
 		MediaTypeVHDXChunkGzip:          "application/vnd.paca.vhdx.chunk.v1+gzip",
 	}
@@ -43,6 +44,7 @@ func TestAnnotationContract(t *testing.T) {
 		AnnotationBuilderVersion:     "org.paca.builder-version",
 		AnnotationBase:               "org.paca.base",
 		AnnotationContext:            "org.paca.context",
+		AnnotationPolicy:             "org.paca.policy",
 	}
 	for got, expected := range want {
 		if got != expected {

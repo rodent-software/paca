@@ -131,3 +131,39 @@ func TestOutputAgentClearsInstallTime(t *testing.T) {
 		t.Fatal("image without an agent got one")
 	}
 }
+
+func TestBuildContextIncludesPolicyFile(t *testing.T) {
+	dir := t.TempDir()
+	policyPath := filepath.Join(dir, "policies", "agent.yaml")
+	if err := os.MkdirAll(filepath.Dir(policyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(policyPath, []byte("version: 1\ndefault: deny\nrules: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan := pacafile.Plan{File: pacafile.File{
+		Context: pacafile.Context{Dir: dir},
+		Image:   pacafile.Image{Policy: "policies/agent.yaml"},
+		Build:   pacafile.Build{Steps: []pacafile.Step{}},
+	}}
+	first, err := buildContextDigest(plan, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == "" {
+		t.Fatal("policy file was not hashed into the context")
+	}
+	if err := os.WriteFile(policyPath, []byte("version: 1\ndefault: allow\nrules: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, err := buildContextDigest(plan, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("policy change did not change the context digest")
+	}
+	if _, _, err := pacafile.ResolvePolicy(pacafile.File{Image: pacafile.Image{Policy: "missing.yaml"}}); err == nil {
+		t.Fatal("missing policy file accepted")
+	}
+}

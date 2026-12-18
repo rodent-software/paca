@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"rodent.software/paca/artifact"
+	"rodent.software/paca/internal/netpolicy"
 )
 
 // Version is the current Pacafile schema version. It is optional in a file;
@@ -122,6 +123,9 @@ type Image struct {
 	User       string            `yaml:"user,omitempty"`
 	Entrypoint []string          `yaml:"entrypoint,omitempty"`
 	Cmd        []string          `yaml:"cmd,omitempty"`
+	// Policy names a built-in preset or a YAML/JSON policy file embedded in
+	// the image artifact as its default egress policy.
+	Policy string `yaml:"policy,omitempty"`
 }
 
 type Secret struct {
@@ -803,6 +807,7 @@ var knownFields = []string{
 	"os", "arch", "cpu", "memory", "dir",
 	"workdir", "user", "shell", "network", "timeout", "env", "secrets", "caches", "steps",
 	"run", "copy", "reboot", "cache", "to", "mode", "owner", "id", "target",
+	"image", "entrypoint", "cmd", "policy",
 }
 
 // typeFields narrows a field suggestion to the struct that produced the error.
@@ -812,6 +817,7 @@ var typeFields = map[string][]string{
 	"Resources":  {"cpu", "memory"},
 	"Build":      {"workdir", "user", "shell", "network", "timeout", "env", "secrets", "caches", "steps"},
 	"Context":    {"dir"},
+	"Image":      {"env", "workdir", "user", "entrypoint", "cmd", "policy"},
 	"Step":       {"run", "copy", "reboot", "workdir", "user", "shell", "timeout", "cache", "env", "secrets", "caches"},
 	"CopyStep":   {"from", "to", "mode", "owner"},
 	"RebootStep": {"timeout"},
@@ -915,9 +921,52 @@ func min(values ...int) int {
 	return smallest
 }
 
+// PolicyUsesContext reports whether image.policy names a relative policy file
+// and therefore makes the build context an input to the image artifact.
+func PolicyUsesContext(file File) bool {
+	source := strings.TrimSpace(file.Image.Policy)
+	if source == "" || netpolicy.IsPreset(source) {
+		return false
+	}
+	return !filepath.IsAbs(source)
+}
+
+// ResolvePolicy reads and validates the default policy declared by
+// image.policy. A preset name resolves to the built-in document, and a file
+// path is resolved relative to the build context directory (or the current
+// directory when context is unset), matching copy sources.
+func ResolvePolicy(file File) ([]byte, string, error) {
+	source := strings.TrimSpace(file.Image.Policy)
+	if source == "" {
+		return nil, "", nil
+	}
+	var data []byte
+	var err error
+	if netpolicy.IsPreset(source) {
+		data, err = netpolicy.SourceData(source)
+	} else {
+		path := source
+		if !filepath.IsAbs(path) {
+			base := file.Context.Dir
+			if base == "" {
+				base = "."
+			}
+			path = filepath.Join(base, path)
+		}
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("image.policy %q: %w", source, err)
+	}
+	if _, err := netpolicy.LoadData(data, source); err != nil {
+		return nil, "", fmt.Errorf("image.policy %q: %w", source, err)
+	}
+	return data, source, nil
+}
+
 // CheckFiles verifies the parts of a Pacafile that touch the host filesystem:
-// the context directory and every copy source. Run it after Validate for a
-// `--check` that fails before booting a VM.
+// the context directory, default policy and every copy source. Run it after
+// Validate for a `--check` that fails before booting a VM.
 func CheckFiles(file File) error {
 	contextDir := file.Context.Dir
 	if contextDir != "" {
@@ -928,6 +977,9 @@ func CheckFiles(file File) error {
 		if !info.IsDir() {
 			return fmt.Errorf("context %s is not a directory", contextDir)
 		}
+	}
+	if _, _, err := ResolvePolicy(file); err != nil {
+		return err
 	}
 	for index, step := range file.Build.Steps {
 		if step.Copy == nil {
@@ -991,6 +1043,7 @@ type Lock struct {
 	APIVersion     string `yaml:"apiVersion"`
 	Base           string `yaml:"base"`
 	Output         string `yaml:"output"`
+	Policy         string `yaml:"policy,omitempty"`
 	Builder        string `yaml:"builder,omitempty"`
 	BuilderVersion string `yaml:"builderVersion,omitempty"`
 	Context        string `yaml:"context,omitempty"`

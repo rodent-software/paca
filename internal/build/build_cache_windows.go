@@ -579,13 +579,14 @@ func (b *windowsBuild) ensureWindowsRun(ctx context.Context) error {
 		return nil
 	}
 	options := pacaRuntime.CreateOptions{
-		Name:        b.runName,
-		Network:     b.network,
-		CPUCount:    b.cpu,
-		MemoryMiB:   b.memoryMiB,
-		VTPM:        b.vtpm,
-		WatchParent: true,
-		Secrets:     b.secretSpecs,
+		Name:          b.runName,
+		Network:       b.network,
+		NoImagePolicy: true,
+		CPUCount:      b.cpu,
+		MemoryMiB:     b.memoryMiB,
+		VTPM:          b.vtpm,
+		WatchParent:   true,
+		Secrets:       b.secretSpecs,
 	}
 	if b.parentSnapshot != nil {
 		if b.cache == nil {

@@ -26,6 +26,9 @@ type SaveOptions struct {
 	// Agent overrides agent.json when set. Builders clear volatile install
 	// timestamps so unchanged builds keep a stable artifact digest.
 	Agent *AgentMarker
+	// Policy overrides policy.yaml when set. A non-nil empty slice suppresses
+	// the local image's default policy; nil reads policy.yaml when present.
+	Policy []byte
 	// Reference overrides the reference recorded in the manifest. Remote
 	// stores rewrite a reference to its in-repository image key, while the
 	// manifest should keep the user-facing reference.
@@ -94,6 +97,26 @@ func SaveWithOptions(ctx context.Context, img Image, ref artifact.Reference, sto
 		manifest.Blobs = append(manifest.Blobs, descriptor)
 	} else if !os.IsNotExist(err) {
 		return "", err
+	}
+	var policy []byte
+	if options.Policy != nil {
+		policy = options.Policy
+	} else {
+		policy, err = os.ReadFile(filepath.Join(img.Dir, "policy.yaml"))
+		if err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		if os.IsNotExist(err) {
+			policy = nil
+		}
+	}
+	if len(policy) > 0 {
+		descriptor, err := putBytes(ctx, store, artifact.MediaTypePolicy, policy)
+		if err != nil {
+			return "", err
+		}
+		manifest.Blobs = append(manifest.Blobs, descriptor)
+		manifest.Annotations[artifact.AnnotationPolicy] = descriptor.Digest.String()
 	}
 	if img.IsRootfs() {
 		layers, err := img.RootfsLayers()

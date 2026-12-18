@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/netpolicy"
 	"rodent.software/paca/internal/run"
 )
 
@@ -114,4 +117,55 @@ func TestPreserveNetworkLog(t *testing.T) {
 	if !strings.Contains(logged, destination) {
 		t.Fatalf("logged path = %q", logged)
 	}
+}
+
+func TestPreparePolicyForImageDefaultAndLayers(t *testing.T) {
+	dir := t.TempDir()
+	img := image.Image{Policy: []byte("version: 1\ndefault: deny\nrules:\n  - id: allow-lab\n    action: allow\n    ip: 203.0.113.1\n    ports: [443]\n    protocols: [tcp]\n")}
+	policy, err := preparePolicyForImage(img, nil, "nat", dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(policy.Layers) != 1 || policy.Layers[0].Source != "image:"+img.PolicyDigest() {
+		t.Fatalf("policy = %+v", policy)
+	}
+	if decision := policy.Evaluate(netpolicy.Destination{IP: netip.MustParseAddr("203.0.113.1"), Port: 443, Protocol: "tcp"}); !decision.Allow {
+		t.Fatalf("image policy denied its allow rule: %+v", decision)
+	}
+	if decision := policy.Evaluate(netpolicy.Destination{IP: netip.MustParseAddr("203.0.113.2"), Port: 443, Protocol: "tcp"}); decision.Allow {
+		t.Fatalf("image policy allowed an unlisted address: %+v", decision)
+	}
+	layered, err := preparePolicyForImage(img, []string{"open"}, "nat", dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(layered.Layers) != 2 {
+		t.Fatalf("layers = %d", len(layered.Layers))
+	}
+	if decision := layered.Evaluate(netpolicy.Destination{IP: netip.MustParseAddr("203.0.113.2"), Port: 443, Protocol: "tcp"}); decision.Allow {
+		t.Fatalf("--policy open widened the image default policy: %+v", decision)
+	}
+	disabled, err := preparePolicyForImage(img, []string{"open"}, "nat", dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(disabled.Layers) != 1 || disabled.Layers[0].Source != "open" {
+		t.Fatalf("disabled image policy = %+v", disabled)
+	}
+	none, err := preparePolicyForImage(img, nil, "nat", dir, true)
+	if err != nil || none != nil {
+		t.Fatalf("no-image-policy = %+v, %v", none, err)
+	}
+	t.Run("network none ignores image default", func(t *testing.T) {
+		policy, err := preparePolicyForImage(img, nil, "none", t.TempDir(), false)
+		if err != nil || policy != nil {
+			t.Fatalf("network none = %+v, %v", policy, err)
+		}
+	})
+	t.Run("invalid image policy fails", func(t *testing.T) {
+		bad := image.Image{Policy: []byte("version: 1\ndefault: maybe\n")}
+		if _, err := preparePolicyForImage(bad, nil, "nat", t.TempDir(), false); err == nil {
+			t.Fatal("invalid image policy accepted")
+		}
+	})
 }
