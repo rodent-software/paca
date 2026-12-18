@@ -1,6 +1,6 @@
 ---
 title: "kvm: validate the arm64 direct VMM on real arm64 KVM hardware"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T00:09:37Z
 labels:

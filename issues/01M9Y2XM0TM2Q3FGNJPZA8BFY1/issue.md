@@ -1,6 +1,6 @@
 ---
 title: "Tracking: replace Cloud Hypervisor with the direct KVM VMM"
-state: open
+state: closed
 author: keenan
 created: 2026-12-16T00:09:32Z
 labels:
