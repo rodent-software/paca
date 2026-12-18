@@ -3,7 +3,7 @@ title: "netpolicy: host-enforced egress policy and audit proxy"
 state: open
 author: keenan
 base: main
-head: cbfd581f8becd381b819ad64374b463df51fd4f7
+head: 1a5d7c9f2ff4c4506535f97089304029a20338b4
 head_ref: network-policy
 closes:
   - 01MA52K9K1Z6JSW874KZZ2FGCV
