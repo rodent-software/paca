@@ -1,6 +1,6 @@
 ---
 title: "sandbox: stable programmatic API and SDK for VM lifecycle and exec"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T17:19:07Z
 labels:
