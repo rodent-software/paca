@@ -1,6 +1,6 @@
 ---
 title: "security: harden secret mount source handling, target placement, state, cleanup and build fingerprints"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T21:21:34Z
 ---

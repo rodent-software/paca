@@ -1,6 +1,6 @@
 ---
 title: "security: harden secret mounts, source state, cleanup and cache keys"
-state: open
+state: merged
 author: keenan
 base: main
 head: 493ca5fb4cfc299eabbe783ccbe5eb7f62b0b41b
@@ -8,6 +8,10 @@ head_ref: fix/secret-mount-hardening
 closes:
   - 01MA5GG7RFS4X2FR08W53KYF3F
 created: 2026-12-18T21:32:48Z
+merged_base: 5812ebb3bb5258577cbd2f8c7f264829e22455a4
+merged_head: 493ca5fb4cfc299eabbe783ccbe5eb7f62b0b41b
+merged_by: keenan
+merged_at: 2026-12-18T21:33:58Z
 ---
 Implements the secret-mount hardening requested in #207:
 
