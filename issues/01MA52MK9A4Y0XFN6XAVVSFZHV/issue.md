@@ -1,6 +1,6 @@
 ---
 title: "sandbox: evaluate remote execution and filesystem handoff between hosts"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T17:19:17Z
 labels:
