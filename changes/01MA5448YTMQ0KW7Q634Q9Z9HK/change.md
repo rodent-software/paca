@@ -1,5 +1,5 @@
 ---
-title: "netpolicy: host-enforced egress policy and audit proxy"
+title: "netpolicy: host-enforced L3/L4 egress policy and audit log"
 state: open
 author: keenan
 base: main
