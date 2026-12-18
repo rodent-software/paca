@@ -124,9 +124,12 @@ static PacaVZ *paca_vz_create(const char *disk_path,
         NSURL *diskURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:disk_path]];
         NSError *nativeError = nil;
         VZDiskImageStorageDeviceAttachment *attachment =
-            [[[VZDiskImageStorageDeviceAttachment alloc] initWithURL:diskURL
-                                                            readOnly:NO
-                                                               error:&nativeError] autorelease];
+            [[[VZDiskImageStorageDeviceAttachment alloc]
+                initWithURL:diskURL
+                   readOnly:NO
+                cachingMode:VZDiskImageCachingModeCached
+          synchronizationMode:VZDiskImageSynchronizationModeFsync
+                      error:&nativeError] autorelease];
         if (attachment == nil) {
             paca_vz_set_error(error, nativeError != nil ? [nativeError localizedDescription]
                                                          : @"could not attach disk");

@@ -470,12 +470,12 @@ func configureNetwork(_ context.Context, client *guest.Client, state run.State, 
 
 func macOSNetworkScript(address, gateway string) string {
 	return fmt.Sprintf(`count=0
-for i in $(seq 1 55); do
+for i in $(seq 1 550); do
   /sbin/ifconfig en0 inet %s netmask 255.255.255.0 >/dev/null 2>&1
   if /sbin/ifconfig en0 | /usr/bin/awk '/inet /{print $2}' | /usr/bin/grep -qx '%s'; then
     count=$((count + 1)); [ $count -ge 2 ] && break
   else count=0; fi
-  sleep 1
+  sleep 0.1
 done
 /sbin/route -n add -net default %s >/dev/null 2>&1
 printf 'nameserver %s\n' | /usr/bin/tee /etc/resolv.conf >/dev/null
@@ -534,13 +534,9 @@ func prepareWorkspace(client *guest.Client, shares []run.Share) error {
 			return nil
 		}
 	}
-	script := `/bin/mkdir -p /run/vole && /bin/chmod 0777 /run/vole
+	script := `/bin/mkdir -p /run/vole /workspace && /bin/chmod 0777 /run/vole
 if /sbin/mount | /usr/bin/grep -Fq ' on /workspace '; then exit 0; fi
-size=$((4096 * 1024 * 1024 / 512))
-device=$(/usr/bin/hdiutil attach -nomount "ram://$size" | /usr/bin/head -n 1 | /usr/bin/awk '{print $1}')
-[ -n "$device" ] || { echo "no RAM disk device"; exit 1; }
-/sbin/newfs_hfs -v paca-workspace "$device" >/dev/null || exit 1
-/sbin/mount -t hfs "$device" /workspace || exit 1
+/sbin/mount_tmpfs -s 4g /workspace || exit 1
 /bin/chmod 0777 /workspace
 `
 	var output strings.Builder

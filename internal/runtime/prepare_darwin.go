@@ -354,11 +354,21 @@ func installAgent(runner sshRunner, agent []byte, port uint32) error {
 	if result, err := runner.run([]string{"/bin/sh", "-c", "cat > /tmp/dev.paca.agent.plist"}, []byte(plist), 30*time.Second); err != nil || result.status != 0 {
 		return fmt.Errorf("upload launchd plist: %v %s", err, result.stderr)
 	}
-	if err := sudo("/usr/bin/install -m 0644 -o root -g wheel /tmp/dev.paca.agent.plist /Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
+	// launchd scans /Library/Apple/System/Library/LaunchDaemons with the
+	// system daemons early in boot. Jobs in /Library/LaunchDaemons wait for
+	// the ServiceManagement auxiliary bootstrapper (smd), which adds seconds
+	// to agent readiness on a cold boot.
+	if err := sudo("/bin/mkdir -p /Library/Apple/System/Library/LaunchDaemons"); err != nil {
+		return err
+	}
+	if err := sudo("/usr/bin/install -m 0644 -o root -g wheel /tmp/dev.paca.agent.plist /Library/Apple/System/Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
+		return err
+	}
+	if err := sudo("/bin/rm -f /Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
 		return err
 	}
 	_, _ = runner.run([]string{"/bin/sh", "-c", "sudo -n /bin/launchctl bootout system/dev.paca.agent 2>/dev/null || true"}, nil, 30*time.Second)
-	if err := sudo("/bin/launchctl bootstrap system /Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
+	if err := sudo("/bin/launchctl bootstrap system /Library/Apple/System/Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
 		return err
 	}
 	synthetic := `set -eu
