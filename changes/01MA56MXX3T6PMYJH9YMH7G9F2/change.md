@@ -3,7 +3,7 @@ title: "netpolicy: enforce policy on macOS VZ guests"
 state: open
 author: keenan
 base: network-policy-windows
-head: 62c6fb4f791fc33a7da20afb8f479cd5e565d025
+head: 0aa1107b31ab2762fdde83aa08dfd2322146c7f8
 head_ref: network-policy-macos
 created: 2026-12-18T18:29:22Z
 ---
