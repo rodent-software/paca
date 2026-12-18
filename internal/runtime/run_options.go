@@ -23,8 +23,9 @@ type RunOptions struct {
 	BootTimeout time.Duration
 	Keep        bool
 	Timing      bool
-	RootfsMode  string // Linux: "memory" (tmpfs overlay), "disk" (ext4 upper) or "copy"
-	Network     string // "none" (default) or "nat"
+	RootfsMode  string   // Linux: "memory" (tmpfs overlay), "disk" (ext4 upper) or "copy"
+	Network     string   // "none" (default) or "nat"
+	Policies    []string // --policy presets or YAML/JSON policy files
 	Shares      []run.Share
 	Publish     []string
 	VTPM        bool   // Windows: boot HCS with a vTPM and Secure Boot

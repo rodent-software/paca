@@ -93,7 +93,7 @@ func main() {
 		if err := assetsCommand(os.Args[2:]); err != nil {
 			fail(err)
 		}
-	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "capabilities", "pool", "__vmhost", "__poolfill":
+	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "network", "capabilities", "pool", "__vmhost", "__poolfill":
 		sessionCommand(os.Args[1], os.Args[2:])
 	case "snapshot":
 		if err := snapshotCommand(os.Args[2:]); err != nil {
@@ -132,13 +132,13 @@ Usage:
   paca assets install-linux [--home <path>] [--force] [--repo <url>]
   paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
              [--rootfs memory|disk|copy] [--cpu <n>]
-             [--memory <MiB>] [--network none|nat] [--user <user>] [--snapshot <name>]
+             [--memory <MiB>] [--network none|nat] [--policy <preset|file>]... [--user <user>] [--snapshot <name>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]... [--vtpm]
              [--share <host>[:<tag>][:<guest-path>][:ro]]...
              [--boot-timeout <seconds>]
              [--timeout <seconds>] [--keep]
              [-- <command>]
-  paca create <image> [--name <name>] [--network none|nat|bridge] [--rootfs memory|disk|copy] [--memory <MiB>]
+  paca create <image> [--name <name>] [--network none|nat|bridge] [--policy <preset|file>]... [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]... [--snapshot <name>] [--vtpm]
               [--share <host>[:<tag>][:<guest-path>][:ro]]...
               [--kernel <path>] [--initramfs <path>] [--agent <path>]
@@ -149,6 +149,7 @@ Usage:
   paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... [--stdin] -- <command>
   paca cp <host-path> <run>:<guest-path>   (or the reverse)
   paca stop <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc
+  paca network log <run>
   paca capabilities [--json]
 
 This Go binary implements the Paca image model, the macOS VZ lifecycle and warm

@@ -58,6 +58,7 @@ nav:
       - Run and manage VMs: runs.md
       - Copy and share files: vm-files.md
       - Network access and ports: linux-networking.md
+      - Egress network policy: network-policy.md
       - Warm pools and snapshots: vm-pools.md
   - Work with images:
       - Find and manage images: images.md

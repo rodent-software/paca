@@ -119,6 +119,13 @@ func runCommand(args []string) error {
 			options.Network = args[i]
 		case strings.HasPrefix(args[i], "--network="):
 			options.Network = strings.TrimPrefix(args[i], "--network=")
+		case args[i] == "--policy":
+			if err := runNextValue(args, &i, "--policy"); err != nil {
+				return err
+			}
+			options.Policies = append(options.Policies, args[i])
+		case strings.HasPrefix(args[i], "--policy="):
+			options.Policies = append(options.Policies, strings.TrimPrefix(args[i], "--policy="))
 		case args[i] == "--share":
 			if err := runNextValue(args, &i, "--share"); err != nil {
 				return err

@@ -61,6 +61,9 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	if options.Kernel != "" || options.Initramfs != "" {
 		return 0, errors.New("Linux VMM options are not valid for Windows guests")
 	}
+	if len(options.Policies) > 0 {
+		return 0, errors.New("network policy is not supported on Windows HCS guests yet")
+	}
 	network, err := validateWindowsNetwork(options.Network)
 	if err != nil {
 		return 0, err
@@ -399,6 +402,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	if options.Kernel != "" || options.Initramfs != "" {
 		return run.State{}, errors.New("Linux VMM options are not valid for Windows guests")
+	}
+	if len(options.Policies) > 0 {
+		return run.State{}, errors.New("network policy is not supported on Windows HCS guests yet")
 	}
 	network, err := validateWindowsNetwork(options.Network)
 	if err != nil {

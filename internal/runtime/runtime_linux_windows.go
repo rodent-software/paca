@@ -66,6 +66,9 @@ func linuxHCSCommitCommand(shares []run.Share) string {
 }
 
 func validateLinuxWindowsRunOptions(options RunOptions) (string, []run.Share, error) {
+	if len(options.Policies) > 0 {
+		return "", nil, errors.New("network policy is not supported for Linux guests on Windows yet")
+	}
 	network, err := validateWindowsNetwork(options.Network)
 	if err != nil {
 		return "", nil, fmt.Errorf("network %q is not supported for Linux guests on Windows; use none or nat", options.Network)
@@ -95,6 +98,9 @@ func validateLinuxWindowsRunOptions(options RunOptions) (string, []run.Share, er
 }
 
 func validateLinuxWindowsCreateOptions(options CreateOptions) (string, []run.Share, error) {
+	if len(options.Policies) > 0 {
+		return "", nil, errors.New("network policy is not supported for Linux guests on Windows yet")
+	}
 	network, err := validateWindowsNetwork(options.Network)
 	if err != nil {
 		return "", nil, fmt.Errorf("network %q is not supported for Linux guests on Windows; use none or nat", options.Network)
