@@ -1,6 +1,6 @@
 ---
 title: "netpolicy: host-enforced L3/L4 egress policy and audit log"
-state: open
+state: merged
 author: keenan
 base: main
 head: caa76dfcb1e9566d8cc46726324991c937518ef8
@@ -8,6 +8,10 @@ head_ref: network-policy
 closes:
   - 01MA52K9K1Z6JSW874KZZ2FGCV
 created: 2026-12-18T17:45:20Z
+merged_base: b1e3785ce23cd45feff6c29ea9ad64b829b567f3
+merged_head: 8cde8bc4d2d25c62d83af1a74ef24446d9f9b74c
+merged_by: keenan
+merged_at: 2026-12-18T20:39:53Z
 ---
 Adds host-enforced L3/L4 egress network policy and a per-run decision log for Paca.
 

@@ -1,6 +1,6 @@
 ---
 title: "sandbox: host-enforced egress network policy and audit proxy"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T17:18:35Z
 labels:
