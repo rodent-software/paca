@@ -217,7 +217,6 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		state.GuestPrefix = endpoint.PrefixLength
 		if policyStack != nil {
 			state.NetworkID = endpoint.NetworkID
-			state.NetworkProxyPort = policyStack.proxyPort
 		}
 	}
 	if err := state.Save(); err != nil {
@@ -313,7 +312,6 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	boot := time.Since(bootStart)
 
 	request := windowsExecRequest(img, options, command)
-	injectWindowsPolicyProxyRequest(&request, state)
 	execStart := time.Now()
 	status, err := client.Exec(request, guest.ExecOptions{
 		Timeout:  options.Timeout,
@@ -577,7 +575,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 			return run.State{}, fmt.Errorf("generate MAC address: %w", err)
 		}
 		if policy != nil {
-			pe, err := createWindowsPolicyEndpoint(homeDir, name, mac)
+			pe, err := createWindowsPolicyEndpoint(homeDir, name, mac, policy)
 			if err != nil {
 				return run.State{}, err
 			}
@@ -628,7 +626,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		state.GuestPrefix = endpoint.PrefixLength
 		if policy != nil {
 			state.NetworkID = policyEndpoint.network.ID
-			state.NetworkProxyPort = policyEndpoint.proxyPort
 		}
 	}
 	if options.PoolSlot != "" {
@@ -756,8 +753,8 @@ func Daemon(runDir string, bootTimeout time.Duration, parentPID int32) error {
 		if state.EndpointID == "" || state.GuestIP == nil || *state.GuestIP == "" || state.GuestGateway == "" {
 			return errors.New("nat run state is missing endpoint or guest address")
 		}
-		if policy != nil && (state.NetworkProxyPort == 0 || state.NetworkID == "") {
-			return errors.New("policy run state is missing proxy port or network")
+		if policy != nil && state.NetworkID == "" {
+			return errors.New("policy run state is missing network")
 		}
 		defer func() {
 			var cleanupErr error
@@ -1056,7 +1053,6 @@ func handleWindowsControl(conn net.Conn, machine hypervisor.Machine, runDir stri
 		if input.Environment == nil {
 			input.Environment = map[string]string{}
 		}
-		applyWindowsPolicyProxyEnv(input.Environment, state)
 		agentConn, err := machine.AgentConn(ctx, state.AgentPort, 60*time.Second)
 		if err != nil {
 			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})

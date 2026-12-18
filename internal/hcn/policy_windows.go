@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 	"unsafe"
+
+	"rodent.software/paca/internal/netpolicy"
 )
 
 const (
@@ -16,7 +18,9 @@ const (
 	aclActionBlock          = "Block"
 	aclDirectionOut         = "Out"
 	aclRuleHost             = "Host"
-	aclAllowPriority        = 100
+	aclGatewayPriority      = 10
+	aclDenyPriority         = 100
+	aclAllowPriority        = 200
 	aclBlockPriority        = 1000
 )
 
@@ -127,60 +131,73 @@ func createPolicyNetworkLocked(id GUID, name, cidr string) (networkInfo, error) 
 	return networkInfo{ID: id.String(), Name: name, Subnet: prefix, PrefixLength: prefix.Bits(), Gateway: gateway}, nil
 }
 
-func encodeACLPolicies(allow []ACLRule) ([]EndpointPolicy, error) {
-	policies := make([]EndpointPolicy, 0, len(allow)+4)
-	appendRule := func(rule ACLRule) error {
+func encodeACLPolicies(rules []ACLRule) ([]EndpointPolicy, error) {
+	policies := make([]EndpointPolicy, 0, len(rules))
+	for _, rule := range rules {
 		data, err := json.Marshal(rule)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		policies = append(policies, EndpointPolicy{Type: "ACL", Settings: data})
-		return nil
-	}
-	for _, rule := range allow {
-		if err := appendRule(rule); err != nil {
-			return nil, err
-		}
-	}
-	// Default deny: block every other outbound protocol after the narrow
-	// gateway allow rules. Lower numeric priority is evaluated first.
-	for _, protocol := range []string{"6", "17", "1", "58"} {
-		if err := appendRule(ACLRule{
-			Protocols: protocol, Action: aclActionBlock, Direction: aclDirectionOut,
-			LocalAddresses: "*", RemoteAddresses: "*", LocalPorts: "*", RemotePorts: "*",
-			RuleType: aclRuleHost, Priority: aclBlockPriority,
-		}); err != nil {
-			return nil, err
-		}
 	}
 	return policies, nil
 }
 
-// PolicyGatewayACLRules allows a guest to reach only the run's own host
-// gateway DNS and proxy listeners. Everything else is blocked by the endpoint
-// ACL.
-func PolicyGatewayACLRules(gateway string, dnsPort, proxyPort uint16) []ACLRule {
-	if dnsPort == 0 {
-		dnsPort = 53
+func protocolNumber(protocol string) (string, bool) {
+	switch protocol {
+	case "tcp":
+		return "6", true
+	case "udp":
+		return "17", true
+	default:
+		return "", false
 	}
-	rules := []ACLRule{
-		{
-			Protocols: "6", Action: aclActionAllow, Direction: aclDirectionOut,
-			LocalAddresses: "*", RemoteAddresses: gateway, LocalPorts: "*",
-			RemotePorts: fmt.Sprintf("%d", dnsPort), RuleType: aclRuleHost, Priority: aclAllowPriority,
-		},
-		{
-			Protocols: "17", Action: aclActionAllow, Direction: aclDirectionOut,
-			LocalAddresses: "*", RemoteAddresses: gateway, LocalPorts: "*",
-			RemotePorts: fmt.Sprintf("%d", dnsPort), RuleType: aclRuleHost, Priority: aclAllowPriority,
-		},
-	}
-	if proxyPort != 0 {
+}
+
+func aclRulesFromCompiled(rule netpolicy.CompiledRule, action string, priority uint16) []ACLRule {
+	remote := rule.Prefix.String()
+	ports := strings.Join(rule.Ports, ",")
+	rules := make([]ACLRule, 0, len(rule.Protocols))
+	for _, protocol := range rule.Protocols {
+		number, ok := protocolNumber(protocol)
+		if !ok {
+			continue
+		}
 		rules = append(rules, ACLRule{
-			Protocols: "6", Action: aclActionAllow, Direction: aclDirectionOut,
-			LocalAddresses: "*", RemoteAddresses: gateway, LocalPorts: "*",
-			RemotePorts: fmt.Sprintf("%d", proxyPort), RuleType: aclRuleHost, Priority: aclAllowPriority,
+			Protocols: number, Action: action, Direction: aclDirectionOut,
+			LocalAddresses: "*", RemoteAddresses: remote, LocalPorts: "*", RemotePorts: ports,
+			RuleType: aclRuleHost, Priority: priority,
 		})
+	}
+	return rules
+}
+
+// PolicyACLRules compiles a flattened L3/L4 policy into HCN endpoint ACL
+// rules. The run's gateway DNS resolver is always reachable; explicit denies
+// win over allows, and a default-deny policy ends with a block-all fallback.
+func PolicyACLRules(compiled netpolicy.CompiledPolicy, gateway string) []ACLRule {
+	var rules []ACLRule
+	for _, protocol := range []string{"6", "17"} {
+		rules = append(rules, ACLRule{
+			Protocols: protocol, Action: aclActionAllow, Direction: aclDirectionOut,
+			LocalAddresses: "*", RemoteAddresses: gateway, LocalPorts: "*",
+			RemotePorts: "53", RuleType: aclRuleHost, Priority: aclGatewayPriority,
+		})
+	}
+	for _, rule := range compiled.Deny {
+		rules = append(rules, aclRulesFromCompiled(rule, aclActionBlock, aclDenyPriority)...)
+	}
+	if !compiled.DefaultAllow {
+		for _, rule := range compiled.Allow {
+			rules = append(rules, aclRulesFromCompiled(rule, aclActionAllow, aclAllowPriority)...)
+		}
+		for _, protocol := range []string{"6", "17", "1", "58"} {
+			rules = append(rules, ACLRule{
+				Protocols: protocol, Action: aclActionBlock, Direction: aclDirectionOut,
+				LocalAddresses: "*", RemoteAddresses: "*", LocalPorts: "*", RemotePorts: "*",
+				RuleType: aclRuleHost, Priority: aclBlockPriority,
+			})
+		}
 	}
 	return rules
 }
@@ -196,9 +213,8 @@ type PolicyNetwork struct {
 	Subnet       string
 }
 
-// CreatePolicyNATNetwork creates a dedicated per-run NAT network. The caller
-// creates the endpoint after binding the policy DNS/proxy listeners so the
-// endpoint ACL can allow their exact gateway ports.
+// CreatePolicyNATNetwork creates a dedicated per-run NAT network so each policy
+// run has its own gateway DNS endpoint and isolated subnet.
 func CreatePolicyNATNetwork(homeDir, runName string) (PolicyNetwork, error) {
 	if err := ensureHCN(); err != nil {
 		return PolicyNetwork{}, err
@@ -233,8 +249,8 @@ func CreatePolicyNATNetwork(homeDir, runName string) (PolicyNetwork, error) {
 }
 
 // CreatePolicyNATEndpoint creates an endpoint on a dedicated policy network
-// with a default-deny ACL that permits only the supplied allow rules.
-func CreatePolicyNATEndpoint(network PolicyNetwork, homeDir, runName, mac string, allow []ACLRule) (EndpointInfo, error) {
+// with the supplied endpoint ACL rules.
+func CreatePolicyNATEndpoint(network PolicyNetwork, homeDir, runName, mac string, rules []ACLRule) (EndpointInfo, error) {
 	if err := ensureHCN(); err != nil {
 		return EndpointInfo{}, err
 	}
@@ -245,7 +261,7 @@ func CreatePolicyNATEndpoint(network PolicyNetwork, homeDir, runName, mac string
 			return EndpointInfo{}, err
 		}
 	}
-	policies, err := encodeACLPolicies(allow)
+	policies, err := encodeACLPolicies(rules)
 	if err != nil {
 		return EndpointInfo{}, err
 	}

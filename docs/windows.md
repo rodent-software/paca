@@ -40,10 +40,10 @@ Windows guests and Linux guests on Windows HCS accept `--policy <preset|file>`
 with `--network nat`. Linux policy runs use `paca-net` over HvSocket with the
 same host netstack gateway as KVM/VZ; reinstall the Linux assets with
 `paca assets install-linux --force` so the initramfs includes `paca-net` and
-`tun`. Windows policy runs keep an HCN endpoint but its host ACL allows only the
-run's host DNS and proxy listeners; Paca injects the proxy variables into agent
-commands. See [Egress network policy](network-policy.md) for the rule format,
-reasoning about the log, and the Windows proxy limitations.
+`tun`. Windows policy runs use a dedicated per-run HCN NAT network and compile
+the L3/L4 policy into host-side endpoint ACLs, so TCP and UDP clients work
+without proxy configuration. See [Egress network policy](network-policy.md) for
+the rule format, presets, and logging notes.
 
 ## Check the image
 

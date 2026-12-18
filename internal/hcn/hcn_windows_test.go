@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"rodent.software/paca/internal/netpolicy"
 )
 
 func TestParseGUIDRoundTrip(t *testing.T) {
@@ -42,34 +44,84 @@ func TestEndpointNameIsHomeScoped(t *testing.T) {
 	}
 }
 
-func TestPolicyGatewayACLRules(t *testing.T) {
-	rules := PolicyGatewayACLRules("172.30.0.1", 0, 3128)
-	if len(rules) != 3 {
-		t.Fatalf("rules = %+v", rules)
+func TestPolicyACLRules(t *testing.T) {
+	compiled := netpolicy.CompiledPolicy{
+		DefaultAllow: false,
+		Deny: []netpolicy.CompiledRule{{
+			Prefix:    netip.MustParsePrefix("10.20.1.0/24"),
+			Ports:     []string{"8050"},
+			Protocols: []string{"tcp"},
+		}},
+		Allow: []netpolicy.CompiledRule{{
+			Prefix:    netip.MustParsePrefix("10.20.0.0/16"),
+			Ports:     []string{"80", "8000-8100"},
+			Protocols: []string{"tcp", "udp"},
+		}},
 	}
-	for _, rule := range rules {
+	rules := PolicyACLRules(compiled, "172.30.0.1")
+	// Two gateway DNS allows, one deny, two allow rules (tcp+udp), and four
+	// default-deny blocks.
+	if len(rules) != 9 {
+		t.Fatalf("rules = %d: %+v", len(rules), rules)
+	}
+	for _, rule := range rules[:2] {
 		if rule.Action != aclActionAllow || rule.Direction != aclDirectionOut || rule.RuleType != aclRuleHost {
-			t.Fatalf("rule = %+v", rule)
+			t.Fatalf("gateway rule = %+v", rule)
 		}
-		if rule.RemoteAddresses != "172.30.0.1" {
-			t.Fatalf("remote = %q", rule.RemoteAddresses)
+		if rule.RemoteAddresses != "172.30.0.1" || rule.RemotePorts != "53" {
+			t.Fatalf("gateway rule = %+v", rule)
 		}
 	}
-	if rules[0].Protocols != "6" || rules[0].RemotePorts != "53" || rules[1].Protocols != "17" || rules[2].RemotePorts != "3128" {
-		t.Fatalf("rules = %+v", rules)
+	if rules[0].Protocols != "6" || rules[1].Protocols != "17" {
+		t.Fatalf("gateway protocols = %+v", rules[:2])
+	}
+	deny := rules[2]
+	if deny.Action != aclActionBlock || deny.Priority != aclDenyPriority ||
+		deny.RemoteAddresses != "10.20.1.0/24" || deny.RemotePorts != "8050" || deny.Protocols != "6" {
+		t.Fatalf("deny rule = %+v", deny)
+	}
+	if rules[3].Action != aclActionAllow || rules[3].Priority != aclAllowPriority ||
+		rules[3].RemoteAddresses != "10.20.0.0/16" || rules[3].RemotePorts != "80,8000-8100" {
+		t.Fatalf("allow rule = %+v", rules[3])
+	}
+	if rules[3].Protocols != "6" || rules[4].Protocols != "17" {
+		t.Fatalf("allow protocols = %+v", rules[3:5])
+	}
+	for _, rule := range rules[5:] {
+		if rule.Action != aclActionBlock || rule.Priority != aclBlockPriority || rule.RemoteAddresses != "*" {
+			t.Fatalf("fallback rule = %+v", rule)
+		}
 	}
 	policies, err := encodeACLPolicies(rules)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Three allows plus one default-deny block per tracked protocol.
-	if len(policies) != 7 {
-		t.Fatalf("policies = %d", len(policies))
+	if len(policies) != len(rules) {
+		t.Fatalf("policies = %d, want %d", len(policies), len(rules))
 	}
 	for _, policy := range policies {
 		if policy.Type != "ACL" || len(policy.Settings) == 0 {
 			t.Fatalf("policy = %+v", policy)
 		}
+	}
+}
+
+func TestPolicyACLRulesDefaultAllow(t *testing.T) {
+	compiled := netpolicy.CompiledPolicy{
+		DefaultAllow: true,
+		Deny: []netpolicy.CompiledRule{{
+			Prefix:    netip.MustParsePrefix("203.0.113.0/24"),
+			Ports:     []string{"22"},
+			Protocols: []string{"tcp"},
+		}},
+	}
+	rules := PolicyACLRules(compiled, "172.30.0.1")
+	// Two gateway DNS allows plus one deny; no allow or block-all fallback.
+	if len(rules) != 3 {
+		t.Fatalf("rules = %d: %+v", len(rules), rules)
+	}
+	if rules[2].Action != aclActionBlock || rules[2].RemoteAddresses != "203.0.113.0/24" {
+		t.Fatalf("deny rule = %+v", rules[2])
 	}
 }
 
