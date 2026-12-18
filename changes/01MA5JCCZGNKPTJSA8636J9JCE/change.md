@@ -1,11 +1,15 @@
 ---
 title: "macos: cut VZ cold boot time with early agent start"
-state: open
+state: merged
 author: keenan
 base: main
 head: 221b6b476c03b5425656a169e27000dfa3d64f5e
 head_ref: spike/macos-boot
 created: 2026-12-18T21:54:26Z
+merged_base: 493ca5fb4cfc299eabbe783ccbe5eb7f62b0b41b
+merged_head: 754435721469450bf6d85fadae7634d69ed0c1a6
+merged_by: keenan
+merged_at: 2026-12-18T22:11:05Z
 ---
 Reduces macOS VZ cold boot behind `paca create` ready.
 
