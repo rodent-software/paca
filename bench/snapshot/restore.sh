@@ -47,7 +47,10 @@ while [ "$cycle" -lt "$CYCLES" ]; do
   cycle=$((cycle + 1))
   err="$tmp/cycle-$cycle.err"
   start=$(python3 -c 'import time; print(time.monotonic_ns())')
-  "$PACA" run "$IMAGE" --snapshot "$SNAPSHOT" --timing -- /usr/bin/true 2>"$err" >/dev/null
+  set -- run "$IMAGE" --snapshot "$SNAPSHOT" --timing
+  [ -n "${CPU:-}" ] && set -- "$@" --cpu "$CPU"
+  [ -n "${MEMORY:-}" ] && set -- "$@" --memory "$MEMORY"
+  "$PACA" "$@" -- /usr/bin/true 2>"$err" >/dev/null
   end=$(python3 -c 'import time; print(time.monotonic_ns())')
   read_ms=$(python3 - "$err" <<'PY'
 import re, sys
