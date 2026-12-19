@@ -11,6 +11,21 @@ macOS guest boot loader or save/restore API there.
 CREATE=1 MEMORY=4096 CYCLES=10 bench/snapshot/restore.sh
 ```
 
+## Measured baseline
+
+Pinned M1 Pro host (10 cores, 32 GiB, macOS 26.6.2, build 25G83), image
+`tahoe-base`, 4 CPU, `MEMORY=4096` (state 1216.0 MiB), `CYCLES=10`:
+
+| Metric | p50 | p95 | min | max |
+|---|---:|---:|---:|---:|
+| `boot_ms` | 2199 | 2220 | 2174 | 2220 |
+| `exec_ms` | 9 | 13 | 8 | 13 |
+| `wall_ms` | 2953 | 3002 | 2890 | 3002 |
+
+The first cycle after a fresh build can be slower while the snapshot state is
+cold in the host cache (3586 ms boot / 4325 ms wall in the cold run measured
+here).
+
 `MEMORY` is the first-order knob for macOS restore time: VZ saves guest memory
 to the host-bound state file, so restore time scales with state size. The M0
 probe on an M1 Pro measured raw VZ restore at 3.56 s p50 + resume 0.57 s p50 for

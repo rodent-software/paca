@@ -41,7 +41,7 @@ memory state plus the child VHDX. `paca gc` cleans up interrupted snapshot
 staging directories without deleting completed snapshots.
 
 To measure restore time on Apple silicon, run
-[`bench/snapshot/restore.sh`](../bench/snapshot/restore.sh). It prints CSV
-samples and a p50/p95 summary.
+[`bench/snapshot/restore.sh`](https://rodent.software/paca/blob/main/bench/snapshot/restore.sh).
+It prints CSV samples and a p50/p95 summary.
 
 Next, learn how to [find, build, and share images](images.md).
