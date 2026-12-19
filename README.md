@@ -62,7 +62,8 @@ Virtualization.framework. Windows guests boot a prepared VHDX through
 Hyper-V/HCS. The CLI and guest agent provide the same image and run model
 across these backends.
 
-Pacafiles describe image-building steps in a checked-in file. Builds record
+Prepared macOS and Windows guests can save a named snapshot of guest state and
+restore it for later runs. Pacafiles describe image-building steps in a checked-in file. Builds record
 their base and output digests in `Pacafile.lock`, and supported backends cache
 selected steps. Image artifacts can stay in the local store or use a Git
 repository with Git LFS for distribution.

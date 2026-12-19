@@ -71,10 +71,11 @@ runc verbs are a compatibility extra and are not extended for Vole.
 | Memory and CPU as an advertised bound | yes: VM settings, validated against the host, `Limits` true | keep |
 | Keychain and signing identities | partial: temporary-keychain helper and secret contract; no real identity on this host | finish with a Developer ID and notarization evidence (#74) |
 | Reclaim image and VM disk by age | yes: `paca image prune --images --age`, wired to `Executor.Prune` | keep |
-| Save and restore a guest | no; VZ state restore measured 4–6 s and is not on the current path | optional |
+| Save and restore a guest | yes: `paca snapshot create` pauses VZ, saves machine state and clones disk/NVRAM; `--snapshot` restores it and corrects the guest clock | keep |
 
-The rows are the macOS parity requirements; the gaps are the remaining S2
-work.
+The rows are the macOS parity requirements. Snapshot restore is now exposed;
+the remaining gap is live Apple silicon benchmark evidence and real signing
+(#74).
 
 ## The image format is Paca-native
 

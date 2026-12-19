@@ -159,10 +159,10 @@ Usage:
   paca network log <run>
   paca capabilities [--json]
 
-This Go binary implements the Paca image model, the macOS VZ lifecycle (macOS
-and Linux rootfs guests), the Linux rootfs microVM (KVM, arm64 VZ on macOS, and
-amd64 HCS on Windows), the embedded guest agents, and the Windows HCS runtime
-with snapshot restore.`)
+This Go binary implements the Paca image model, the macOS VZ lifecycle
+(macOS and Linux rootfs guests), host-local snapshot restore for macOS and
+Windows guests, the Linux rootfs microVM (KVM, arm64 VZ on macOS, and amd64 HCS
+on Windows), the embedded guest agents, and the Windows HCS runtime.`)
 }
 
 func buildCommand(args []string) {

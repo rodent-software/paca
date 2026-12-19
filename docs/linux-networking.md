@@ -75,4 +75,4 @@ See [Egress network policy](network-policy.md) for the rule format, presets,
 and how to inspect the per-run decision log with `paca network log <run>`.
 
 To save a guest setup for later workloads, [build an image](build-image.md)
-or create a Windows [snapshot](snapshots.md).
+or create a [snapshot](snapshots.md).

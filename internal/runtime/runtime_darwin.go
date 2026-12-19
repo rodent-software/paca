@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"rodent.software/paca/internal/control"
 	"rodent.software/paca/internal/guest"
 	"rodent.software/paca/internal/home"
@@ -72,6 +74,17 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if len(options.Policies) > 0 && options.Network != "nat" {
 		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
 	}
+	if options.Snapshot != "" {
+		if options.Network != "none" {
+			return run.State{}, errors.New("--snapshot is only supported with --network none on macOS guests")
+		}
+		if len(options.Shares) > 0 {
+			return run.State{}, errors.New("--snapshot cannot be combined with --share")
+		}
+		if len(options.Publish) > 0 {
+			return run.State{}, errors.New("--snapshot cannot be combined with --publish")
+		}
+	}
 	if len(options.Secrets) > 0 && (options.Snapshot != "" || options.SnapshotDiskPath != "") {
 		return run.State{}, errors.New("--secret cannot be combined with snapshots")
 	}
@@ -95,6 +108,18 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 			return run.State{}, fmt.Errorf("%s is not an assembled image (missing %s)", imageName, file)
 		}
 	}
+	var snapshotRecord *MacOSSnapshotRecord
+	if options.Snapshot != "" {
+		cpu, memoryMiB := macOSResources(img, options.CPUCount, options.MemoryMiB)
+		if err := validateLimits(cpu, memoryMiB); err != nil {
+			return run.State{}, err
+		}
+		record, err := loadMacOSSnapshotForRestore(homeDir, options.Snapshot, imageName, cpu, memoryMiB)
+		if err != nil {
+			return run.State{}, err
+		}
+		snapshotRecord = &record
+	}
 	name := options.Name
 	if name == "" {
 		name = imageName + "-" + randomSuffix()
@@ -110,7 +135,12 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if _, err := os.Stat(runDir); err == nil {
 		return run.State{}, fmt.Errorf("run %q already exists (use `paca rm %s` first)", name, name)
 	}
-	if err := cloneImage(imageDir, runDir); err != nil {
+	if snapshotRecord != nil {
+		if err := cloneMacOSSnapshotRunDir(imageDir, macOSSnapshotDir(homeDir, options.Snapshot), runDir); err != nil {
+			_ = os.RemoveAll(runDir)
+			return run.State{}, err
+		}
+	} else if err := cloneImage(imageDir, runDir); err != nil {
 		return run.State{}, err
 	}
 	cleanup := true
@@ -155,6 +185,13 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	if options.MemoryMiB > 0 {
 		state.MemoryMiB = &options.MemoryMiB
+	}
+	if snapshotRecord != nil {
+		cpu, memoryMiB := snapshotRecord.CPU, snapshotRecord.MemoryMiB
+		state.CPUCount = &cpu
+		state.MemoryMiB = &memoryMiB
+		state.Snapshot = options.Snapshot
+		state.SnapshotStatePath = macOSSnapshotStatePath(homeDir, options.Snapshot)
 	}
 	state.Shares = shares
 	state.Secrets = secretSpecs
@@ -232,6 +269,29 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if state.UsesNetwork() {
 		network = "nat"
 	}
+	homeDir := filepath.Dir(filepath.Dir(runDir))
+	restoreStatePath := ""
+	if state.Snapshot != "" || state.SnapshotStatePath != "" {
+		if network != "none" {
+			return errors.New("snapshot runs require --network none")
+		}
+		if len(state.Shares) > 0 {
+			return errors.New("snapshot runs cannot have shares")
+		}
+		if len(state.Secrets) > 0 {
+			return errors.New("snapshot runs cannot have secrets")
+		}
+		restoreStatePath = state.SnapshotStatePath
+		if restoreStatePath == "" && state.Snapshot != "" {
+			restoreStatePath = macOSSnapshotStatePath(homeDir, state.Snapshot)
+		}
+		if restoreStatePath == "" {
+			return errors.New("snapshot run is missing its saved state path")
+		}
+		if _, err := os.Stat(restoreStatePath); err != nil {
+			return fmt.Errorf("snapshot state: %w", err)
+		}
+	}
 	policy, err := loadRunPolicy(runDir, state)
 	if err != nil {
 		return err
@@ -262,7 +322,6 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if state.MemoryMiB != nil && *state.MemoryMiB > 0 {
 		memory = uint64(*state.MemoryMiB) << 20
 	}
-	homeDir := filepath.Dir(filepath.Dir(runDir))
 	secretSpecs, err := loadSecretSources(runDir, state.Secrets)
 	if err != nil {
 		return err
@@ -350,11 +409,38 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	}()
 	defer shutdown()
 
-	if err := machine.Start(ctx); err != nil {
-		return err
+	if restoreStatePath != "" {
+		controller, ok := machine.(interface {
+			RestoreState(context.Context, string) error
+			Resume(context.Context) error
+		})
+		if !ok {
+			return errors.New("VZ machine does not support restore state")
+		}
+		restoreStart := time.Now()
+		if err := controller.RestoreState(ctx, restoreStatePath); err != nil {
+			return fmt.Errorf("restore snapshot state: %w", err)
+		}
+		restoreDuration := time.Since(restoreStart)
+		resumeStart := time.Now()
+		if err := controller.Resume(ctx); err != nil {
+			return fmt.Errorf("resume restored snapshot: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "paca: restored snapshot state in %d ms, resumed in %d ms\n",
+			restoreDuration.Milliseconds(), time.Since(resumeStart).Milliseconds())
+	} else {
+		if err := machine.Start(ctx); err != nil {
+			return err
+		}
+		if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
+			return err
+		}
 	}
-	if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
-		return err
+	if restoreStatePath != "" {
+		// Connecting to set the clock also proves the restored agent answers.
+		if err := setRestoredMacOSGuestClock(ctx, machine, state.AgentPort); err != nil {
+			return err
+		}
 	}
 	if network != "none" {
 		agent, err := connectAgent(ctx, machine, state.AgentPort)
@@ -385,27 +471,33 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			}
 		}()
 	}
-	agent, err := connectAgent(ctx, machine, state.AgentPort)
-	if err != nil {
-		return err
-	}
-	err = prepareWorkspace(agent, state.Shares)
-	agent.Close()
-	if err != nil {
-		return err
-	}
-	agent, err = connectAgent(ctx, machine, state.AgentPort)
-	if err != nil {
-		return err
-	}
 	allShares := append(append([]run.Share(nil), state.Shares...), secretShares...)
-	err = mountShares(agent, allShares)
-	agent.Close()
-	if err != nil {
-		return err
+	if restoreStatePath == "" {
+		agent, err := connectAgent(ctx, machine, state.AgentPort)
+		if err != nil {
+			return err
+		}
+		err = prepareWorkspace(agent, state.Shares)
+		agent.Close()
+		if err != nil {
+			return err
+		}
 	}
-	if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
-		return err
+	if len(allShares) > 0 {
+		agent, err := connectAgent(ctx, machine, state.AgentPort)
+		if err != nil {
+			return err
+		}
+		err = mountShares(agent, allShares)
+		agent.Close()
+		if err != nil {
+			return err
+		}
+	}
+	if len(secretMounts) > 0 {
+		if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
+			return err
+		}
 	}
 
 	_ = os.Remove(filepath.Join(runDir, run.ReadyName))
@@ -968,6 +1060,9 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 }
 
 func cloneFile(source, destination string) error {
+	if err := unix.Clonefile(source, destination, 0); err == nil {
+		return nil
+	}
 	if output, err := exec.Command("/bin/cp", "-c", source, destination).CombinedOutput(); err == nil {
 		return nil
 	} else if output2, err2 := exec.Command("/bin/cp", source, destination).CombinedOutput(); err2 != nil {

@@ -641,6 +641,144 @@ static int paca_vz_stop(PacaVZ *vz, char **error) {
     return 0;
 }
 
+static int paca_vz_validate_save_restore(PacaVZ *vz, char **error) {
+    if (vz == NULL || vz->configuration == nil) {
+        paca_vz_set_error(error, @"virtual machine is not initialized");
+        return 1;
+    }
+#if defined(__arm64__)
+    if (@available(macOS 14.0, *)) {
+        NSError *nativeError = nil;
+        if (![vz->configuration validateSaveRestoreSupportWithError:&nativeError]) {
+            paca_vz_set_error(error, nativeError != nil ? [nativeError localizedDescription]
+                                                         : @"virtual machine configuration is not savable");
+            return 1;
+        }
+        return 0;
+    }
+#endif
+    paca_vz_set_error(error, @"virtual machine save/restore requires macOS 14 or newer on Apple silicon");
+    return 1;
+}
+
+static int paca_vz_pause(PacaVZ *vz, char **error) {
+    if (vz == NULL || vz->vm == nil) {
+        paca_vz_set_error(error, @"virtual machine is not initialized");
+        return 1;
+    }
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    __block char *failure = NULL;
+    dispatch_async(vz->queue, ^{
+        [vz->vm pauseWithCompletionHandler:^(NSError *nativeError) {
+            if (nativeError != nil) {
+                failure = strdup([[nativeError localizedDescription] UTF8String]);
+            }
+            dispatch_semaphore_signal(semaphore);
+        }];
+    });
+    dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+    dispatch_release(semaphore);
+    if (failure != NULL) {
+        if (error != NULL) *error = failure; else free(failure);
+        return 1;
+    }
+    return 0;
+}
+
+static int paca_vz_resume(PacaVZ *vz, char **error) {
+    if (vz == NULL || vz->vm == nil) {
+        paca_vz_set_error(error, @"virtual machine is not initialized");
+        return 1;
+    }
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    __block char *failure = NULL;
+    dispatch_async(vz->queue, ^{
+        [vz->vm resumeWithCompletionHandler:^(NSError *nativeError) {
+            if (nativeError != nil) {
+                failure = strdup([[nativeError localizedDescription] UTF8String]);
+            }
+            dispatch_semaphore_signal(semaphore);
+        }];
+    });
+    dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+    dispatch_release(semaphore);
+    if (failure != NULL) {
+        if (error != NULL) *error = failure; else free(failure);
+        return 1;
+    }
+    return 0;
+}
+
+static int paca_vz_save_state(PacaVZ *vz, const char *save_path, char **error) {
+    if (vz == NULL || vz->vm == nil) {
+        paca_vz_set_error(error, @"virtual machine is not initialized");
+        return 1;
+    }
+    if (save_path == NULL || save_path[0] == '\0') {
+        paca_vz_set_error(error, @"save state path is required");
+        return 1;
+    }
+#if defined(__arm64__)
+    if (@available(macOS 14.0, *)) {
+        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+        __block char *failure = NULL;
+        dispatch_async(vz->queue, ^{
+            NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:save_path]];
+            [vz->vm saveMachineStateToURL:url completionHandler:^(NSError *nativeError) {
+                if (nativeError != nil) {
+                    failure = strdup([[nativeError localizedDescription] UTF8String]);
+                }
+                dispatch_semaphore_signal(semaphore);
+            }];
+        });
+        dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+        dispatch_release(semaphore);
+        if (failure != NULL) {
+            if (error != NULL) *error = failure; else free(failure);
+            return 1;
+        }
+        return 0;
+    }
+#endif
+    paca_vz_set_error(error, @"virtual machine save/restore requires macOS 14 or newer on Apple silicon");
+    return 1;
+}
+
+static int paca_vz_restore_state(PacaVZ *vz, const char *save_path, char **error) {
+    if (vz == NULL || vz->vm == nil) {
+        paca_vz_set_error(error, @"virtual machine is not initialized");
+        return 1;
+    }
+    if (save_path == NULL || save_path[0] == '\0') {
+        paca_vz_set_error(error, @"snapshot state path is required");
+        return 1;
+    }
+#if defined(__arm64__)
+    if (@available(macOS 14.0, *)) {
+        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+        __block char *failure = NULL;
+        dispatch_async(vz->queue, ^{
+            NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:save_path]];
+            [vz->vm restoreMachineStateFromURL:url completionHandler:^(NSError *nativeError) {
+                if (nativeError != nil) {
+                    failure = strdup([[nativeError localizedDescription] UTF8String]);
+                }
+                dispatch_semaphore_signal(semaphore);
+            }];
+        });
+        dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+        dispatch_release(semaphore);
+        if (failure != NULL) {
+            if (error != NULL) *error = failure; else free(failure);
+            return 1;
+        }
+        return 0;
+    }
+#endif
+    paca_vz_set_error(error, @"virtual machine save/restore requires macOS 14 or newer on Apple silicon");
+    return 1;
+}
+
 static int paca_vz_connect(PacaVZ *vz, unsigned int port, int *out_fd, char **error) {
     if (vz == NULL || vz->vm == nil) {
         paca_vz_set_error(error, @"virtual machine is not initialized");

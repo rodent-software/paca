@@ -32,7 +32,7 @@ func TestStableMAC(t *testing.T) {
 	}
 }
 
-func TestStaticAddressIsInPool(t *testing.T) {
+func TestStaticAddressIsInRange(t *testing.T) {
 	for _, seed := range []string{"run:a", "run:b", "run:c"} {
 		address := staticAddress(seed)
 		if !strings.HasPrefix(address, "192.168.64.") {

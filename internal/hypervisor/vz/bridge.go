@@ -242,6 +242,107 @@ func (v *VM) Stop(ctx context.Context) error {
 	return nil
 }
 
+// ValidateSaveRestore reports whether the VM configuration can be saved and
+// restored by Virtualization.framework.
+func (v *VM) ValidateSaveRestore(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	ptr := v.ptr
+	v.mu.Unlock()
+	if ptr == nil {
+		return errors.New("virtual machine is closed")
+	}
+	var cErr *C.char
+	if C.paca_vz_validate_save_restore(ptr, &cErr) != 0 {
+		return takeError(cErr)
+	}
+	return nil
+}
+
+// Pause pauses a running VM.
+func (v *VM) Pause(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	ptr := v.ptr
+	v.mu.Unlock()
+	if ptr == nil {
+		return errors.New("virtual machine is closed")
+	}
+	var cErr *C.char
+	if C.paca_vz_pause(ptr, &cErr) != 0 {
+		return takeError(cErr)
+	}
+	return nil
+}
+
+// Resume resumes a paused VM.
+func (v *VM) Resume(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	ptr := v.ptr
+	v.mu.Unlock()
+	if ptr == nil {
+		return errors.New("virtual machine is closed")
+	}
+	var cErr *C.char
+	if C.paca_vz_resume(ptr, &cErr) != 0 {
+		return takeError(cErr)
+	}
+	return nil
+}
+
+// SaveState writes a paused VM's memory and device state to path.
+func (v *VM) SaveState(ctx context.Context, savePath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if savePath == "" {
+		return errors.New("save state path is required")
+	}
+	v.mu.Lock()
+	ptr := v.ptr
+	v.mu.Unlock()
+	if ptr == nil {
+		return errors.New("virtual machine is closed")
+	}
+	path := C.CString(savePath)
+	defer C.free(unsafe.Pointer(path))
+	var cErr *C.char
+	if C.paca_vz_save_state(ptr, path, &cErr) != 0 {
+		return takeError(cErr)
+	}
+	return nil
+}
+
+// RestoreState restores a stopped VM from path into the paused state.
+func (v *VM) RestoreState(ctx context.Context, savePath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if savePath == "" {
+		return errors.New("snapshot state path is required")
+	}
+	v.mu.Lock()
+	ptr := v.ptr
+	v.mu.Unlock()
+	if ptr == nil {
+		return errors.New("virtual machine is closed")
+	}
+	path := C.CString(savePath)
+	defer C.free(unsafe.Pointer(path))
+	var cErr *C.char
+	if C.paca_vz_restore_state(ptr, path, &cErr) != 0 {
+		return takeError(cErr)
+	}
+	return nil
+}
+
 // Connect opens the guest's vsock port as a net.Conn.
 func (v *VM) Connect(ctx context.Context, port uint32) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {

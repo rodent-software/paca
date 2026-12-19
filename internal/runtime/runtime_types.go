@@ -29,7 +29,7 @@ type CreateOptions struct {
 	Initramfs  string
 	AgentPath  string
 	RootfsMode string // memory (tmpfs overlay), disk (ext4 upper) or copy
-	// Snapshot restores a saved Windows HCS snapshot by name instead of cold booting.
+	// Snapshot restores a saved host-local snapshot by name instead of cold booting.
 	Snapshot string
 	// SnapshotDiskPath, SnapshotStatePath and SnapshotDisks restore a host-local
 	// saved-state snapshot directory (used by the Windows build cache). The chain

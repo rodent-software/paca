@@ -64,7 +64,7 @@ func waitReady(runDir string, timeout time.Duration) error {
 			return fmt.Errorf("VM host exited during boot; log (%s): %s",
 				filepath.Join(runDir, "vmhost.log"), logTail(filepath.Join(runDir, "vmhost.log"), 4000))
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 	return fmt.Errorf("run did not become ready within %s; log: %s",
 		timeout, logTail(filepath.Join(runDir, "vmhost.log"), 4000))
@@ -103,7 +103,7 @@ func waitForAgent(ctx context.Context, machine hypervisor.Machine, port uint32, 
 			return nil
 		}
 		last = err
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	return fmt.Errorf("guest agent did not answer within %s: %v", timeout, last)
 }
@@ -329,6 +329,9 @@ func GC(homeDir string, dryRun bool) error {
 		return err
 	}
 	if err := cleanupStaleSecretSources(homeDir, states, dryRun); err != nil {
+		return err
+	}
+	if err := cleanupOrphanSnapshots(homeDir, dryRun); err != nil {
 		return err
 	}
 	return nil

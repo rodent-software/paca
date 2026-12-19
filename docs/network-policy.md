@@ -233,8 +233,8 @@ a `.1` backup when it reaches 16 MiB. Log files are created with mode `0600`.
 ## Interactions
 
 - **Snapshots:** policy snapshots are stored with the run. Snapshot restores
-  reject policy runs where their network mode is fixed to `none` (including
-  Windows HCS snapshots).
+  reject policy runs where their network mode is fixed to `none` (macOS VZ
+  and Windows HCS snapshots).
 - **`--network none`:** still the only truly networkless mode. Policy never
   creates a network device and is never a substitute for VM isolation.
 - **Windows guest logging:** Windows guest policy runs are enforced by HCN

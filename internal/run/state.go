@@ -102,7 +102,7 @@ type State struct {
 	MainStarted     *bool             `json:"mainStarted,omitempty"`
 	MainPID         int32             `json:"mainPID,omitempty"`
 	MainExit        *int32            `json:"mainExit,omitempty"`
-	// Snapshot marks a run restored from a Windows HCS snapshot. The snapshot
+	// Snapshot marks a run restored from a saved snapshot. The snapshot
 	// artifact must stay until this run directory is removed or collected.
 	Snapshot          string   `json:"snapshot,omitempty"`
 	SnapshotStatePath string   `json:"snapshotStatePath,omitempty"`

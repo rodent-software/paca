@@ -55,7 +55,8 @@ Availability depends on the host and guest. See
 | `--rootfs <mode>` | `run`, `create` | Choose how Paca stores writes to a Linux root filesystem. Values include `memory`, `disk`, and `copy`, depending on the host. |
 | `--agent <path>` | `run`, `create` | Provide a guest agent override where supported. |
 | `--keep`, `--timing` | `run` | Retain run data or report timing, respectively. |
-| `--snapshot <name>`, `--vtpm` | `run`, `create` | Restore a named snapshot or enable a virtual TPM on a Windows guest on Hyper-V. These options are mutually exclusive. |
+| `--snapshot <name>` | `run`, `create` | Restore a saved macOS VZ or Windows HCS snapshot by name. Restores require `--network none` and reject shares, secrets, and policies; macOS restores also reject publishing ports. |
+| `--vtpm` | `run`, `create` | Enable a virtual TPM on a Windows guest on Hyper-V. Mutually exclusive with `--snapshot` and build cache snapshots. |
 
 ### Snapshots
 
@@ -64,7 +65,7 @@ behavior.
 
 | Command | Purpose |
 | --- | --- |
-| `paca snapshot create <image> --name <name> [-- <command>]` | Save a Windows guest after running an optional setup command. Use `--cpu` and `--memory` to set the resources that restores must match. |
+| `paca snapshot create <image> --name <name> [--cpu <n>] [--memory <MiB>] [-- <command>]` | Save a Windows HCS or Apple silicon macOS VZ guest after running an optional setup command. Restores must use the same CPU and memory. |
 | `paca snapshot list [--json]` | List saved snapshots. |
 | `paca snapshot inspect <name> [--json]` | Show a snapshot's details. |
 | `paca snapshot rm <name>` | Remove a snapshot after all runs that reference it have been removed. |

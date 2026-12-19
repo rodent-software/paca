@@ -30,6 +30,13 @@ func createCommand(args []string) error {
 			}
 			state.Options.VTPM = value
 			return true, nil
+		case args[*index] == "--snapshot" || strings.HasPrefix(args[*index], "--snapshot="):
+			value, err := optionValue(args, index, "--snapshot")
+			if err != nil {
+				return false, err
+			}
+			state.Options.Snapshot = value
+			return true, nil
 		}
 		return false, nil
 	})

@@ -69,7 +69,7 @@ func (m *machineAdapter) AgentConn(ctx context.Context, port uint32, timeout tim
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(300 * time.Millisecond):
+		case <-time.After(50 * time.Millisecond):
 		}
 	}
 	if last == nil {

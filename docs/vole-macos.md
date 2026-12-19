@@ -52,6 +52,9 @@ requires Xcode, see the
 [Xcode workflow](https://rodent.software/paca/blob/main/.vole/workflows/macos-xcode.yaml)
 and [signing guide](signing.md).
 
+See [Snapshots](snapshots.md) for how to save and restore a prepared guest
+by name.
+
 ## Limits, cancellation and pruning
 
 CPU and memory limits apply to the whole VM. Run `paca capabilities --json`
