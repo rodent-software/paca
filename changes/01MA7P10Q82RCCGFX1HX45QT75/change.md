@@ -1,11 +1,15 @@
 ---
 title: "macos: add snapshot save and restore"
-state: open
+state: merged
 author: keenan
 base: main
 head: d2befb8205a1add8527b240e2e151afb2808d3c5
 head_ref: macos-snapshot-restore
 created: 2026-12-19T17:36:36Z
+merged_base: dd3682544ee7443a3582477e7c224bd7ecc7c68c
+merged_head: d2befb8205a1add8527b240e2e151afb2808d3c5
+merged_by: keenan
+merged_at: 2026-12-19T20:41:01Z
 ---
 Implement host-local macOS snapshots with VZ machine-state save/restore plus APFS clones of disk and NVRAM. Add `paca snapshot create/list/inspect/rm` on macOS, `--snapshot` restore on create and run, one-shot macOS disk-image runs, snapshot validation/cleanup, guest clock correction after resume, and faster ready/agent polling plus direct clonefile copies.
 
