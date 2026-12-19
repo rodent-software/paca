@@ -426,7 +426,12 @@ func MacOSSnapshotCreate(ctx context.Context, homeDir, imageName string, options
 		agent.Close()
 		return MacOSSnapshotRecord{}, err
 	}
+	agent.Close()
 	if len(options.Command) > 0 {
+		agent, err := connectAgent(ctx, machine, img.Agent.Port)
+		if err != nil {
+			return MacOSSnapshotRecord{}, err
+		}
 		var stderr strings.Builder
 		status, execErr := agent.Exec(protocol.ExecRequest{Command: options.Command}, guest.ExecOptions{
 			Timeout:  time.Hour,
@@ -436,14 +441,17 @@ func MacOSSnapshotCreate(ctx context.Context, homeDir, imageName string, options
 				stderr.Write(data)
 			},
 		})
+		agent.Close()
 		if execErr != nil {
-			agent.Close()
 			return MacOSSnapshotRecord{}, fmt.Errorf("snapshot setup command: %w", execErr)
 		}
 		if status != 0 {
-			agent.Close()
 			return MacOSSnapshotRecord{}, fmt.Errorf("snapshot setup command exited with status %d: %s", status, strings.TrimSpace(stderr.String()))
 		}
+	}
+	agent, err = connectAgent(ctx, machine, img.Agent.Port)
+	if err != nil {
+		return MacOSSnapshotRecord{}, err
 	}
 	var syncErr strings.Builder
 	status, err := agent.Exec(protocol.ExecRequest{Command: []string{"/bin/sync"}}, guest.ExecOptions{
@@ -524,10 +532,26 @@ func MacOSSnapshotCreate(ctx context.Context, homeDir, imageName string, options
 // setRestoredMacOSGuestClock corrects the guest wall clock after a VZ state
 // restore. The guest clock can stay frozen at suspend time, and NTP does not
 // repair every restore quickly enough.
-func setRestoredMacOSGuestClock(ctx context.Context, machine hypervisor.Machine, port uint32) error {
-	client, err := connectAgent(ctx, machine, port)
-	if err != nil {
-		return fmt.Errorf("connect to restored guest for clock: %w", err)
+func setRestoredMacOSGuestClock(ctx context.Context, machine hypervisor.Machine, port uint32, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	var client *guest.Client
+	var err error
+	for {
+		client, err = connectAgent(ctx, machine, port)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("connect to restored guest for clock: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("connect to restored guest for clock: %w", ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 	defer client.Close()
 	stamp := time.Now().UTC().Format("010215042006.05")

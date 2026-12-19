@@ -438,7 +438,7 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	}
 	if restoreStatePath != "" {
 		// Connecting to set the clock also proves the restored agent answers.
-		if err := setRestoredMacOSGuestClock(ctx, machine, state.AgentPort); err != nil {
+		if err := setRestoredMacOSGuestClock(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 			return err
 		}
 	}
