@@ -21,8 +21,7 @@ func installedMemoryBytes() uint64 {
 }
 
 // HostCapabilities describes this Windows host. The two-guest cap is a
-// conservative default for warm pool accounting on a typical workstation, not
-// a Windows licence limit.
+// conservative default for a typical workstation, not a Windows licence limit.
 func HostCapabilities() Capabilities {
 	return Capabilities{
 		Backend:     "hcs",
@@ -35,7 +34,6 @@ func HostCapabilities() Capabilities {
 		Limits:      true,
 		Services:    false,
 		Root:        false,
-		Pool:        true,
 		Snapshot:    true,
 		VTPM:        true,
 		Linux:       true,

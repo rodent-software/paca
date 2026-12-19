@@ -82,16 +82,14 @@ wait; `agent.ready` itself appeared ~4.8 s after run-directory creation.
 | `paca run --snapshot` restore boot | p50 2.61 s (n=5) | p50 1.68 s; samples 1605, 1657, 1676, 1692, 1735 ms |
 | Restore first exec | 22–25 ms | 22–23 ms |
 | `paca snapshot create` state/disk size | state ~535 MiB, disk ~4.5 GiB | state ~295 MiB, disk ~3.7 GiB (less dirty memory/disk after the shorter boot) |
-| Warm pool fill | 32.4 s | 5.2–5.3 s (two samples) |
-| Warm pool claim | ~125 ms measured | ~125 ms (unchanged path) |
 | `paca run --network nat` | 38.6 s | 13.8 s (NAT guest configuration still adds ~8–9 s) |
 | `paca run --share` | 36.7 s | 13.0 s (share helper PowerShell adds ~8 s when run early) |
 | `paca run --vtpm` | 31.2 s | 6.2 s |
 
 Snapshot restore boot is now below the 2 s scope target in five samples on
-`rodent-2` (max 1735 ms); the warm pool remains the ~0.4–0.5 s fast path and
-snapshot restore remains opt-in. The saved state is smaller because the guest
-has written less memory and disk state by the 5 s boot point.
+`rodent-2` (max 1735 ms); snapshot restore remains opt-in. The saved state is
+smaller because the guest has written less memory and disk state by the 5 s
+boot point.
 
 ### Resources tried
 
@@ -119,8 +117,8 @@ work.
 ## Verification and cleanup
 
 - `paca run` (five samples), `paca create`/`exec`, `paca snapshot create`/five
-  restores, `--network nat`, `--share`, `--vtpm`, and warm-pool
-  fill/claim/drain all ran with the fixed binary on `rodent-2`.
+  restores, `--network nat`, `--share`, and `--vtpm` all ran with the fixed
+  binary on `rodent-2`.
 - Each flow ended with `existingSystems: 0` from the HCS probe; no run
   directories or snapshots were left behind, and test homes/files were
   removed.

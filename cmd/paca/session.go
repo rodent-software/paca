@@ -42,8 +42,6 @@ func sessionCommand(command string, args []string) {
 		err = capabilitiesCommand(args)
 	case "__vmhost":
 		err = vmhostCommand(args)
-	case "pool", "__poolfill":
-		err = platformSessionCommand(command, args)
 	default:
 		err = fmt.Errorf("unknown command %q", command)
 	}
@@ -95,7 +93,6 @@ func capabilitiesCommand(args []string) error {
 	fmt.Printf("limits     %v (cpu, memory)\n", caps.Limits)
 	fmt.Printf("services   %v\n", caps.Services)
 	fmt.Printf("root       %v\n", caps.Root)
-	fmt.Printf("warm pool  %v\n", caps.Pool)
 	if caps.Snapshot {
 		fmt.Printf("snapshots  %v\n", caps.Snapshot)
 	}
@@ -350,12 +347,9 @@ func finishCreate(state createParseState) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case created.PoolSlot != "":
-		fmt.Printf("created %s (pid %d, image %s, warm pool %s)\n", created.Name, created.PID, created.Image, created.PoolSlot)
-	case created.Snapshot != "":
+	if created.Snapshot != "" {
 		fmt.Printf("created %s (pid %d, image %s, snapshot %s)\n", created.Name, created.PID, created.Image, created.Snapshot)
-	default:
+	} else {
 		fmt.Printf("created %s (pid %d, image %s)\n", created.Name, created.PID, created.Image)
 	}
 	for _, share := range created.Shares {

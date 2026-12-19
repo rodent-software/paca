@@ -74,5 +74,5 @@ paca run paca-quickstart --network nat --policy closed -- /bin/busybox true
 See [Egress network policy](network-policy.md) for the rule format, presets,
 and how to inspect the per-run decision log with `paca network log <run>`.
 
-For repeated jobs, see [Warm pools and snapshots](vm-pools.md). To save a
-guest setup for later workloads, [build an image](build-image.md).
+To save a guest setup for later workloads, [build an image](build-image.md)
+or create a Windows [snapshot](snapshots.md).

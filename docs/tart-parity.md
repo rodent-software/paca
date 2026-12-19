@@ -11,8 +11,8 @@ unchanged: Vole cannot depend on Tart, so Paca must behave like a Tart-backed
 Vole on Vole's path.
 
 macOS stays a disk-VM path even under the microVM scope. It has no shared-kernel
-fast path, so its container-speed story is snapshot restore and a pre-booted
-pool, not a smaller guest.
+fast path, so its container-speed story is snapshot restore, not a smaller
+guest.
 
 Tart is the substrate Vole used for its first macOS work, and it is the
 behaviour this project is measured against, but Vole cannot depend on it.
@@ -71,7 +71,7 @@ runc verbs are a compatibility extra and are not extended for Vole.
 | Memory and CPU as an advertised bound | yes: VM settings, validated against the host, `Limits` true | keep |
 | Keychain and signing identities | partial: temporary-keychain helper and secret contract; no real identity on this host | finish with a Developer ID and notarization evidence (#74) |
 | Reclaim image and VM disk by age | yes: `paca image prune --images --age`, wired to `Executor.Prune` | keep |
-| Save and restore a guest | no; not needed: the warm pool keeps pre-booted guests, because VZ state restore measured 4–6 s | keep |
+| Save and restore a guest | no; VZ state restore measured 4–6 s and is not on the current path | optional |
 
 The rows are the macOS parity requirements; the gaps are the remaining S2
 work.

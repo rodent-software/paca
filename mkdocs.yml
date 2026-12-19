@@ -60,7 +60,7 @@ nav:
       - Host secrets and mounts: secrets.md
       - Network access and ports: linux-networking.md
       - Egress network policy: network-policy.md
-      - Warm pools and snapshots: vm-pools.md
+      - Snapshots: snapshots.md
   - Work with images:
       - Find and manage images: images.md
       - Build images with Pacafiles: build-image.md

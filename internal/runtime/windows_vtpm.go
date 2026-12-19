@@ -62,7 +62,7 @@ func effectiveWindowsVTPM(requested bool, imgVTPM bool) bool {
 
 // validateWindowsVTPMOptions rejects combinations that do not carry vTPM
 // state before any run directory or HCS system is created.
-func validateWindowsVTPMOptions(vtpm bool, snapshot, cacheDiskPath string, pool bool) error {
+func validateWindowsVTPMOptions(vtpm bool, snapshot, cacheDiskPath string) error {
 	if !vtpm {
 		return nil
 	}
@@ -71,9 +71,6 @@ func validateWindowsVTPMOptions(vtpm bool, snapshot, cacheDiskPath string, pool 
 	}
 	if cacheDiskPath != "" {
 		return errors.New("--vtpm cannot be combined with a build cache snapshot")
-	}
-	if pool {
-		return errors.New("--vtpm cannot be combined with --pool")
 	}
 	return nil
 }

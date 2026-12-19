@@ -26,8 +26,8 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 	if len(options.Policies) > 0 && options.Network != "nat" {
 		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
 	}
-	if len(options.Secrets) > 0 && (options.Pool || options.Snapshot != "") {
-		return run.State{}, errors.New("--secret cannot be combined with --pool or --snapshot")
+	if len(options.Secrets) > 0 && options.Snapshot != "" {
+		return run.State{}, errors.New("--secret cannot be combined with --snapshot")
 	}
 	if err := validatePublish(options.Publish); err != nil {
 		return run.State{}, err

@@ -149,13 +149,12 @@ Multiple secrets with the same target parent are supported; each secret has its
 own source/target pair. Mounts are read-only, so the guest cannot modify the
 host staging files.
 
-## Warm pools and snapshots
+## Snapshots
 
-Runs with secret mounts are not eligible for warm pools, and `--secret` cannot
-be combined with `--pool` or snapshots. Snapshots and images contain no guest
-secret mount itself. A secret value copied by a guest workload into its own
-filesystem is ordinary guest data and can be committed; keep that copying out
-of images if it matters to you.
+Runs with secret mounts cannot be combined with snapshots. Snapshots and images
+contain no guest secret mount itself. A secret value copied by a guest workload
+into its own filesystem is ordinary guest data and can be committed; keep that
+copying out of images if it matters to you.
 
 ## Registry and remote credentials
 

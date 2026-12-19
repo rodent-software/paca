@@ -89,7 +89,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 			return 0, errors.New("--snapshot cannot be combined with --secret")
 		}
 	}
-	if err := validateWindowsVTPMOptions(options.VTPM, options.Snapshot, "", false); err != nil {
+	if err := validateWindowsVTPMOptions(options.VTPM, options.Snapshot, ""); err != nil {
 		return 0, err
 	}
 	if options.User != "" {
@@ -113,7 +113,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		return 0, err
 	}
 	vtpm := effectiveWindowsVTPM(options.VTPM, img.Config.VTPM)
-	if err := validateWindowsVTPMOptions(vtpm, options.Snapshot, "", false); err != nil {
+	if err := validateWindowsVTPMOptions(vtpm, options.Snapshot, ""); err != nil {
 		return 0, err
 	}
 	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
@@ -472,26 +472,20 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
 	}
 	options.Network = network
-	if options.Pool && options.PoolSlot == "" && network != "none" {
-		return run.State{}, errors.New("--pool is only supported with --network none on Windows guests")
-	}
 	shares, err := validateWindowsShares(options.Shares)
 	if err != nil {
 		return run.State{}, err
 	}
 	options.Shares = shares
-	if err := validateWindowsVTPMOptions(options.VTPM, options.Snapshot, options.SnapshotDiskPath, options.Pool); err != nil {
+	if err := validateWindowsVTPMOptions(options.VTPM, options.Snapshot, options.SnapshotDiskPath); err != nil {
 		return run.State{}, err
 	}
-	if len(options.Secrets) > 0 && (options.Pool || options.PoolSlot != "" || options.Snapshot != "" || options.SnapshotDiskPath != "") {
-		return run.State{}, errors.New("--secret cannot be combined with --pool or snapshots")
+	if len(options.Secrets) > 0 && (options.Snapshot != "" || options.SnapshotDiskPath != "") {
+		return run.State{}, errors.New("--secret cannot be combined with snapshots")
 	}
 	if options.Snapshot != "" {
 		if options.SnapshotDiskPath != "" || options.SnapshotStatePath != "" || len(options.SnapshotDisks) > 0 {
 			return run.State{}, errors.New("named snapshot and cache snapshot restore cannot be combined")
-		}
-		if options.Pool {
-			return run.State{}, errors.New("--snapshot cannot be combined with --pool")
 		}
 		if network != "none" {
 			return run.State{}, errors.New("--snapshot is only supported with --network none on Windows guests")
@@ -502,9 +496,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	cacheSnapshot := options.SnapshotDiskPath != ""
 	if cacheSnapshot {
-		if options.Pool {
-			return run.State{}, errors.New("snapshot restore cannot be combined with --pool")
-		}
 		if network != "none" {
 			return run.State{}, errors.New("snapshot restore is only supported with --network none on Windows guests")
 		}
@@ -531,7 +522,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return run.State{}, err
 	}
 	vtpm := effectiveWindowsVTPM(options.VTPM, img.Config.VTPM)
-	if err := validateWindowsVTPMOptions(vtpm, options.Snapshot, options.SnapshotDiskPath, options.Pool); err != nil {
+	if err := validateWindowsVTPMOptions(vtpm, options.Snapshot, options.SnapshotDiskPath); err != nil {
 		return run.State{}, err
 	}
 	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
@@ -557,14 +548,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	runDir := home.RunDir(homeDir, name)
 	if _, err := os.Stat(runDir); err == nil {
 		return run.State{}, fmt.Errorf("run %q already exists (use `paca rm %s` first)", name, name)
-	}
-	if options.Pool && options.PoolSlot == "" {
-		if pooled, ok, err := ClaimPoolSlot(homeDir, imageName, name, options); err != nil {
-			return run.State{}, err
-		} else if ok {
-			startPoolFill(homeDir, imageName, options, options.PoolTarget)
-			return pooled, nil
-		}
 	}
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return run.State{}, err
@@ -669,16 +652,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 			state.NetworkID = policyEndpoint.network.ID
 		}
 	}
-	if options.PoolSlot != "" {
-		state.PoolSlot = options.PoolSlot
-		state.PoolImage = imageName
-	}
-	if options.Pool || options.PoolSlot != "" {
-		state.PoolTarget = options.PoolTarget
-		if state.PoolTarget <= 0 {
-			state.PoolTarget = HostCapabilities().MaxGuests
-		}
-	}
 	if err := saveSecretSources(runDir, secretSpecs); err != nil {
 		return run.State{}, err
 	}
@@ -700,7 +673,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	}
 	endpointOwned = false
 	cleanup = false
-	startPoolFill(homeDir, imageName, options, options.PoolTarget)
 	if latest, err := run.Load(runDir); err == nil {
 		state = latest
 	}
@@ -1297,30 +1269,6 @@ func Remove(homeDir, name string, force bool) error {
 		return err
 	}
 	cleanupSecretSourceSpecs(state.RunDirectory)
-	releasePoolSlot := state.PoolSlot != ""
-	wasLeased := state.PoolLease != ""
-	ReleasePoolSlot(homeDir, name, state)
-	alias := home.RunDir(homeDir, name)
-	if alias != state.RunDirectory {
-		_ = os.RemoveAll(alias)
-	}
-	if releasePoolSlot && wasLeased {
-		target := state.PoolTarget
-		if target <= 0 {
-			target = 1
-		}
-		options := CreateOptions{Network: "none", Pool: true, PoolTarget: target}
-		if state.Network != nil {
-			options.Network = *state.Network
-		}
-		if state.CPUCount != nil {
-			options.CPUCount = *state.CPUCount
-		}
-		if state.MemoryMiB != nil {
-			options.MemoryMiB = *state.MemoryMiB
-		}
-		startPoolFill(homeDir, state.Image, options, target)
-	}
 	return nil
 }
 
@@ -1339,11 +1287,6 @@ func List(homeDir string) ([]ListEntry, []run.State, error) {
 	entries := make([]ListEntry, 0, len(states))
 	visible := make([]run.State, 0, len(states))
 	for _, state := range states {
-		// Idle warm-pool slots are host bookkeeping, not jobs. A leased slot is
-		// visible through its alias entry.
-		if state.PoolSlot != "" && state.PoolLease == "" {
-			continue
-		}
 		visible = append(visible, state)
 		status := "stopped"
 		pid := int32(0)

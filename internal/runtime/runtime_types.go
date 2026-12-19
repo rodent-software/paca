@@ -41,14 +41,6 @@ type CreateOptions struct {
 	// WatchParent makes the VM host daemon stop the guest if the creating
 	// process exits. Builders use it so a killed build does not leave a VM.
 	WatchParent bool
-	// Pool tries to adopt an idle pre-booted slot and replenishes the pool in
-	// the background. A missing or incompatible slot falls back to a cold boot.
-	Pool bool
-	// PoolTarget is the number of idle slots to maintain; zero uses the host
-	// cap. It is ignored for a slot's own boot.
-	PoolTarget int
-	// PoolSlot is set only by the pool filler.
-	PoolSlot string
 }
 
 // ExecOptions are the flags accepted by `paca exec`.
@@ -100,7 +92,6 @@ type Capabilities struct {
 	Limits      bool     `json:"limits"`
 	Services    bool     `json:"services"`
 	Root        bool     `json:"root"`
-	Pool        bool     `json:"pool"`
 	Snapshot    bool     `json:"snapshot,omitempty"`
 	VTPM        bool     `json:"vtpm,omitempty"`
 	Linux       bool     `json:"linux,omitempty"`

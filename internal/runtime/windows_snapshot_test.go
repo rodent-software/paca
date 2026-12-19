@@ -27,14 +27,14 @@ func writeTestWindowsSnapshot(t *testing.T, homeDir, imageName string, record Wi
 		record.Image = imageName
 	}
 	if record.Fingerprint == "" {
-		fingerprint, err := PoolFingerprint(home.ImageDir(homeDir, imageName))
+		fingerprint, err := ImageFingerprint(home.ImageDir(homeDir, imageName))
 		if err != nil {
 			t.Fatal(err)
 		}
 		record.Fingerprint = fingerprint
 	}
 	if record.Host == "" {
-		record.Host = poolHostIdentity()
+		record.Host = windowsHostIdentity()
 	}
 	if record.Network == "" {
 		record.Network = "none"
@@ -72,7 +72,7 @@ func writeTestWindowsSnapshot(t *testing.T, homeDir, imageName string, record Wi
 func TestWindowsSnapshotStoreLifecycleAndValidation(t *testing.T) {
 	homeDir := t.TempDir()
 	imageName := "win-base"
-	writePoolWindowsImage(t, homeDir, imageName)
+	writeTestWindowsImage(t, homeDir, imageName)
 	writeTestWindowsSnapshot(t, homeDir, imageName, WindowsSnapshotRecord{Name: "base-snap"})
 
 	record, err := WindowsSnapshotLoad(homeDir, "base-snap")
@@ -147,7 +147,7 @@ func TestWindowsSnapshotStoreLifecycleAndValidation(t *testing.T) {
 func TestWindowsSnapshotProfileInvalidation(t *testing.T) {
 	homeDir := t.TempDir()
 	imageName := "win-base"
-	writePoolWindowsImage(t, homeDir, imageName)
+	writeTestWindowsImage(t, homeDir, imageName)
 	writeTestWindowsSnapshot(t, homeDir, imageName, WindowsSnapshotRecord{Name: "stale"})
 
 	// Changing the image disk invalidates the snapshot profile.
@@ -218,10 +218,6 @@ func TestSnapshotFlagsRejectedBeforeBoot(t *testing.T) {
 			_, err := Create(homeDir, "missing", CreateOptions{Snapshot: "snap", Shares: []run.Share{{HostPath: shareHost, Tag: "x"}}})
 			return err
 		}(),
-		"create pool": func() error {
-			_, err := Create(homeDir, "missing", CreateOptions{Snapshot: "snap", Pool: true})
-			return err
-		}(),
 	} {
 		if err == nil || !strings.Contains(err.Error(), "snapshot") {
 			t.Fatalf("%s error = %v", name, err)
@@ -247,9 +243,6 @@ func TestCacheSnapshotRestoreRejectedBeforeBoot(t *testing.T) {
 	tests := map[string]CreateOptions{
 		"nat": {
 			SnapshotDiskPath: disk, SnapshotStatePath: state, SnapshotDisks: []string{disk}, Network: "nat",
-		},
-		"pool": {
-			SnapshotDiskPath: disk, SnapshotStatePath: state, SnapshotDisks: []string{disk}, Pool: true,
 		},
 		"share": {
 			SnapshotDiskPath: disk, SnapshotStatePath: state, SnapshotDisks: []string{disk},

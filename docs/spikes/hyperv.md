@@ -384,8 +384,7 @@ Limits and productization work (all tracked in #124):
   the agent loopback forwarder once loopback is configured; NAT would need
   `hv_netvsc` + guest static networking instead of the KVM TAP path. HCS
   `--share` would need a Linux mount path (Plan9/9p or SMB) rather than VSMB.
-- Snapshot, warm pool, vTPM and builder integration were not tested for Linux
-  guests.
+- Snapshot, vTPM and builder integration were not tested for Linux guests.
 
 ## Linux image building (S4 spike, #126)
 
@@ -393,7 +392,7 @@ Status: **passes on `rodent-2`** (Windows 11 Pro 10.0.26300, non-elevated
 `Hyper-V Administrators` token) as of 2026-12-15. This proves Linux rootfs
 image building on Windows can be done with an HCS Linux builder guest; the
 product path is implemented in #127 (see [windows.md](../windows.md)), with
-broader Linux guest networking/shares/pool work tracked in #124.
+broader Linux guest networking/shares work tracked in #124.
 
 Why guest-side: on Windows without symlink privilege or Developer Mode,
 `paca image import --os linux --rootfs-tar alpine-minirootfs.tar.gz` fails with
@@ -512,17 +511,14 @@ The HCS/HvSocket spike has been replaced by the product path under
   share with Bindflt onto `C:\workspace` (first share) or an explicit drive
   path. Read-only is enforced by VSMB, host edits are visible live, and guest
   writes appear on the host. No host SMB share, firewall rule, or path exposure
-  is needed; shares are not pool-eligible and cleanup leaves no host state.
-- `paca create --pool`, `paca pool fill/status/drain` and `paca capabilities`
-  implement a pre-booted warm pool; warmed claim to first output measured
-  365–513 ms across three smoke samples on `rodent-2`.
+  is needed; cleanup leaves no host state.
 - `paca snapshot create` pauses a Gen2 guest, saves HCS `SaveType: ToFile` state
   plus the child VHDX under `<home>/snapshots/<name>/`, and `paca run/create
   --snapshot <name>` restores it with `RestoreState.SaveStateFilePath` on a new
   differencing disk. Restore boot measured p50 2.61 s over 5 samples and first
-  exec 22–25 ms; the warm pool remains faster and is still the default. Tested
-  on host build 26300 only; snapshot profiles are network `none`, no shares and
-  no vTPM, and image/host fingerprint mismatch is rejected.
+  exec 22–25 ms. Tested on host build 26300 only; snapshot profiles are network
+  `none`, no shares and no vTPM, and image/host fingerprint mismatch is
+  rejected.
 - The Windows Pacafile builder caches `cache: true` steps using paused HCS
   saved state plus differencing VHDX chains under
   `<home>/cache/build/snapshots`; a two-step cached build skipped both steps and
@@ -531,7 +527,7 @@ The HCS/HvSocket spike has been replaced by the product path under
 - vTPM is opt-in through `--vtpm`, `paca image import/prepare --vtpm`, and
   Pacafile `build.vtpm: true`; each run creates its own empty VMGS fixture copy
   and runtime state file under the run directory, boots with Secure Boot and
-  `GuestStateOnly`, and deletes both with the run. Snapshot/pool/build-cache
+  `GuestStateOnly`, and deletes both with the run. Snapshot/build-cache
   profiles do not include vTPM and reject it before boot. `paca cp` uses the
   agent and the guest's built-in `tar.exe`; it does not expose host paths to the
   guest unless `--share` is given. See [../windows.md](../windows.md) for the

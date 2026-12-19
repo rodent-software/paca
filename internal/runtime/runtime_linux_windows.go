@@ -766,11 +766,8 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	if err != nil {
 		return run.State{}, err
 	}
-	if len(options.Secrets) > 0 && (options.Pool || options.PoolSlot != "" || options.Snapshot != "" || options.SnapshotDiskPath != "") {
-		return run.State{}, errors.New("--secret cannot be combined with --pool or snapshots")
-	}
-	if options.Pool && options.PoolSlot == "" && network != "none" {
-		return run.State{}, errors.New("--pool is only supported with --network none on Linux guests")
+	if len(options.Secrets) > 0 && (options.Snapshot != "" || options.SnapshotDiskPath != "") {
+		return run.State{}, errors.New("--secret cannot be combined with snapshots")
 	}
 	if options.BootTimeout <= 0 {
 		options.BootTimeout = 60 * time.Second
@@ -808,14 +805,6 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	runDir := home.RunDir(homeDir, name)
 	if _, err := os.Stat(runDir); err == nil {
 		return run.State{}, fmt.Errorf("run %q already exists (use `paca rm %s` first)", name, name)
-	}
-	if options.Pool && options.PoolSlot == "" {
-		if pooled, ok, err := ClaimPoolSlot(homeDir, imageName, name, options); err != nil {
-			return run.State{}, err
-		} else if ok {
-			startPoolFill(homeDir, imageName, options, options.PoolTarget)
-			return pooled, nil
-		}
 	}
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return run.State{}, err
@@ -897,16 +886,6 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	state.Secrets = secretSpecs
 	state.ScratchDisk = scratchDisk
 	state.Publish = options.Publish
-	if options.PoolSlot != "" {
-		state.PoolSlot = options.PoolSlot
-		state.PoolImage = imageName
-	}
-	if options.Pool || options.PoolSlot != "" {
-		state.PoolTarget = options.PoolTarget
-		if state.PoolTarget <= 0 {
-			state.PoolTarget = HostCapabilities().MaxGuests
-		}
-	}
 	if endpoint != nil {
 		state.MACAddress = endpoint.MACAddress
 		state.EndpointID = endpoint.ID
@@ -943,7 +922,6 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	}
 	endpointOwned = false
 	cleanup = false
-	startPoolFill(homeDir, imageName, options, options.PoolTarget)
 	if latest, err := run.Load(runDir); err == nil {
 		state = latest
 	}

@@ -52,9 +52,6 @@ requires Xcode, see the
 [Xcode workflow](https://rodent.software/paca/blob/main/.vole/workflows/macos-xcode.yaml)
 and [signing guide](signing.md).
 
-See [Warm pools and snapshots](vm-pools.md) for how Paca reuses boot time
-between jobs and how to drain idle guests.
-
 ## Limits, cancellation and pruning
 
 CPU and memory limits apply to the whole VM. Run `paca capabilities --json`

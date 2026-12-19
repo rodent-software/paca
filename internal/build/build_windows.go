@@ -127,7 +127,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 	var buildCache *windowsBuildCache
 	if cacheEnabled && !vtpm {
-		fingerprint, err := pacaRuntime.PoolFingerprint(base.Dir)
+		fingerprint, err := pacaRuntime.ImageFingerprint(base.Dir)
 		if err != nil {
 			return err
 		}

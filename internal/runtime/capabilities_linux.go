@@ -32,6 +32,5 @@ func HostCapabilities() Capabilities {
 		Limits:      limits,
 		Services:    false,
 		Root:        false,
-		Pool:        false,
 	}
 }

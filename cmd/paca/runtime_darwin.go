@@ -21,7 +21,6 @@ const (
 )
 
 func createCommand(args []string) error {
-	pool := os.Getenv("PACA_POOL") != "" && os.Getenv("PACA_POOL") != "0"
 	state, err := parseCreateArgs(args, 180, func(args []string, index *int, state *createParseState) (bool, error) {
 		switch {
 		case args[*index] == "--vtpm" || strings.HasPrefix(args[*index], "--vtpm="):
@@ -31,37 +30,13 @@ func createCommand(args []string) error {
 			}
 			state.Options.VTPM = value
 			return true, nil
-		case args[*index] == "--pool":
-			state.Options.Pool = true
-			return true, nil
-		case args[*index] == "--pool-target" || strings.HasPrefix(args[*index], "--pool-target="):
-			value, err := optionIntValue(args, index, "--pool-target")
-			if err != nil {
-				return false, err
-			}
-			state.Options.PoolTarget = value
-			return true, nil
 		}
 		return false, nil
 	})
 	if err != nil {
 		return err
 	}
-	if pool {
-		state.Options.Pool = true
-	}
 	return finishCreate(state)
-}
-
-func platformSessionCommand(command string, args []string) error {
-	switch command {
-	case "pool":
-		return poolCommand(args)
-	case "__poolfill":
-		return poolFillCommand(args)
-	default:
-		return fmt.Errorf("unknown command %q", command)
-	}
 }
 
 func parseShare(value string, index int) (run.Share, error) {

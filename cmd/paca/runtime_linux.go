@@ -20,10 +20,6 @@ const (
 	vmhostSupportsParentPID = false
 )
 
-func platformSessionCommand(command string, _ []string) error {
-	return fmt.Errorf("unknown command %q", command)
-}
-
 func createCommand(args []string) error {
 	state, err := parseCreateArgs(args, 60, nil)
 	if err != nil {

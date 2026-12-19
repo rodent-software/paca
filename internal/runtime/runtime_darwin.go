@@ -72,11 +72,8 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if len(options.Policies) > 0 && options.Network != "nat" {
 		return run.State{}, errors.New("--policy requires --network nat; --network none has no network")
 	}
-	if (len(options.Policies) > 0 || (!options.NoImagePolicy && len(img.Policy) > 0 && options.Network == "nat")) && options.Pool && options.PoolSlot == "" {
-		return run.State{}, errors.New("--policy cannot be combined with --pool; warm pool slots do not carry a policy")
-	}
-	if len(options.Secrets) > 0 && (options.Pool || options.PoolSlot != "" || options.Snapshot != "" || options.SnapshotDiskPath != "") {
-		return run.State{}, errors.New("--secret cannot be combined with --pool or snapshots")
+	if len(options.Secrets) > 0 && (options.Snapshot != "" || options.SnapshotDiskPath != "") {
+		return run.State{}, errors.New("--secret cannot be combined with snapshots")
 	}
 	if err := image.ValidateGuestPlatform(img.Config, runtime.GOOS, runtime.GOARCH, "vz"); err != nil {
 		return run.State{}, fmt.Errorf("image %s: %w", img.Name, err)
@@ -112,14 +109,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	runDir := filepath.Join(runsDir, name)
 	if _, err := os.Stat(runDir); err == nil {
 		return run.State{}, fmt.Errorf("run %q already exists (use `paca rm %s` first)", name, name)
-	}
-	if options.Pool && options.PoolSlot == "" {
-		if pooled, ok, err := ClaimPoolSlot(homeDir, imageName, name, options); err != nil {
-			return run.State{}, err
-		} else if ok {
-			startPoolFill(homeDir, imageName, options, options.PoolTarget)
-			return pooled, nil
-		}
 	}
 	if err := cloneImage(imageDir, runDir); err != nil {
 		return run.State{}, err
@@ -176,16 +165,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err := saveSecretSources(runDir, secretSpecs); err != nil {
 		return run.State{}, err
 	}
-	if options.PoolSlot != "" {
-		state.PoolSlot = options.PoolSlot
-		state.PoolImage = imageName
-	}
-	if options.Pool || options.PoolSlot != "" {
-		state.PoolTarget = options.PoolTarget
-		if state.PoolTarget <= 0 {
-			state.PoolTarget = HostCapabilities().MaxGuests
-		}
-	}
 	if err := state.Save(); err != nil {
 		return run.State{}, err
 	}
@@ -203,7 +182,6 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		return run.State{}, err
 	}
 	cleanup = false
-	startPoolFill(homeDir, imageName, options, options.PoolTarget)
 	latest, err := run.Load(runDir)
 	if err == nil {
 		state = latest
@@ -738,30 +716,6 @@ func Remove(homeDir, name string, force bool) error {
 		return err
 	}
 	cleanupSecretSourceSpecs(state.RunDirectory)
-	releasePoolSlot := state.PoolSlot != ""
-	wasLeased := state.PoolLease != ""
-	ReleasePoolSlot(homeDir, name, state)
-	alias := home.RunDir(homeDir, name)
-	if alias != state.RunDirectory {
-		_ = os.RemoveAll(alias)
-	}
-	if releasePoolSlot && wasLeased {
-		target := state.PoolTarget
-		if target <= 0 {
-			target = 1
-		}
-		options := CreateOptions{Network: "nat", Pool: true, PoolTarget: target}
-		if state.Network != nil {
-			options.Network = *state.Network
-		}
-		if state.CPUCount != nil {
-			options.CPUCount = *state.CPUCount
-		}
-		if state.MemoryMiB != nil {
-			options.MemoryMiB = *state.MemoryMiB
-		}
-		startPoolFill(homeDir, state.Image, options, target)
-	}
 	return nil
 }
 

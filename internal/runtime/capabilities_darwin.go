@@ -27,7 +27,6 @@ func HostCapabilities() Capabilities {
 		Limits:      true,
 		Services:    false,
 		Root:        false,
-		Pool:        true,
 		Linux:       true,
 		VTPM:        false,
 	}

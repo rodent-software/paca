@@ -55,19 +55,15 @@ Availability depends on the host and guest. See
 | `--rootfs <mode>` | `run`, `create` | Choose how Paca stores writes to a Linux root filesystem. Values include `memory`, `disk`, and `copy`, depending on the host. |
 | `--agent <path>` | `run`, `create` | Provide a guest agent override where supported. |
 | `--keep`, `--timing` | `run` | Retain run data or report timing, respectively. |
-| `--pool`, `--pool-target <count>` | `create` | Claim from a warm pool and optionally set its idle target. |
 | `--snapshot <name>`, `--vtpm` | `run`, `create` | Restore a named snapshot or enable a virtual TPM on a Windows guest on Hyper-V. These options are mutually exclusive. |
 
-### Warm pools and snapshots
+### Snapshots
 
-See [Warm pools and snapshots](vm-pools.md) for supported guests and
-compatible VM settings.
+See [Snapshots](snapshots.md) for compatible VM settings and restore
+behavior.
 
 | Command | Purpose |
 | --- | --- |
-| `paca pool fill --image <image> [--slots <count>]` | Start idle VMs. Match the intended run with `--cpu`, `--memory`, and `--network` where applicable. |
-| `paca pool status [--json]` | Show pool state. |
-| `paca pool drain` | Stop idle VMs and leave leased VMs running. |
 | `paca snapshot create <image> --name <name> [-- <command>]` | Save a Windows guest after running an optional setup command. Use `--cpu` and `--memory` to set the resources that restores must match. |
 | `paca snapshot list [--json]` | List saved snapshots. |
 | `paca snapshot inspect <name> [--json]` | Show a snapshot's details. |

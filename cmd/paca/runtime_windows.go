@@ -23,8 +23,6 @@ const (
 )
 
 func createCommand(args []string) error {
-	pool := os.Getenv("PACA_POOL") != "" && os.Getenv("PACA_POOL") != "0"
-	poolExplicit := false
 	state, err := parseCreateArgs(args, 60, func(args []string, index *int, state *createParseState) (bool, error) {
 		switch {
 		case args[*index] == "--vtpm" || strings.HasPrefix(args[*index], "--vtpm="):
@@ -33,17 +31,6 @@ func createCommand(args []string) error {
 				return false, err
 			}
 			state.Options.VTPM = value
-			return true, nil
-		case args[*index] == "--pool":
-			state.Options.Pool = true
-			poolExplicit = true
-			return true, nil
-		case args[*index] == "--pool-target" || strings.HasPrefix(args[*index], "--pool-target="):
-			value, err := optionIntValue(args, index, "--pool-target")
-			if err != nil {
-				return false, err
-			}
-			state.Options.PoolTarget = value
 			return true, nil
 		case args[*index] == "--snapshot" || strings.HasPrefix(args[*index], "--snapshot="):
 			value, err := optionValue(args, index, "--snapshot")
@@ -57,12 +44,6 @@ func createCommand(args []string) error {
 	})
 	if err != nil {
 		return err
-	}
-	if pool {
-		state.Options.Pool = true
-	}
-	if state.Options.Snapshot != "" && !poolExplicit {
-		state.Options.Pool = false
 	}
 	return finishCreate(state)
 }

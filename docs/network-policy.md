@@ -168,8 +168,6 @@ At run time:
   has no network policy.
 - `--network none` ignores the image default; there is no network to filter.
 - Missing or invalid embedded policy data fails before the guest boots.
-- Policy runs, including runs whose policy comes only from the image default,
-  do not use warm pools.
 
 `paca run image --network nat` therefore uses the image's default policy
 with no extra flags. Use `--policy` to add site-specific rules and
@@ -234,11 +232,9 @@ a `.1` backup when it reaches 16 MiB. Log files are created with mode `0600`.
 
 ## Interactions
 
-- **Warm pools and snapshots:** policy snapshots are stored with the run. The
-  supported cells currently do not use warm pools for policy runs (`--policy`
-  or an active image default policy cannot be combined with `--pool` or
-  `paca pool fill`); snapshots reject policy runs where their network mode is
-  fixed to `none` (including Windows HCS snapshots).
+- **Snapshots:** policy snapshots are stored with the run. Snapshot restores
+  reject policy runs where their network mode is fixed to `none` (including
+  Windows HCS snapshots).
 - **`--network none`:** still the only truly networkless mode. Policy never
   creates a network device and is never a substitute for VM isolation.
 - **Windows guest logging:** Windows guest policy runs are enforced by HCN

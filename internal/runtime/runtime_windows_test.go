@@ -201,12 +201,6 @@ func shareScriptBase64ForTest(script string) string {
 	return script[start : start+end]
 }
 
-func TestPoolEligibleRejectsWindowsShares(t *testing.T) {
-	if poolEligible(CreateOptions{Network: "none", Shares: []run.Share{{HostPath: `C:\tmp`, Tag: "x"}}}) {
-		t.Fatal("shares must not be pool-eligible")
-	}
-}
-
 func TestWindowsGuestNetworkScript(t *testing.T) {
 	script := windowsGuestNetworkScript("192.168.42.2", "192.168.42.1", 24)
 	for _, want := range []string{"$ip = '192.168.42.2'", "$prefix = 24", "$gateway = '192.168.42.1'", "New-NetIPAddress"} {
@@ -238,10 +232,6 @@ func TestVTPMFlagsRejectedBeforeBoot(t *testing.T) {
 			_, err := Create(homeDir, "missing", CreateOptions{VTPM: true, Snapshot: "snap"})
 			return err
 		},
-		"create pool": func() error {
-			_, err := Create(homeDir, "missing", CreateOptions{VTPM: true, Pool: true})
-			return err
-		},
 		"create cache snapshot": func() error {
 			_, err := Create(homeDir, "missing", CreateOptions{VTPM: true, SnapshotDiskPath: `C:\\missing.vhdx`})
 			return err
@@ -256,10 +246,10 @@ func TestVTPMFlagsRejectedBeforeBoot(t *testing.T) {
 	}
 }
 
-func TestImageVTPMConfigRejectsSnapshotAndPoolBeforeBoot(t *testing.T) {
+func TestImageVTPMConfigRejectsSnapshotBeforeBoot(t *testing.T) {
 	homeDir := t.TempDir()
 	imageName := "win-vtpm"
-	writePoolWindowsImage(t, homeDir, imageName)
+	writeTestWindowsImage(t, homeDir, imageName)
 	configPath := filepath.Join(home.ImageDir(homeDir, imageName), "config.json")
 	data, err := os.ReadFile(configPath)
 	if err != nil {
@@ -271,9 +261,6 @@ func TestImageVTPMConfigRejectsSnapshotAndPoolBeforeBoot(t *testing.T) {
 	}
 	if _, err := Create(homeDir, imageName, CreateOptions{Snapshot: "snap"}); err == nil || !strings.Contains(err.Error(), "--vtpm") {
 		t.Fatalf("snapshot error = %v", err)
-	}
-	if _, err := Create(homeDir, imageName, CreateOptions{Pool: true}); err == nil || !strings.Contains(err.Error(), "--vtpm") {
-		t.Fatalf("pool error = %v", err)
 	}
 	if _, err := WindowsSnapshotCreate(context.Background(), homeDir, imageName, SnapshotCreateOptions{Name: "snap"}); err == nil || !strings.Contains(err.Error(), "vTPM") {
 		t.Fatalf("snapshot create error = %v", err)
@@ -309,15 +296,5 @@ func TestPrepareWindowsVTPMStateFiles(t *testing.T) {
 	}
 	if _, _, err := validateWindowsVTPMState(runDir); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("missing state error = %v", err)
-	}
-}
-
-func TestCreateRejectsPoolWithNATBeforeBoot(t *testing.T) {
-	homeDir := t.TempDir()
-	if _, err := Create(homeDir, "missing", CreateOptions{Network: "nat", Pool: true}); err == nil || !strings.Contains(err.Error(), "--pool is only supported") {
-		t.Fatalf("Create pool+nat = %v", err)
-	}
-	if _, statErr := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(statErr) {
-		t.Fatalf("rejected create created runs directory: %v", statErr)
 	}
 }

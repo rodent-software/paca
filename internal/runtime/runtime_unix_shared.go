@@ -282,11 +282,6 @@ func List(homeDir string) ([]ListEntry, []run.State, error) {
 	entries := make([]ListEntry, 0, len(states))
 	visible := make([]run.State, 0, len(states))
 	for _, state := range states {
-		// Idle warm-pool slots are host bookkeeping, not jobs. A leased slot is
-		// visible through its alias entry.
-		if state.PoolSlot != "" && state.PoolLease == "" {
-			continue
-		}
 		visible = append(visible, state)
 		status := "stopped"
 		pid := int32(0)

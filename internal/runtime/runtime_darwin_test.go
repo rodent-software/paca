@@ -85,13 +85,6 @@ func TestCreateRejectsPolicyWithoutNetwork(t *testing.T) {
 	}
 }
 
-func TestPoolFillRejectsPolicy(t *testing.T) {
-	err := PoolFill(t.TempDir(), "mac", CreateOptions{Network: "nat", Policies: []string{"closed"}}, 1)
-	if err == nil || !strings.Contains(err.Error(), "--policy") {
-		t.Fatalf("PoolFill = %v", err)
-	}
-}
-
 func TestSplitRunPath(t *testing.T) {
 	root := t.TempDir()
 	state := run.NewState("job", "tahoe-base", "/images/tahoe-base",

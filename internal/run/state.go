@@ -102,13 +102,6 @@ type State struct {
 	MainStarted     *bool             `json:"mainStarted,omitempty"`
 	MainPID         int32             `json:"mainPID,omitempty"`
 	MainExit        *int32            `json:"mainExit,omitempty"`
-	// PoolSlot marks a warm-pool lease. Idle slots carry the slot name here and
-	// are hidden from ps; a lease carries the slot name and is found through the
-	// job's alias run directory.
-	PoolSlot   string `json:"poolSlot,omitempty"`
-	PoolLease  string `json:"poolLease,omitempty"`
-	PoolImage  string `json:"poolImage,omitempty"`
-	PoolTarget int    `json:"poolTarget,omitempty"`
 	// Snapshot marks a run restored from a Windows HCS snapshot. The snapshot
 	// artifact must stay until this run directory is removed or collected.
 	Snapshot          string   `json:"snapshot,omitempty"`
@@ -148,9 +141,7 @@ func Load(dir string) (State, error) {
 
 func (s State) Save() error { return SaveAt(s.RunDirectory, s) }
 
-// SaveAt writes a state file into dir. A warm-pool lease has its own alias
-// directory but points at the booted slot's RunDirectory, so Save cannot use
-// RunDirectory for it.
+// SaveAt writes a state file into dir.
 func SaveAt(dir string, s State) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {

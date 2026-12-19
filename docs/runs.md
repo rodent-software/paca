@@ -52,7 +52,7 @@ paca run win-base --vtpm -- powershell.exe -NoProfile -Command Get-Tpm
 
 Expect `TpmPresent` to be true. To enable vTPM by default for an image, pass
 `--vtpm` when importing or preparing it. vTPM runs use a cold boot and
-cannot use the warm pool or a saved snapshot.
+cannot use a saved snapshot.
 
 Next, [copy files or share a directory](vm-files.md), or
 [build a reusable image](build-image.md) from a Pacafile.

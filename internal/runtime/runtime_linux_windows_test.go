@@ -67,7 +67,6 @@ func TestLinuxHCSCreateOptionsRejectedBeforeBoot(t *testing.T) {
 		"vtpm":        {VTPM: true},
 		"snapshot":    {Snapshot: "snap"},
 		"cache snap":  {SnapshotDiskPath: `C:\missing.vhdx`},
-		"pool nat":    {Pool: true, Network: "nat"},
 		"bad share":   {Shares: []run.Share{{HostPath: sharePath, Tag: "x", MountPoint: "relative/path"}}},
 		"bad publish": {Publish: []string{"8080:99999"}},
 	} {

@@ -33,7 +33,6 @@ latency is machine-dependent.
 |---|---|---|
 | Linux guest, KVM | cold boot to first command | p50 ≤ 400 ms, p95 ≤ 800 ms |
 | Linux guest, KVM | start overhead over runc, same image | p50 ≤ 150 ms |
-| Linux guest, KVM | added latency from a warm pool | p95 ≤ 100 ms |
 | Linux guest, KVM | density smoke on the current 14 GiB host at 256 MiB | 8 VMs |
 | Linux guest, KVM | density on a 32 GiB host at 256 MiB (later hardware validation, not S1) | ≥ 50 VMs |
 | Linux guest, KVM | host memory per VM | ≤ 24 MiB above guest allocation |
@@ -42,16 +41,15 @@ latency is machine-dependent.
 | macOS guest, VZ | cold boot to first command | tracked (≈6.8 s today) |
 | Linux guest, VZ (arm64) | cold boot to first command | tracked (≈0.42 s in the current S4 proof) |
 | Linux guest, VZ (amd64) | cold boot to first command | tracked (Intel Mac support) |
-| macOS guest, VZ | from snapshot or warm pool | p95 ≤ 1 s |
+| macOS guest, VZ | from snapshot restore | p95 ≤ 1 s |
 | Windows guest, HCS | cold boot to first command | tracked (≈4.5–5.2 s after the dial fix; was ~30.6 s) |
-| Windows guest, HCS | from snapshot or warm pool | p95 ≤ 2 s |
+| Windows guest, HCS | from snapshot restore | p95 ≤ 2 s |
 | all | cancellation to destroyed VM | < 2 s |
 
 macOS and Windows boot a full installed OS, so they cannot meet the Linux
-budget by making the kernel smaller. Their fast path is snapshot restore and a
-pre-booted pool; cold boot is monitored but is not the interactive path. If
-restore cannot be made reliable, the measured number is published and parity is
-not claimed.
+budget by making the kernel smaller. Their fast path is snapshot restore; cold
+boot is monitored but is not the interactive path. If restore cannot be made
+reliable, the measured number is published and parity is not claimed.
 
 ## Why VMs for all three OS families
 
@@ -81,8 +79,8 @@ Guest support, and the order it is being built:
 | Host \ Guest | Linux | Windows | macOS |
 |---|---|---|---|
 | Linux (KVM) | **implemented** on amd64 — direct in-process VMM (9P rootfs, NAT, publish); **experimental** on arm64 (same VMM; built and TCG-tested, not yet validated on arm64 KVM hardware) | not supported | not supported |
-| macOS (VZ) | **implemented** (host-arch rootfs; VZLinuxBootLoader, virtio-fs, vsock NAT) | not supported | **implemented** on Apple silicon (Go/VZ; disk/NVRAM restore and pre-booted warm pool) |
-| Windows (HCS) | **implemented** for `linux/amd64` rootfs (`run`/`create`/`exec`/`cp`/`commit`/`ip`, HCN NAT networking, `--share` via Plan9, `--publish`, warm pool including `--rootfs disk`, Linux Pacafile builds with copy/run/secrets, step caching/`build.caches` and streamed rootfs layers; Linux snapshot restore unsupported by HCS and vTPM/UEFI not offered) | **implemented** (HCS lifecycle, HvSocket agent, VHDX builder with step cache, agent-tunnelled publish, HCN NAT networking, VSMB host shares, warm pool, snapshot restore, opt-in vTPM) | not supported |
+| macOS (VZ) | **implemented** (host-arch rootfs; VZLinuxBootLoader, virtio-fs, vsock NAT) | not supported | **implemented** on Apple silicon (Go/VZ; disk/NVRAM restore) |
+| Windows (HCS) | **implemented** for `linux/amd64` rootfs (`run`/`create`/`exec`/`cp`/`commit`/`ip`, HCN NAT networking, `--share` via Plan9, `--publish`, Linux Pacafile builds with copy/run/secrets, step caching/`build.caches` and streamed rootfs layers; Linux snapshot restore unsupported by HCS and vTPM/UEFI not offered) | **implemented** (HCS lifecycle, HvSocket agent, VHDX builder with step cache, agent-tunnelled publish, HCN NAT networking, VSMB host shares, snapshot restore, opt-in vTPM) | not supported |
 
 macOS guests run only on Apple hardware and, through Virtualization.framework,
 only on Apple silicon: that is both a licence term and a framework requirement,
@@ -184,8 +182,7 @@ firmware, kernel and userland, so the fast path is:
 
 - a sealed base image that is never written to;
 - a per-run clone or differencing disk;
-- snapshot restore or a pre-booted pool to remove boot cost from the
-  interactive path;
+- snapshot restore to remove boot cost from the interactive path;
 - copy-in/copy-out over the agent, or opt-in shares, for the job tree.
 
 `image prepare` and `image commit` stay backend-specific. A live Linux rootfs
@@ -210,7 +207,7 @@ platform or architecture mismatches are refused before boot.
   platform descriptor names guest OS, architecture, boot model and required
   host backend.
 - The fast path needs work outside the VMM: direct kernel boot, no general
-  init, a shared rootfs, preallocated VMM resources and a restore pool where
+  init, a shared rootfs, preallocated VMM resources and snapshot restore where
   boot is unavoidable.
 - The control plane stays single-host. There is no scheduler, cluster or
   multi-host placement in this scope.
@@ -252,9 +249,9 @@ microVM track is additive.
 |---|---|---|---|
 | S0 | Accept this scope; spike the Linux VMM ([runbook](spikes/linux-kvm.md)) | Firecracker, Cloud Hypervisor and QEMU scored on guest coverage, virtio-fs, firmware/vTPM and snapshot; one engine chosen; Linux guest boots to an agent command on KVM | met: CH chosen (later replaced by the direct KVM VMM) |
 | S1 | Linux host, Linux guest, rootfs microVM | A Paca rootfs image runs through `paca run`; the boot/exec budget is met on a pinned host; an 8-VM smoke passes (50 VMs is later hardware validation) | met (core, measured before the Paca-artifact migration): `paca run`, create/exec/cp/ps/gc/stop/rm, guest-side rootfs overlay, boot p50 395 ms/p95 409 ms, 8 VMs at 256 MiB; `--network nat`, `--publish` and `ip` work |
-| S2 | macOS guest on the Go/VZ backend, snapshot restore and warm pool | Vole's macOS jobs pass; p95 ≤ 1 s from warm pool | met for the runtime and pool: one-job warm claim+first exec p95 273 ms, two concurrent 185 ms; real signing remains #74 |
-| S3 | Windows host and Windows guest on HCS | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | Windows HCS runtime, agent-tunnelled `--publish`, HCN NAT networking/`ip`, VSMB host directory shares, Pacafile builder with step cache, warm pool, snapshot restore and opt-in vTPM (`--vtpm`/`build.vtpm`, secure boot + TPM 2.0 verified) met (see [windows.md](windows.md)); warmed claim-to-first-output measured 365–513 ms over 3 smoke samples on `rodent-2`; after overlapping HvSocket dial attempts fixed the ~30 s early-connect stall, Windows cold boot measured 4.5–5.2 s and explicit snapshot restore boot measured p50 1.68 s over 5 samples (max 1.735 s, under the 2 s target; the warm pool remains the fast path); Windows releases ship the reproducible `paca-windows-amd64.zip` package with `install.ps1` and guest `install-agent.ps1`/`uninstall-agent.ps1`, verified live on `rodent-2`; Windows guests on Linux and macOS hosts are intentionally not supported |
-| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | Linux on macOS met for host architectures: `linux/<host arch>` rootfs runs through `paca run` and create/exec/cp with NAT and publish (`scripts/macos-linux-proof.sh`); Linux on Windows/HCS implemented for `linux/amd64` rootfs: `paca assets install-linux` builds the kernel/initramfs (including SCSI/ext4 modules and bundled mke2fs), `run` booted Alpine in 1.11–1.18 s (1.39–1.50 s with `--rootfs disk`), a Linux Pacafile built from a store-resolved base with copy/run/secrets and produced a streamed rootfs-layer artifact, and the pulled artifact booted again with symlinks/modes/context/tool intact; create/exec/cp/commit verified; HCN NAT and `ip` (`eth0` at 192.168.42.2, DNS/internet and publish verified), Plan9 `--share` read/write/read-only, warm pool fill 1.718 s/claim 187 ms (disk pool claim 180 ms), and `--network nat` Linux boot 1.323 s all passed with zero HCS systems left; `--rootfs disk` wrote 300 MiB in a 256 MiB guest, step caching/`build.caches` hit and reproduced the same digest across cached/cache-hit/`--no-cache` builds; `HcsSaveComputeSystem` on a direct-boot Linux guest returned `Not implemented`, so Linux snapshot restore is unavailable (see [windows.md](windows.md) and [spikes/hyperv.md](spikes/hyperv.md)) |
+| S2 | macOS guest on the Go/VZ backend | Vole's macOS jobs pass | met for the runtime; real signing remains #74 |
+| S3 | Windows host and Windows guest on HCS | A Windows job runs end to end; no stray VM after success, timeout, cancellation or a killed runner | Windows HCS runtime, agent-tunnelled `--publish`, HCN NAT networking/`ip`, VSMB host directory shares, Pacafile builder with step cache, snapshot restore and opt-in vTPM (`--vtpm`/`build.vtpm`, secure boot + TPM 2.0 verified) met (see [windows.md](windows.md)); after overlapping HvSocket dial attempts fixed the ~30 s early-connect stall, Windows cold boot measured 4.5–5.2 s and explicit snapshot restore boot measured p50 1.68 s over 5 samples (max 1.735 s, under the 2 s target); Windows releases ship the reproducible `paca-windows-amd64.zip` package with `install.ps1` and guest `install-agent.ps1`/`uninstall-agent.ps1`, verified live on `rodent-2`; Windows guests on Linux and macOS hosts are intentionally not supported |
+| S4 | Remaining matrix cells: Linux guests on macOS and Windows hosts | Each supported cell is exercised by CI on its host | Linux on macOS met for host architectures: `linux/<host arch>` rootfs runs through `paca run` and create/exec/cp with NAT and publish (`scripts/macos-linux-proof.sh`); Linux on Windows/HCS implemented for `linux/amd64` rootfs: `paca assets install-linux` builds the kernel/initramfs (including SCSI/ext4 modules and bundled mke2fs), `run` booted Alpine in 1.11–1.18 s (1.39–1.50 s with `--rootfs disk`), a Linux Pacafile built from a store-resolved base with copy/run/secrets and produced a streamed rootfs-layer artifact, and the pulled artifact booted again with symlinks/modes/context/tool intact; create/exec/cp/commit verified; HCN NAT and `ip` (`eth0` at 192.168.42.2, DNS/internet and publish verified), Plan9 `--share` read/write/read-only, and `--network nat` Linux boot 1.323 s all passed with zero HCS systems left; `--rootfs disk` wrote 300 MiB in a 256 MiB guest, step caching/`build.caches` hit and reproduced the same digest across cached/cache-hit/`--no-cache` builds; `HcsSaveComputeSystem` on a direct-boot Linux guest returned `Not implemented`, so Linux snapshot restore is unavailable (see [windows.md](windows.md) and [spikes/hyperv.md](spikes/hyperv.md)) |
 | S5 | Vole integration and cutover | One runtime per host, Vole points at it with no feature flag | planned |
 
 S0 decided the VMM and validated the budget before the portable core hardens

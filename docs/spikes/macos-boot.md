@@ -180,6 +180,5 @@ and retries during boot.
 - `VZDiskImageCachingModeCached` trades host memory for disk cache; it did not
   change guest semantics, but host memory pressure under many concurrent VMs
   was not measured (the macOS licence cap is still 2 guests per host).
-- Warm pools and snapshot restore remain much faster than any cold boot
-  (warm claim + first exec p95 185–273 ms); this work narrows cold boot, not
-  the pre-booted path.
+- Snapshot restore remains much faster than any cold boot; this work narrows
+  cold boot, not the snapshot path.

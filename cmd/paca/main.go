@@ -93,7 +93,7 @@ func main() {
 		if err := assetsCommand(os.Args[2:]); err != nil {
 			fail(err)
 		}
-	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "network", "capabilities", "pool", "__vmhost", "__poolfill":
+	case "run", "create", "exec", "cp", "stop", "rm", "ps", "list", "gc", "ip", "network", "capabilities", "__vmhost":
 		sessionCommand(os.Args[1], os.Args[2:])
 	case "snapshot":
 		if err := snapshotCommand(os.Args[2:]); err != nil {
@@ -150,8 +150,6 @@ Usage:
               [--secret-file <path|->]...
              [--share <host>[:<tag>][:<guest-path>][:ro]]...
               [--kernel <path>] [--initramfs <path>] [--agent <path>]
-              [--pool] [--pool-target <n>]
-  paca pool status [--json] | paca pool drain | paca pool fill --image <image> [--slots <n>]
   paca snapshot create <image> --name <name> [--cpu <n>] [--memory <MiB>] [-- <command>]
   paca snapshot list [--json] | paca snapshot inspect <name> [--json] | paca snapshot rm <name>
   paca secret set <name> | paca secret ls | paca secret rm <name>
@@ -161,10 +159,10 @@ Usage:
   paca network log <run>
   paca capabilities [--json]
 
-This Go binary implements the Paca image model, the macOS VZ lifecycle and warm
-pool (macOS and Linux rootfs guests), the Linux rootfs microVM (KVM, arm64 VZ
-on macOS, and amd64 HCS on Windows), the embedded
-guest agents, and the Windows HCS runtime with its warm pool.`)
+This Go binary implements the Paca image model, the macOS VZ lifecycle (macOS
+and Linux rootfs guests), the Linux rootfs microVM (KVM, arm64 VZ on macOS, and
+amd64 HCS on Windows), the embedded guest agents, and the Windows HCS runtime
+with snapshot restore.`)
 }
 
 func buildCommand(args []string) {

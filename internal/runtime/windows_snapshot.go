@@ -98,7 +98,7 @@ func withWindowsSnapshotLock(homeDir string, fn func() error) error {
 		return err
 	}
 	defer file.Close()
-	unlock, err := lockPoolFile(file)
+	unlock, err := lockFile(file)
 	if err != nil {
 		return err
 	}
@@ -240,11 +240,11 @@ func loadWindowsSnapshotForRestore(homeDir, name, imageName string, cpu, memoryM
 	if record.Network != "" && record.Network != "none" {
 		return record, fmt.Errorf("snapshot %q cannot be restored: unsupported network profile %q", name, record.Network)
 	}
-	fingerprint, err := PoolFingerprint(home.ImageDir(homeDir, imageName))
+	fingerprint, err := ImageFingerprint(home.ImageDir(homeDir, imageName))
 	if err != nil {
 		return record, err
 	}
-	if record.Fingerprint != fingerprint || record.Host != poolHostIdentity() {
+	if record.Fingerprint != fingerprint || record.Host != windowsHostIdentity() {
 		return record, fmt.Errorf("snapshot %q does not match the current image or host; recreate the snapshot", name)
 	}
 	if record.CPU != cpu || record.MemoryMiB != memoryMiB {
@@ -388,11 +388,11 @@ func WindowsSnapshotCreate(ctx context.Context, homeDir, imageName string, optio
 		return WindowsSnapshotRecord{}, errors.New("snapshot create does not support vTPM images yet")
 	}
 	cpu, memoryMiB := windowsResources(img, options.CPUCount, options.MemoryMiB)
-	fingerprint, err := PoolFingerprint(img.Dir)
+	fingerprint, err := ImageFingerprint(img.Dir)
 	if err != nil {
 		return WindowsSnapshotRecord{}, err
 	}
-	host := poolHostIdentity()
+	host := windowsHostIdentity()
 	finalDir := windowsSnapshotDir(homeDir, options.Name)
 	if _, err := os.Stat(finalDir); err == nil {
 		return WindowsSnapshotRecord{}, fmt.Errorf("snapshot %q already exists (use `paca snapshot rm %s` first)", options.Name, options.Name)

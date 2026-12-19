@@ -465,5 +465,5 @@ The 50-VM density run remains a follow-up on a larger host, not an S1 gate.
 - Run the 50-VM density test on a 32 GiB host when one is available.
 - Boot a Windows guest with the CH vTPM in S3; the Linux guest only proves the
   device path.
-- Integrate the validated CH snapshot/restore path into a Linux warm pool when
-  that optimization is scheduled.
+- Integrate the validated CH snapshot/restore path when that optimization is
+  scheduled.
