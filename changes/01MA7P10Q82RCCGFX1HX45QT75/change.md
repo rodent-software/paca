@@ -3,7 +3,7 @@ title: "macos: add snapshot save and restore"
 state: open
 author: keenan
 base: main
-head: 9c2fcf60ca636385f466e5690d63a736d2d2765d
+head: 116991763c2185cd08a5bad52a8ed7ae50ce0d1d
 head_ref: macos-snapshot-restore
 created: 2026-12-19T17:36:36Z
 ---
