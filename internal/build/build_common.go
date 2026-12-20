@@ -3,8 +3,10 @@
 package build
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +17,7 @@ import (
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
+	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/run"
 	"rodent.software/paca/internal/runtime"
@@ -27,6 +30,95 @@ const (
 	macosBuilderVersion           = "paca-macos-vz-v4"
 	windowsBuilderVersion         = "windows-hcs-v1"
 )
+
+func checkLockPrebuild(plan pacafile.Plan, homeDir, lockPath string) error {
+	existing, err := pacafile.ReadLock(lockPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s is missing; run without --locked to create it", lockPath)
+	}
+	if err != nil {
+		return err
+	}
+	store, err := artifact.NewLocalStore(home.Store(homeDir))
+	if err != nil {
+		return err
+	}
+	from, err := artifact.ParseReference(plan.File.From)
+	if err != nil {
+		return fmt.Errorf("from: %w", err)
+	}
+	manifest, err := store.Resolve(context.Background(), from)
+	if err != nil {
+		return fmt.Errorf("resolve base %s: %w", from, err)
+	}
+	contextDigest, err := buildContextDigest(plan, lockPath)
+	if err != nil {
+		return err
+	}
+	builder, builderVersion := builderProvenance(plan)
+	desired := pacafile.Lock{
+		APIVersion:     pacafile.APIVersion,
+		Base:           manifest.Digest.String(),
+		Policy:         existing.Policy,
+		Builder:        builder,
+		BuilderVersion: builderVersion,
+		Context:        contextDigest.String(),
+	}
+	if plan.File.Image.Policy != "" {
+		data, _, err := pacafile.ResolvePolicy(plan.File)
+		if err != nil {
+			return err
+		}
+		if len(data) > 0 {
+			desired.Policy = artifact.FromBytes(data).String()
+		} else {
+			desired.Policy = ""
+		}
+	}
+	if differences := lockPrebuildDifferences(existing, desired); len(differences) > 0 {
+		return fmt.Errorf("%s is out of date (%s); run without --locked to update it", lockPath, strings.Join(differences, "; "))
+	}
+	return nil
+}
+
+func lockPrebuildDifferences(existing, desired pacafile.Lock) []string {
+	var differences []string
+	fields := []struct {
+		name     string
+		existing string
+		desired  string
+	}{
+		{"apiVersion", existing.APIVersion, desired.APIVersion},
+		{"base", existing.Base, desired.Base},
+		{"policy", existing.Policy, desired.Policy},
+		{"builder", existing.Builder, desired.Builder},
+		{"builderVersion", existing.BuilderVersion, desired.BuilderVersion},
+		{"context", existing.Context, desired.Context},
+	}
+	for _, field := range fields {
+		if field.existing != field.desired {
+			differences = append(differences, fmt.Sprintf("%s: lockfile %q, current %q", field.name, field.existing, field.desired))
+		}
+	}
+	return differences
+}
+
+func writeBuildLock(lockPath string, lock pacafile.Lock, locked bool) error {
+	if locked {
+		existing, err := pacafile.ReadLock(lockPath)
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s is missing; run without --locked to create it", lockPath)
+		}
+		if err != nil {
+			return err
+		}
+		if differences := pacafile.LockDifferences(existing, lock); len(differences) > 0 {
+			return fmt.Errorf("%s is out of date (%s); run without --locked to update it", lockPath, strings.Join(differences, "; "))
+		}
+		return nil
+	}
+	return pacafile.WriteLock(lockPath, lock)
+}
 
 func stepTotal(plan pacafile.Plan, index int) int {
 	total := len(plan.File.Build.Steps)

@@ -128,7 +128,7 @@ Usage:
   paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>] [--vtpm]
-  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--keep] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]... [--secret-file <path|->]...
+  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--keep] [--locked] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]... [--secret-file <path|->]...
   paca build --schema
   paca build -f Pacafile --pin [--home <path>]
   paca init [path]
@@ -180,6 +180,7 @@ func buildCommand(args []string) {
 		requirePinned bool
 		push          bool
 		keep          bool
+		locked        bool
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -197,6 +198,8 @@ func buildCommand(args []string) {
 			noCache = true
 		case args[i] == "--keep":
 			keep = true
+		case args[i] == "--locked" || args[i] == "--frozen":
+			locked = true
 		case args[i] == "--schema":
 			showSchema = true
 		case args[i] == "--pin":
@@ -295,32 +298,33 @@ func buildCommand(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	if checkOnly {
-		if err := build.Preflight(plan, secrets, dir); err != nil {
-			fail(err)
+	if checkOnly || printPlan {
+		if checkOnly {
+			if err := build.Preflight(plan, secrets, dir); err != nil {
+				fail(err)
+			}
+			if err := checkBaseAvailable(plan, dir); err != nil {
+				fail(err)
+			}
 		}
-		if err := checkBaseAvailable(plan, dir); err != nil {
-			fail(err)
+		if printPlan {
+			if !checkOnly {
+				if err := pacafile.CheckFiles(plan.File); err != nil {
+					fail(err)
+				}
+			}
+			baseDigest, err := resolveBaseForPlan(plan, dir)
+			if err != nil {
+				fail(err)
+			}
+			if err := printBuildPlan(os.Stdout, plan, baseDigest); err != nil {
+				fail(err)
+			}
 		}
-		fmt.Printf("Pacafile %s is valid for %s/%s (%s)\n",
-			definition.Name, plan.Platform.OS, plan.Platform.Arch, plan.Backend)
-		return
-	}
-	if printPlan {
-		fmt.Printf("name       %s\n", definition.Name)
-		fmt.Printf("platform   %s/%s\n", plan.Platform.OS, plan.Platform.Arch)
-		fmt.Printf("boot       %s\n", plan.Platform.Boot)
-		fmt.Printf("from       %s\n", definition.From)
-		if definition.Image.Policy != "" {
-			fmt.Printf("policy     %s\n", definition.Image.Policy)
+		if checkOnly {
+			fmt.Printf("Pacafile %s is valid for %s/%s (%s)\n",
+				definition.Name, plan.Platform.OS, plan.Platform.Arch, plan.Backend)
 		}
-		fmt.Printf("backend    %s\n", plan.Backend)
-		fmt.Printf("shell      %s\n", plan.File.Build.Shell)
-		fmt.Printf("network    %s\n", effectiveNetwork(plan.Platform, plan.File.Build.Network))
-		fmt.Printf("cpu        %s\n", effectiveCPU(plan.Platform, plan.File.Resources.CPU))
-		fmt.Printf("memory     %s\n", effectiveMemory(plan.Platform, plan.File.Resources.Memory))
-		fmt.Printf("steps      %d\n", len(definition.Build.Steps))
-		fmt.Printf("target     %s\n", plan.Target)
 		return
 	}
 	if push {
@@ -345,6 +349,7 @@ func buildCommand(args []string) {
 		Log:    os.Stderr,
 		Output: os.Stdout,
 		Keep:   keep,
+		Locked: locked,
 		PushOutput: func(ctx context.Context, built image.Image, out artifact.Reference, options image.SaveOptions) (artifact.Digest, error) {
 			if buildLocator != nil {
 				store, rewritten, err := directStoreFor(*buildLocator, dir)
@@ -382,6 +387,25 @@ func checkBaseAvailable(plan pacafile.Plan, homeDir string) error {
 		return fmt.Errorf("resolve base %s: %w", from, err)
 	}
 	return nil
+}
+
+func resolveBaseForPlan(plan pacafile.Plan, homeDir string) (string, error) {
+	store, err := artifact.NewLocalStore(home.Store(homeDir))
+	if err != nil {
+		return "", err
+	}
+	from, err := artifact.ParseReference(plan.File.From)
+	if err != nil {
+		return "", fmt.Errorf("from: %w", err)
+	}
+	manifest, err := store.Resolve(context.Background(), from)
+	if err != nil {
+		if errors.Is(err, artifact.ErrNotFound) {
+			return "", nil
+		}
+		return "", fmt.Errorf("resolve base %s: %w", from, err)
+	}
+	return manifest.Digest.String(), nil
 }
 
 // pinBase resolves the base image and rewrites the Pacafile's from field to the
@@ -422,17 +446,30 @@ func pinBase(file, flagHome string, definition pacafile.File) {
 	if err != nil {
 		fail(err)
 	}
-	store, err := artifact.NewLocalStore(home.Store(dir))
-	if err != nil {
-		fail(err)
-	}
 	from, err := artifact.ParseReference(definition.From)
 	if err != nil {
 		fail(err)
 	}
-	manifest, err := store.Resolve(context.Background(), from)
+	if from.Digest != "" && from.Tag == "" {
+		fmt.Printf("%s is already pinned at %s\n", file, from.String())
+		return
+	}
+	store, err := artifact.NewLocalStore(home.Store(dir))
 	if err != nil {
-		fail(fmt.Errorf("resolve base %s: %w", from, err))
+		fail(err)
+	}
+	ctx := context.Background()
+	manifest, err := store.Resolve(ctx, from)
+	if err != nil && !isLocalReference(from) {
+		if remote, rewritten, remoteErr := remoteStoreFor(from, dir, ""); remoteErr == nil {
+			if remoteManifest, resolveErr := remote.Resolve(ctx, rewritten); resolveErr == nil {
+				manifest = remoteManifest
+				err = nil
+			}
+		}
+	}
+	if err != nil {
+		fail(fmt.Errorf("resolve base %s: %w; pull it first with `paca image pull %s`", from, err, from))
 	}
 	from.Tag = ""
 	from.Digest = manifest.Digest

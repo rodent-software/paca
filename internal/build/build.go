@@ -20,6 +20,8 @@ type Options struct {
 	PushOutput func(context.Context, image.Image, artifact.Reference, image.SaveOptions) (artifact.Digest, error)
 	// Keep retains a failed builder VM for inspection.
 	Keep bool
+	// Locked makes the build fail if Pacafile.lock is missing or would change.
+	Locked bool
 }
 
 func (o Options) logWriter() io.Writer {

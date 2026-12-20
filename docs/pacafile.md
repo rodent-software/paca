@@ -132,7 +132,9 @@ build:
 ```
 
 Use `paca build -f Pacafile --pin` to replace the tag with the resolved digest
-in the file, and `paca build -f Pacafile --check` to validate without booting.
+in the file. `--pin` resolves the local store first, tries a configured remote
+for a non-local reference, and otherwise prints the `paca image pull` command
+to make the base available. and `paca build -f Pacafile --check` to validate without booting.
 `--check` also verifies that the context directory, every `copy` source,
 declared secrets, and the base image in the local store exist. `paca init`
 writes a commented starter file; pass `--from <reference>` to choose its base,
@@ -150,13 +152,16 @@ paca build -f Pacafile -t paca://forge.example.com/images/macos:latest
 paca build -f Pacafile --no-cache
 paca build -f Pacafile -t paca://... --push # publish to -t
 paca build -f Pacafile --require-pinned     # reject a tag base (release CI)
+paca build -f Pacafile --locked             # fail if Pacafile.lock is missing or stale
 paca build -f Pacafile --pin                # rewrite from to a digest
 paca build --schema                         # print the JSON Schema
 ```
 
 `--check` validates without starting a VM and checks the host filesystem. `--print-plan`
-shows the host backend, base, steps, target and the effective `shell`, `network`,
-`cpu` and `memory`. A Linux build runs a writable rootfs VM,
+validates host files and prints the host backend, resolved base (when local),
+context, numbered steps with actions/cache/secret/cache mounts, declared mounts,
+warnings, target and the effective `shell`, `workdir`, `user`, `network`, `cpu`
+and `memory`.  A Linux build runs a writable rootfs VM,
 executes the steps through the agent, and saves the result as a Paca artifact.
 A macOS build boots a clone of the prepared base, provisions it, commits the
 disk/NVRAM, and saves the result. A Windows build boots a differencing clone of
@@ -205,7 +210,11 @@ and in CI.
 
 ## Provenance
 
-A successful build writes `<Pacafile>.lock` with:
+A successful build writes `<Pacafile>.lock` with the resolved inputs and output.
+Repeating a build whose recorded fields are unchanged preserves the existing
+file and timestamp, keeping checked-in lockfiles stable. Pass `--locked` (or
+`--frozen`) in CI to fail when the lockfile is missing or any recorded field
+would change; the lock is not rewritten in that mode.
 
 - the resolved base digest;
 - the output digest;
@@ -213,7 +222,7 @@ A successful build writes `<Pacafile>.lock` with:
 - the builder name and version;
 - the build-input digest for referenced relative `copy` sources and relative
   policy files;
-- the build timestamp.
+- the build timestamp, updated only when another lock field changes.
 
 The output manifest carries the matching `org.paca.pacafile`, `org.paca.base`,
 `org.paca.builder`, `org.paca.builder-version` and `org.paca.context`

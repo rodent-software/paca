@@ -38,6 +38,11 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
 		return err
 	}
+	if options.Locked {
+		if err := checkLockPrebuild(plan, homeDir, lockPath); err != nil {
+			return err
+		}
+	}
 	if err := validateWindowsBuild(plan, secretSources, homeDir); err != nil {
 		return err
 	}
@@ -247,7 +252,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		fmt.Fprintf(options.outputWriter(), "pushed %s (%s)\n", out.String(), pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
-	if err := pacafile.WriteLock(lockPath, pacafile.Lock{
+	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
 		Base:           manifest.Digest.String(),
 		Output:         digest.String(),
@@ -256,7 +261,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		BuilderVersion: builderVersion,
 		Context:        contextDigest.String(),
 		BuiltAt:        time.Now().UTC().Format(time.RFC3339),
-	}); err != nil {
+	}, options.Locked); err != nil {
 		return err
 	}
 	succeeded = true
