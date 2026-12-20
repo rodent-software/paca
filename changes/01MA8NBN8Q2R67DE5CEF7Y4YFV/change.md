@@ -3,7 +3,7 @@ title: "Restructure the Paca README and add product visuals"
 state: open
 author: keenan
 base: main
-head: f0fa07aaa1692cf3cb4c033a161c09300ac67d23
+head: 759a7fe6c8eb30f5d2950316de61112b1a5bb7b5
 head_ref: readme-marketing
 closes:
   - 01MA8NB5ZAC9AZW1PXSNJYSBBB
