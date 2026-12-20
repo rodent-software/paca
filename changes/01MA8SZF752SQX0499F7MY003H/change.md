@@ -2,7 +2,7 @@
 title: "Pacafile UX: add step progress, cache visibility, timing, and failure debugging"
 state: open
 author: keenan
-base: issue/217-preflight-init
+base: main
 head: cbfb606a04307acd8fbb017bd7c922e5458352ca
 head_ref: issue/218-step-progress
 closes:
