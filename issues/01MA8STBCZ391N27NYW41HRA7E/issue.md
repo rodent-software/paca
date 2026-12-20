@@ -1,6 +1,6 @@
 ---
 title: "Pacafile UX: resolve paths from the Pacafile directory and focus context hashing"
-state: open
+state: closed
 author: keenan
 created: 2026-12-20T04:02:06Z
 ---
