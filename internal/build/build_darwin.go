@@ -31,6 +31,9 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if plan.Platform.OS != "macos" {
 		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.Platform.OS)
 	}
+	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
+		return err
+	}
 	log := options.logWriter()
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()

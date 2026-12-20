@@ -130,8 +130,12 @@ build:
 
 Use `paca build -f Pacafile --pin` to replace the tag with the resolved digest
 in the file, and `paca build -f Pacafile --check` to validate without booting.
-`--check` also verifies that the context directory and every `copy` source
-exist. `paca init` writes a commented starter file.
+`--check` also verifies that the context directory, every `copy` source,
+declared secrets, and the base image in the local store exist. `paca init`
+writes a commented starter file; pass `--from <reference>` to choose its base,
+or let it use the only local image (or `paca-quickstart`) and print the next
+build and run commands. Missing copy sources, secret sources, or unsupported
+static options fail before a normal build materializes the base or boots a VM.
 
 ## Commands
 

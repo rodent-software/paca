@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -287,8 +288,15 @@ func buildCommand(args []string) {
 	if plan.FloatingBase && !requirePinned {
 		fmt.Fprintf(os.Stderr, "paca: from %q is not digest-pinned; the resolved digest will be written to %s.lock\n", definition.From, file)
 	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
 	if checkOnly {
-		if err := pacafile.CheckFiles(plan.File); err != nil {
+		if err := build.Preflight(plan, secrets, dir); err != nil {
+			fail(err)
+		}
+		if err := checkBaseAvailable(plan, dir); err != nil {
 			fail(err)
 		}
 		fmt.Printf("Pacafile %s is valid for %s/%s (%s)\n",
@@ -311,10 +319,6 @@ func buildCommand(args []string) {
 		fmt.Printf("steps      %d\n", len(definition.Build.Steps))
 		fmt.Printf("target     %s\n", plan.Target)
 		return
-	}
-	dir, err := homeDir(flagHome)
-	if err != nil {
-		fail(err)
 	}
 	if push {
 		out, err := artifact.ParseReference(plan.Target)
@@ -353,6 +357,27 @@ func buildCommand(args []string) {
 	if err := build.Execute(plan, dir, secrets, file+".lock", !noCache, push, buildOptions); err != nil {
 		fail(err)
 	}
+}
+
+// checkBaseAvailable verifies that the base image resolves in the local
+// artifact store so --check fails before a later build rather than after the
+// user believes the Pacafile is ready.
+func checkBaseAvailable(plan pacafile.Plan, homeDir string) error {
+	store, err := artifact.NewLocalStore(home.Store(homeDir))
+	if err != nil {
+		return err
+	}
+	from, err := artifact.ParseReference(plan.File.From)
+	if err != nil {
+		return fmt.Errorf("from: %w", err)
+	}
+	if _, err := store.Resolve(context.Background(), from); err != nil {
+		if errors.Is(err, artifact.ErrNotFound) {
+			return fmt.Errorf("base %s is not in the local store; pull it first with `paca image pull %s`", from, from)
+		}
+		return fmt.Errorf("resolve base %s: %w", from, err)
+	}
+	return nil
 }
 
 // pinBase resolves the base image and rewrites the Pacafile's from field to the
@@ -423,13 +448,62 @@ func pinBase(file, flagHome string, definition pacafile.File) {
 
 // initCommand writes a starter Pacafile.
 func initCommand(args []string) {
-	path := "Pacafile"
-	if len(args) > 0 {
-		path = args[0]
+	var path, from, flagHome string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--from":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--from needs a reference"))
+			}
+			i++
+			from = args[i]
+		case strings.HasPrefix(args[i], "--from="):
+			from = strings.TrimPrefix(args[i], "--from=")
+		case args[i] == "--home":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--home needs a path"))
+			}
+			i++
+			flagHome = args[i]
+		case strings.HasPrefix(args[i], "--home="):
+			flagHome = strings.TrimPrefix(args[i], "--home=")
+		case strings.HasPrefix(args[i], "-"):
+			fail(fmt.Errorf("unknown option %q", args[i]))
+		default:
+			if path != "" {
+				fail(errors.New("usage: paca init [--from <reference>] [--home <path>] [path]"))
+			}
+			path = args[i]
+		}
+	}
+	if path == "" {
+		path = "Pacafile"
 	}
 	if _, err := os.Stat(path); err == nil {
 		fail(fmt.Errorf("%s already exists", path))
 	}
+	dir, err := homeDir(flagHome)
+	if err != nil {
+		fail(err)
+	}
+	var selected *image.Image
+	if from == "" {
+		images, err := image.List(dir)
+		if err != nil {
+			fail(err)
+		}
+		chosen, err := chooseInitBase(images)
+		if err != nil {
+			fail(err)
+		}
+		selected = &chosen
+		from = pacafile.DefaultTarget(chosen.Name)
+	}
+	ref, err := artifact.ParseReference(from)
+	if err != nil {
+		fail(fmt.Errorf("--from: %w", err))
+	}
+	from = ref.String()
 	name := filepath.Base(filepath.Dir(path))
 	if name == "." || name == string(filepath.Separator) || name == "" {
 		if wd, err := os.Getwd(); err == nil {
@@ -440,20 +514,68 @@ func initCommand(args []string) {
 		name = "my-image"
 	}
 	name = sanitizeName(name)
-	template := fmt.Sprintf(`# One Paca image definition. Validate without booting:
-#   paca build -f %s --check
-# Publish with -t, for example:
-#   paca build -f %s -t paca://forge.example.com/images/%s:latest --push
-name: %s
-from: paca://local/base:latest
-build:
-  steps:
-    - run: echo hello
-`, path, path, name, name)
+	platformYAML := ""
+	if selected != nil {
+		platformYAML = initPlatform(*selected)
+	}
+	template := initTemplate(path, name, from, platformYAML)
 	if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
 		fail(err)
 	}
 	fmt.Printf("wrote %s\n", path)
+	fmt.Printf("next: paca build -f %s --check\n", path)
+	fmt.Printf("      paca build -f %s\n", path)
+	fmt.Printf("      paca run %s -- /bin/sh\n", name)
+}
+
+func chooseInitBase(images []image.Image) (image.Image, error) {
+	if len(images) == 0 {
+		return image.Image{}, errors.New("no local base image found; pass --from <reference> or pull a base first with `paca image pull`")
+	}
+	if len(images) == 1 {
+		return images[0], nil
+	}
+	for _, img := range images {
+		if img.Name == "paca-quickstart" {
+			return img, nil
+		}
+	}
+	names := make([]string, 0, len(images))
+	for _, img := range images {
+		names = append(names, pacafile.DefaultTarget(img.Name))
+	}
+	return image.Image{}, fmt.Errorf("multiple local images found; pass --from with one of: %s", strings.Join(names, ", "))
+}
+
+func initPlatform(img image.Image) string {
+	osName := img.Config.OS
+	if osName == "darwin" {
+		osName = "macos"
+	}
+	if osName == "" {
+		return ""
+	}
+	arch := img.Config.Arch
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	return fmt.Sprintf("platform:\n  os: %s\n  arch: %s\n", osName, arch)
+}
+
+func initTemplate(path, name, from, platform string) string {
+	return fmt.Sprintf(`# One Paca image definition. Validate without booting:
+#   paca build -f %s --check
+# Build and run:
+#   paca build -f %s
+#   paca run %s -- /bin/sh
+# Publish with -t, for example:
+#   paca build -f %s -t paca://forge.example.com/images/%s:latest --push
+name: %s
+from: %s
+%sbuild:
+  steps:
+    - run: echo hello
+`, path, path, name, path, name, name, from, platform)
 }
 
 // sanitizeName turns a directory name into a valid image name.

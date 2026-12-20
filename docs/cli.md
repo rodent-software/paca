@@ -101,9 +101,9 @@ persistent remote configuration.
 
 | Command | Purpose |
 | --- | --- |
-| `paca init [path]` | Write a starter Pacafile. The default path is `Pacafile` in the current directory. |
+| `paca init [path]` | Write a starter Pacafile. Uses `--from <reference>` or a single local image when available; prints next steps. |
 | `paca build -f <file>` | Build an image from the given Pacafile. |
-| `paca build -f <file> --check` | Validate the Pacafile and its local inputs without starting a VM. |
+| `paca build -f <file> --check` | Validate the Pacafile, its local inputs, secrets, and that the base resolves locally without starting a VM. |
 | `paca build -f <file> --print-plan` | Print the selected platform, resources, base, policy, and target. |
 | `paca build -f <file> --pin` | Resolve `from` in the local artifact store and rewrite it with the resolved digest. |
 | `paca build --schema` | Print the Pacafile JSON schema. |
