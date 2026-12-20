@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -511,10 +512,11 @@ func Validate(file File) error {
 	if file.Build.Network != "" && file.Build.Network != "none" && file.Build.Network != "nat" {
 		return fmt.Errorf("build.network must be none or nat, got %q", file.Build.Network)
 	}
-	for key := range file.Image.Env {
-		if strings.TrimSpace(key) == "" || strings.ContainsAny(key, "= \t\n") {
-			return fmt.Errorf("image.env: %q is not an environment variable name", key)
-		}
+	if err := validateEnvMap("build.env", file.Build.Env); err != nil {
+		return err
+	}
+	if err := validateEnvMap("image.env", file.Image.Env); err != nil {
+		return err
 	}
 	if len(file.Build.Steps) == 0 {
 		return errors.New("build.steps must not be empty")
@@ -523,6 +525,9 @@ func Validate(file File) error {
 	for _, secret := range file.Build.Secrets {
 		if secret.ID == "" || secret.Target == "" {
 			return errors.New("build.secrets entries need id and target")
+		}
+		if err := validateMountID("secret", secret.ID); err != nil {
+			return err
 		}
 		if _, exists := secretIDs[secret.ID]; exists {
 			return fmt.Errorf("duplicate secret id %q", secret.ID)
@@ -534,6 +539,9 @@ func Validate(file File) error {
 		if cache.ID == "" || cache.Target == "" {
 			return errors.New("build.caches entries need id and target")
 		}
+		if err := validateMountID("cache", cache.ID); err != nil {
+			return err
+		}
 		if _, exists := cacheIDs[cache.ID]; exists {
 			return fmt.Errorf("duplicate cache id %q", cache.ID)
 		}
@@ -542,6 +550,104 @@ func Validate(file File) error {
 	for index, step := range file.Build.Steps {
 		if err := validateStep(index, step, secretIDs, cacheIDs); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validateEnvMap(prefix string, env map[string]string) error {
+	for key := range env {
+		if strings.TrimSpace(key) == "" || strings.ContainsAny(key, "= \t\n") {
+			return fmt.Errorf("%s: %q is not an environment variable name", prefix, key)
+		}
+	}
+	return nil
+}
+
+func validateMountID(kind, id string) error {
+	if len(id) > 128 {
+		return fmt.Errorf("%s id %q must be 1-128 characters", kind, id)
+	}
+	for index, r := range id {
+		valid := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-'
+		if !valid || (index == 0 && (r == '.' || r == '-')) {
+			return fmt.Errorf("%s id %q must use letters, digits, '.', '_' or '-' and must not start with '.' or '-'", kind, id)
+		}
+	}
+	return nil
+}
+
+func validateMountTargets(file File, guestOS string) error {
+	for _, secret := range file.Build.Secrets {
+		if err := validateMountTarget("secret", secret.ID, secret.Target, guestOS); err != nil {
+			return err
+		}
+	}
+	seen := map[string]string{}
+	for _, cache := range file.Build.Caches {
+		if err := validateMountTarget("cache", cache.ID, cache.Target, guestOS); err != nil {
+			return err
+		}
+		normalized := cache.Target
+		if guestOS == "windows" {
+			normalized = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(normalized), "/", `\`))
+		} else {
+			normalized = path.Clean(strings.TrimSpace(normalized))
+		}
+		if previous, exists := seen[normalized]; exists {
+			return fmt.Errorf("duplicate cache target %s (caches %q and %q)", cache.Target, previous, cache.ID)
+		}
+		seen[normalized] = cache.ID
+	}
+	return nil
+}
+
+func validateMountTarget(kind, id, target, guestOS string) error {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return fmt.Errorf("%s %q needs a target", kind, id)
+	}
+	if guestOS == "windows" {
+		if len(target) < 3 || target[1] != ':' || (target[2] != '\\' && target[2] != '/') {
+			return fmt.Errorf("%s %q target must be an absolute Windows path: %s", kind, id, target)
+		}
+		drive := target[0]
+		if !(drive >= 'a' && drive <= 'z' || drive >= 'A' && drive <= 'Z') {
+			return fmt.Errorf("%s %q target must be an absolute Windows path: %s", kind, id, target)
+		}
+		normalized := strings.ReplaceAll(target, "/", `\`)
+		for _, segment := range strings.Split(normalized, `\`) {
+			if segment == ".." {
+				return fmt.Errorf("%s %q target must not contain '..': %s", kind, id, target)
+			}
+		}
+		if strings.TrimRight(normalized, `\`) == "" || len(strings.TrimRight(normalized, `\`)) <= 2 {
+			return fmt.Errorf("%s %q target must be below the drive root: %s", kind, id, target)
+		}
+		return nil
+	}
+	if !strings.HasPrefix(target, "/") {
+		return fmt.Errorf("%s %q target must be an absolute path: %s", kind, id, target)
+	}
+	for _, segment := range strings.Split(target, "/") {
+		if segment == ".." {
+			return fmt.Errorf("%s %q target must not contain '..': %s", kind, id, target)
+		}
+	}
+	cleaned := path.Clean(target)
+	if cleaned == "/" || cleaned == "." {
+		return fmt.Errorf("%s %q target must not be the guest root", kind, id)
+	}
+	reserved := []string{"/proc", "/sys", "/dev"}
+	if kind == "cache" {
+		reserved = append(reserved, "/run")
+	}
+	if kind == "secret" {
+		reserved = append(reserved, "/paca/secrets")
+	}
+	for _, root := range reserved {
+		if cleaned == root || strings.HasPrefix(cleaned, root+"/") {
+			return fmt.Errorf("%s %q target %s is reserved", kind, id, cleaned)
 		}
 	}
 	return nil
@@ -562,45 +668,46 @@ func validatePlatform(platform Platform) error {
 }
 
 func validateStep(index int, step Step, secretIDs, cacheIDs map[string]string) error {
+	stepNumber := index + 1
 	count := 0
 	if step.Run != nil {
 		count++
 		if strings.TrimSpace(*step.Run) == "" {
-			return fmt.Errorf("step %d: run command is empty", index)
+			return fmt.Errorf("step %d: run command is empty", stepNumber)
 		}
 	}
 	if step.Copy != nil {
 		count++
 		if step.Copy.From == "" || step.Copy.To == "" {
-			return fmt.Errorf("step %d: copy needs from and to", index)
+			return fmt.Errorf("step %d: copy needs from and to", stepNumber)
 		}
 		if step.Copy.Mode != "" {
 			if _, err := ParseMode(step.Copy.Mode); err != nil {
-				return fmt.Errorf("step %d: copy.mode: %w", index, err)
+				return fmt.Errorf("step %d: copy.mode: %w", stepNumber, err)
 			}
 		}
 		if strings.ContainsAny(step.Copy.Owner, " \t\n") {
-			return fmt.Errorf("step %d: copy.owner %q must not contain whitespace", index, step.Copy.Owner)
+			return fmt.Errorf("step %d: copy.owner %q must not contain whitespace", stepNumber, step.Copy.Owner)
 		}
 	}
 	if step.Reboot != nil {
 		count++
 		if step.Reboot.Timeout != "" {
 			if _, err := ParseTimeout(step.Reboot.Timeout); err != nil {
-				return fmt.Errorf("step %d: reboot.timeout: %w", index, err)
+				return fmt.Errorf("step %d: reboot.timeout: %w", stepNumber, err)
 			}
 		}
 	}
 	if count != 1 {
-		return fmt.Errorf("step %d: exactly one of run, copy or reboot is required", index)
+		return fmt.Errorf("step %d: exactly one of run, copy or reboot is required", stepNumber)
 	}
 	if step.Timeout != "" {
 		if _, err := ParseTimeout(step.Timeout); err != nil {
-			return fmt.Errorf("step %d: timeout: %w", index, err)
+			return fmt.Errorf("step %d: timeout: %w", stepNumber, err)
 		}
 	}
 	if step.Cache && step.Reboot != nil {
-		return fmt.Errorf("step %d: reboot cannot be cached", index)
+		return fmt.Errorf("step %d: reboot cannot be cached", stepNumber)
 	}
 	if step.Run == nil {
 		action := "copy"
@@ -620,18 +727,18 @@ func validateStep(index int, step Step, secretIDs, cacheIDs map[string]string) e
 			{"caches", len(step.Caches) > 0},
 		} {
 			if modifier.set {
-				return fmt.Errorf("step %d: %s is not valid on a %s step", index, modifier.name, action)
+				return fmt.Errorf("step %d: %s is not valid on a %s step", stepNumber, modifier.name, action)
 			}
 		}
 	}
 	for _, id := range step.Secrets {
 		if _, ok := secretIDs[id]; !ok {
-			return fmt.Errorf("step %d: unknown secret %q", index, id)
+			return fmt.Errorf("step %d: unknown secret %q", stepNumber, id)
 		}
 	}
 	for _, id := range step.Caches {
 		if _, ok := cacheIDs[id]; !ok {
-			return fmt.Errorf("step %d: unknown cache %q", index, id)
+			return fmt.Errorf("step %d: unknown cache %q", stepNumber, id)
 		}
 	}
 	return nil
@@ -651,10 +758,13 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 		return Plan{}, err
 	}
 	platform := effectivePlatform(file, hostOS, hostArch)
+	if err := validateMountTargets(file, platform.OS); err != nil {
+		return Plan{}, err
+	}
 	boot := platform.Boot
 	for index, step := range file.Build.Steps {
 		if step.Reboot != nil && boot != "disk" {
-			return Plan{}, fmt.Errorf("step %d: reboot is only valid for disk-backed guests", index)
+			return Plan{}, fmt.Errorf("step %d: reboot is only valid for disk-backed guests", index+1)
 		}
 	}
 	if file.Build.Shell == "" {

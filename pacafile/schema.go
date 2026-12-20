@@ -23,8 +23,8 @@ const pacafileSchema = `{
       "additionalProperties": false,
       "description": "Optional. Defaults to the host platform. Set it to fail early on the wrong host.",
       "properties": {
-        "os": {"type": "string", "enum": ["linux", "macos", "darwin", "windows", "win"]},
-        "arch": {"type": "string", "enum": ["amd64", "x86_64", "x86-64", "arm64", "aarch64"]}
+        "os": {"type": "string", "description": "Guest OS. Aliases are canonicalized.", "enum": ["linux", "macos", "darwin", "mac", "osx", "windows", "win"]},
+        "arch": {"type": "string", "description": "Guest architecture. Aliases are canonicalized.", "enum": ["amd64", "x86_64", "x86-64", "x64", "arm64", "aarch64", "arm64v8"]}
       }
     },
     "resources": {
@@ -73,10 +73,10 @@ const pacafileSchema = `{
       "description": "Runtime defaults recorded for the image. Vole reads env as the job environment.",
       "properties": {
         "env": {"type": "object", "additionalProperties": {"type": "string"}},
-        "workdir": {"type": "string"},
-        "user": {"type": "string"},
-        "entrypoint": {"type": "array", "items": {"type": "string"}},
-        "cmd": {"type": "array", "items": {"type": "string"}},
+        "workdir": {"type": "string", "description": "Default guest working directory for the image."},
+        "user": {"type": "string", "description": "Default guest user for the image."},
+        "entrypoint": {"type": "array", "items": {"type": "string"}, "description": "Default entrypoint recorded in the image."},
+        "cmd": {"type": "array", "items": {"type": "string"}, "description": "Default command recorded in the image."},
         "policy": {"type": "string", "description": "Default egress policy preset name or YAML/JSON policy file path embedded in the image artifact."}
       }
     }
@@ -93,7 +93,7 @@ const pacafileSchema = `{
       "additionalProperties": false,
       "required": ["id", "target"],
       "properties": {
-        "id": {"type": "string"},
+        "id": {"type": "string", "description": "Letters, digits, '.', '_' or '-'; must not start with '.' or '-'."},
         "target": {"type": "string"}
       }
     },
@@ -121,7 +121,7 @@ const pacafileSchema = `{
             "user": {"type": "string"},
             "shell": {"type": "string"},
             "timeout": {"type": "string"},
-            "cache": {"type": "boolean"},
+            "cache": {"type": "boolean", "description": "Step-level cache checkpoint for run or copy steps; not valid on reboot."},
             "env": {"type": "object", "additionalProperties": {"type": "string"}},
             "secrets": {"type": "array", "items": {"type": "string"}},
             "caches": {"type": "array", "items": {"type": "string"}}

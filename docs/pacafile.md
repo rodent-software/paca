@@ -19,8 +19,8 @@ name: ci-macos           # required; also names the default local target
 from: paca://forge.example.com/base/macos@sha256:...   # required
 
 platform:                # optional; defaults to the host
-  os: macos              # linux | macos | windows (darwin is an alias)
-  arch: arm64            # amd64 | arm64 (x86_64 and aarch64 are aliases)
+  os: macos              # linux | macos | windows (darwin, mac and osx are aliases)
+  arch: arm64            # amd64 | arm64 (x86_64, x86-64, x64, aarch64 and arm64v8 are aliases)
 
 resources:               # optional
   cpu: 4
@@ -51,18 +51,22 @@ build:
     - run: /usr/bin/true
       cache: true
 
-image:                   # optional runtime defaults
+image:                   # optional runtime defaults recorded with the image
   env:
     GOMODCACHE: /cache/go-mod
   workdir: /workspace
+  user: admin
+  entrypoint: ["/bin/sh"]
+  cmd: ["-c", "echo ready"]
   policy: closed         # optional default egress policy preset or file
 ```
 
 Only one of `run`, `copy` or `reboot` may appear in a step. `reboot` is a bare
-list item; `reboot: {}` still parses. Modifiers belong to the action they
-affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
-`caches`; `copy` takes `mode`, `owner` and `cache`; `reboot` takes only its own
-`timeout`. Anything else is rejected instead of ignored.
+list item; `reboot: {}` still parses. `cache: true` is a step-level modifier
+accepted on `run` and `copy` steps, not inside the `copy` mapping. `run` also
+takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
+`copy` takes nested `mode` and `owner`; `reboot` takes only its own nested
+`timeout` and cannot be cached. Anything else is rejected instead of ignored.
 
 ## Rules
 
@@ -78,8 +82,9 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
   architecture. Guest boot mode is derived from the OS, so there is no `boot`
   field. Set `platform` to fail early on the wrong host; on Windows, a Linux
   build must set `platform: {os: linux, arch: amd64}` explicitly because the
-  host default is Windows. `darwin`, `x86_64` and `aarch64` are accepted and
-  canonicalized.
+  host default is Windows. `darwin`, `mac`, `osx`, `x86_64`, `x86-64`, `x64`,
+  `aarch64` and `arm64v8` are accepted and canonicalized. The JSON Schema
+  printed by `paca build --schema` includes these aliases.
 - `run` uses the step `shell`, then `build.shell`, then `/bin/sh -ec`.
 - `copy` copies from the build context into the guest. `mode` is octal and
   `owner` is `user` or `user:group`. Relative `context`, `copy.from`, and policy
@@ -106,7 +111,7 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
 - Caches are declared under `build.caches` and referenced by step ID.
 - `image.policy` is optional. It names a built-in policy preset (`closed` or
   `open`) or a YAML/JSON policy file, resolved relative to the build context
-  directory (or the current directory when `context` is unset). The build
+  directory (or the Pacafile's directory when `context` is unset). The build
   validates the policy and embeds it in the image artifact as a
   `application/vnd.paca.policy.v1+yaml` blob; it is not copied into the guest
   rootfs. Pin or review the policy file like any other build input, and see
@@ -134,20 +139,22 @@ build:
 Use `paca build -f Pacafile --pin` to replace the tag with the resolved digest
 in the file. `--pin` resolves the local store first, tries a configured remote
 for a non-local reference, and otherwise prints the `paca image pull` command
-to make the base available. and `paca build -f Pacafile --check` to validate without booting.
-`--check` also verifies that the context directory, every `copy` source,
-declared secrets, and the base image in the local store exist. `paca init`
-writes a commented starter file; pass `--from <reference>` to choose its base,
-or let it use the only local image (or `paca-quickstart`) and print the next
-build and run commands. Missing copy sources, secret sources, or unsupported
-static options fail before a normal build materializes the base or boots a VM.
+to make the base available. Use `paca build -f Pacafile --check` to validate
+without booting: it checks the context, every `copy` source, declared secrets,
+and that the base resolves in the local store. `paca init` writes a commented
+starter file; pass `--from <reference>` to choose its base, or let it use the
+only local image (or `paca-quickstart`), and it prints the next build and run
+commands. Missing copy sources, secret sources, invalid mount IDs/targets,
+`build.env` names, or unsupported static options fail before a normal build
+materializes the base or boots a VM. Combining `--check` and `--print-plan`
+runs full validation and then prints the plan.
 
 ## Commands
 
 ```sh
 paca init                                   # write a starter Pacafile
 paca build -f Pacafile --check              # validate, no VM
-paca build -f Pacafile --print-plan         # show backend, base, steps, target
+paca build -f Pacafile --print-plan         # validate files and show the plan
 paca build -f Pacafile -t paca://forge.example.com/images/macos:latest
 paca build -f Pacafile --no-cache
 paca build -f Pacafile -t paca://... --push # publish to -t
@@ -157,11 +164,12 @@ paca build -f Pacafile --pin                # rewrite from to a digest
 paca build --schema                         # print the JSON Schema
 ```
 
-`--check` validates without starting a VM and checks the host filesystem. `--print-plan`
-validates host files and prints the host backend, resolved base (when local),
-context, numbered steps with actions/cache/secret/cache mounts, declared mounts,
-warnings, target and the effective `shell`, `workdir`, `user`, `network`, `cpu`
-and `memory`.  A Linux build runs a writable rootfs VM,
+`--check` validates without starting a VM and checks the host filesystem.
+`--print-plan` validates host files and prints the host backend, resolved base
+(when local), context, numbered steps with actions/cache/secret/cache mounts,
+declared mounts, warnings, target and the effective `shell`, `workdir`, `user`,
+`network`, `cpu` and `memory`. Combine `--check --print-plan` for full
+validation plus the plan. A Linux build runs a writable rootfs VM,
 executes the steps through the agent, and saves the result as a Paca artifact.
 A macOS build boots a clone of the prepared base, provisions it, commits the
 disk/NVRAM, and saves the result. A Windows build boots a differencing clone of
@@ -210,11 +218,7 @@ and in CI.
 
 ## Provenance
 
-A successful build writes `<Pacafile>.lock` with the resolved inputs and output.
-Repeating a build whose recorded fields are unchanged preserves the existing
-file and timestamp, keeping checked-in lockfiles stable. Pass `--locked` (or
-`--frozen`) in CI to fail when the lockfile is missing or any recorded field
-would change; the lock is not rewritten in that mode.
+A successful build writes `<Pacafile>.lock` with:
 
 - the resolved base digest;
 - the output digest;
@@ -223,6 +227,11 @@ would change; the lock is not rewritten in that mode.
 - the build-input digest for referenced relative `copy` sources and relative
   policy files;
 - the build timestamp, updated only when another lock field changes.
+
+Repeating a build whose recorded fields are unchanged preserves the existing
+file and timestamp, keeping checked-in lockfiles stable. Pass `--locked` (or
+`--frozen`) in CI to fail when the lockfile is missing or any recorded field
+would change; the lock is not rewritten in that mode.
 
 The output manifest carries the matching `org.paca.pacafile`, `org.paca.base`,
 `org.paca.builder`, `org.paca.builder-version` and `org.paca.context`
