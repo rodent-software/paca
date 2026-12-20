@@ -1,6 +1,6 @@
 ---
 title: "sandbox: layered policy configuration, audit trail and self-hosted governance"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T17:19:12Z
 labels:
