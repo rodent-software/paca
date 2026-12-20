@@ -316,6 +316,54 @@ func runHostCommand(ctx context.Context, stdin []byte, name string, args ...stri
 	return stdout.Bytes(), nil
 }
 
+// ValidateSource checks that a secret source specification is usable without
+// executing command sources. Builders use it for preflight so missing files,
+// unset environment variables and absent store entries fail before boot.
+func ValidateSource(ctx context.Context, homeDir, spec string) error {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return errors.New("secret source is empty")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	switch {
+	case strings.HasPrefix(spec, "store:"):
+		name := strings.TrimPrefix(spec, "store:")
+		if err := ValidateName(name); err != nil {
+			return err
+		}
+		store, err := Open(homeDir)
+		if err != nil {
+			return err
+		}
+		if _, err := store.Get(name); err != nil {
+			return err
+		}
+		return nil
+	case strings.HasPrefix(spec, "env:"):
+		name := strings.TrimPrefix(spec, "env:")
+		if name == "" {
+			return errors.New("secret environment variable name is empty")
+		}
+		if _, ok := os.LookupEnv(name); !ok {
+			return fmt.Errorf("secret environment variable %s is unset", name)
+		}
+		return nil
+	case strings.HasPrefix(spec, "file:"):
+		_, err := ReadFile(strings.TrimPrefix(spec, "file:"))
+		return err
+	case strings.HasPrefix(spec, "command:"):
+		if strings.TrimSpace(strings.TrimPrefix(spec, "command:")) == "" {
+			return errors.New("secret command is empty")
+		}
+		return nil
+	default:
+		_, err := ReadFile(spec)
+		return err
+	}
+}
+
 // Resolve reads one secret source on the host. Sources:
 //
 //	store:NAME   host secret store

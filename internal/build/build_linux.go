@@ -23,6 +23,9 @@ import (
 // rootfs run, executes the steps through the agent, and saves the resulting
 // directory as a new Paca artifact.
 func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
+	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
+		return err
+	}
 	ctx := context.Background()
 	log := options.logWriter()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))

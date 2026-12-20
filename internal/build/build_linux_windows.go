@@ -32,6 +32,9 @@ import (
 // through the product agent, and the committed rootfs is streamed back as a
 // rootfs layer artifact without extracting symlinks or modes on NTFS.
 func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
+	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
+		return err
+	}
 	if err := validateLinuxBuildWindows(plan, secretSources, homeDir); err != nil {
 		return err
 	}

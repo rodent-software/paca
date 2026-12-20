@@ -22,7 +22,6 @@ import (
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/run"
 	pacaRuntime "rodent.software/paca/internal/runtime"
-	"rodent.software/paca/internal/secretstore"
 	"rodent.software/paca/pacafile"
 )
 
@@ -35,6 +34,9 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 	if plan.Platform.OS != "windows" {
 		return fmt.Errorf("the windows builder only builds Windows and Linux guests, got %s", plan.Platform.OS)
+	}
+	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
+		return err
 	}
 	if err := validateWindowsBuild(plan, secretSources, homeDir); err != nil {
 		return err
@@ -296,24 +298,6 @@ func validateWindowsBuild(plan pacafile.Plan, secretSources map[string]string, h
 		if err := checkSecretSource(spec, homeDirs...); err != nil {
 			return fmt.Errorf("secret %q: %w", secret.ID, err)
 		}
-	}
-	return nil
-}
-
-func checkSecretSource(spec string, homeDirs ...string) error {
-	homeDir := ""
-	if len(homeDirs) > 0 {
-		homeDir = strings.TrimSpace(homeDirs[0])
-	}
-	if homeDir == "" {
-		var err error
-		homeDir, err = home.Dir()
-		if err != nil {
-			return err
-		}
-	}
-	if _, err := secretstore.Resolve(context.Background(), homeDir, spec); err != nil {
-		return fmt.Errorf("secret source: %w", err)
 	}
 	return nil
 }
