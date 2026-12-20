@@ -1,6 +1,6 @@
 ---
 title: "Pacafile UX: real --print-plan, deterministic lockfile, --locked, and --pin improvements"
-state: open
+state: closed
 author: keenan
 created: 2026-12-20T04:02:12Z
 ---
