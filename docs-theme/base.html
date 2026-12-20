@@ -1,17 +1,36 @@
 <!doctype html>
-<html lang="{{ config.theme.locale|default('en') }}" data-theme="everforest-dark-medium">
+<html lang="{{ config.theme.locale|default('en') }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   {% if page and page.meta and page.meta.description %}
-  <meta name="description" content="{{ page.meta.description }}">
+  {% set description = page.meta.description %}
   {% elif config.site_description %}
-  <meta name="description" content="{{ config.site_description }}">
+  {% set description = config.site_description %}
   {% endif %}
+  {% if description %}<meta name="description" content="{{ description }}">{% endif %}
   {% if page and page.canonical_url %}<link rel="canonical" href="{{ page.canonical_url }}">{% endif %}
 
-  <title>{% if page and page.title and not page.is_homepage %}{{ page.title }} · {% endif %}{{ config.site_name }}</title>
+  {% set page_title = config.site_name %}
+  {% if page and page.is_homepage %}{% set page_title = config.site_name ~ " — Fast, ephemeral VMs for sandboxed workflows." %}
+  {% elif page and page.title %}{% set page_title = page.title ~ " · " ~ config.site_name %}{% endif %}
+  <title>{{ page_title }}</title>
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ config.site_name }}">
+  <meta property="og:title" content="{{ page_title }}">
+  {% if description %}<meta property="og:description" content="{{ description }}">{% endif %}
+  {% if page and page.canonical_url %}<meta property="og:url" content="{{ page.canonical_url }}">{% endif %}
+  {% if config.site_url %}
+  <meta property="og:image" content="{{ config.site_url }}assets/social-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Paca — Fast, ephemeral VMs for sandboxed workflows.">
+  {% endif %}
+  <meta name="twitter:card" content="summary_large_image">
+  {% if description %}<meta name="twitter:description" content="{{ description }}">{% endif %}
+  {% if config.site_url %}<meta name="twitter:image" content="{{ config.site_url }}assets/social-card.png">{% endif %}
 
   <link rel="icon" type="image/png" sizes="32x32" href="{{ 'assets/favicon-32.png'|url }}" media="(prefers-color-scheme: light)">
   <link rel="icon" type="image/png" sizes="32x32" href="{{ 'assets/favicon-32-dark.png'|url }}" media="(prefers-color-scheme: dark)">
@@ -30,22 +49,20 @@
   </button>
 
   <a class="brand" href="{{ nav.homepage.url|url }}" aria-label="{{ config.site_name }} documentation home">
-    <span class="mark" aria-hidden="true"></span>
     <span class="brand-name">{{ config.site_name }}</span>
     <span class="brand-note">docs</span>
   </a>
 
   <div class="topsearch" role="search">
-    <button type="button" class="topsearch-box" data-search-open aria-haspopup="dialog" aria-controls="search-palette" aria-keyshortcuts="Control+K Meta+K">
+    <button type="button" class="topsearch-box" data-search-open aria-label="Search documentation" aria-haspopup="dialog" aria-controls="search-palette" aria-keyshortcuts="Control+K Meta+K">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <span class="topsearch-label">Search documentation</span>
+      <span class="topsearch-label">Search</span>
       <kbd class="topsearch-key" aria-hidden="true">/</kbd>
     </button>
   </div>
 
   {% if config.repo_url %}
   <a class="topbar-link" href="{{ config.repo_url }}" title="{{ config.repo_name }}" rel="noopener">
-    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
     <span>Source</span>
   </a>
   {% endif %}

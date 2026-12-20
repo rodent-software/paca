@@ -3,6 +3,11 @@
 A Pacafile names a base image and the steps Paca runs to produce a new
 image. The build records the base and output digests in `Pacafile.lock`.
 
+<figure class="doc-figure">
+  <a href="../assets/screenshots/pacafile-build.webp" target="_blank" rel="noopener"><img src="../assets/screenshots/pacafile-build.webp" alt="A Pacafile build terminal showing a valid Linux recipe, a cached build step, and a pinned output artifact digest"></a>
+  <figcaption>A cached Pacafile build on Linux: validate the recipe, reuse the step cache, and produce a pinned artifact.</figcaption>
+</figure>
+
 ## Linux images
 
 Add a file to Alpine and read it back from a fresh VM. Start in an empty

@@ -1,28 +1,29 @@
 # Documentation theme
 
 `mkdocs.yml` sets `custom_dir: docs-theme`, so this directory is the whole
-MkDocs theme. It is the Rodent documentation theme used by Vole, copied here so
-the Paca docs use the forge's default Everforest dark/medium palette and
-typography without a third-party theme or CDN in the build.
+MkDocs theme. It is local on purpose: the docs share the standard Vole palette
+and typography, and a downloaded theme would add a second visual language (and
+another dependency) to keep in step.
 
 | File | What it is |
 |---|---|
-| `base.html` | Document shell: top bar, page layout, search palette, footer |
+| `base.html` | Document shell: top bar, page layout, search palette, footer, Open Graph/Twitter metadata |
 | `nav.html` | Recursive sidebar built from `mkdocs.yml`'s `nav` |
 | `toc.html` | Recursive "On this page" column from `page.toc` |
-| `404.html` | Missing-path page; listed under `theme.static_templates` |
+| `404.html` | Missing-path page with the Buffon paca plate; listed under `theme.static_templates` |
 | `assets/docs.css` | Palette tokens, layout, type, tables, code, search, responsive rules |
 | `assets/docs.js` | Mobile navigation drawer, search palette, code copy buttons, Mermaid init |
 | `assets/pygments.css` | Token colours for fenced code, generated (see below) |
 | `assets/mermaid.min.js` | Mermaid 11.12.2, loaded only on pages that opt in |
 | `assets/mermaid.LICENSE` | Mermaid MIT licence |
-| `assets/fonts/` | Lexend and JetBrains Mono WOFF2 subsets, copied from Vole's `server/web/static/fonts/` |
-| `assets/vole-head*.png` | Rodent brand mark, copied from Vole's `server/web/static/` |
-| `assets/favicon*` | Favicons, copied from Vole's `server/web/static/` |
+| `assets/fonts/` | Lexend and JetBrains Mono WOFF2 subsets, copied from Vole’s `server/web/static/fonts/` |
+| `assets/favicon*` | Favicons, copied from Vole’s `server/web/static/` |
 
 Static page images live under `docs/assets/`, not here: MkDocs copies that tree
-with the site, while this directory is the theme. Diagrams are Mermaid source in
-the page, not assets.
+with the site, while this directory is the theme. Diagrams can be Mermaid source
+in the page or static images when they also need to appear in the README. The
+social card at `docs/assets/social-card.png` is the default Open Graph image for
+`base.html`.
 
 The article is the flexible grid column. Both side columns sit at the top of
 the page and scroll with it: the page is one scroll, with no pinned bar or
@@ -48,8 +49,9 @@ owns every key, default, and limit. Do not repeat a default in both places.
 | `!!! note`, `!!! tip`, `!!! warning`, `!!! danger` | A caveat at the point of decision; danger is for secrets, restore, and irreversible actions |
 | `.start-grid` / `.start-card` | The three jobs a reader can arrive with, on the overview only |
 | `<div class="mermaid" data-source="...">` in `<figure class="doc-figure">` | A Mermaid diagram with a caption; set `mermaid: true` in the page front matter |
+| `<img src="…">` in `<figure class="doc-figure">` | A static screenshot or diagram with a caption; use a page-relative path to `docs/assets/` |
 
-Diagrams are Mermaid source rendered in the browser. A page that uses one sets
+Mermaid diagrams are source rendered in the browser. A page that uses one sets
 `mermaid: true` in its front matter, and `base.html` loads `mermaid.min.js` only
 for that page. Put the source in the `data-source` attribute as one line with
 `;` between statements, and escape quotes and `<br/>` as HTML entities. Keeping
@@ -62,11 +64,10 @@ Reach for a table first when the content is an inventory, a client/credential
 matrix, or a list of paths. Mermaid is for a process with arrows; a table wraps
 and stays readable on a phone.
 
-The `:root` block in `assets/docs.css` is the Everforest dark/medium token set
-from Vole's `server/web/static/everforest.css` with the layout tokens from
-`server/web/static/vole.css`. A change to the forge palette belongs in both
-places; the docs are intentionally dark-only, so there is no light block to keep
-in sync.
+The `:root` block in `assets/docs.css` carries the standard Vole colour tokens
+from Vole's `server/web/static/vole.css` with the docs' layout tokens. Keep palette
+changes in step with the forge stylesheet. The docs are intentionally
+dark-only.
 
 `assets/pygments.css` is generated. After changing the token mapping, regenerate
 it with the docs requirements installed:
@@ -75,6 +76,6 @@ it with the docs requirements installed:
 python3 scripts/gen-pygments-css.py
 ```
 
-The fonts and brand assets are copies rather than links because
+The fonts and favicon assets are copies rather than links because
 `vole pages deploy` skips symbolic links: the published branch must contain the
 files it serves. Their licenses sit beside them in `assets/fonts/`.

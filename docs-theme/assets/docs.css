@@ -1,10 +1,8 @@
-/* Rodent documentation theme, shared with Vole.
+/* Vole documentation theme.
 
-   The tokens are the forge's Everforest dark/medium palette from Vole's
-   server/web/static/everforest.css and the layout tokens from
-   server/web/static/vole.css. The site is deliberately dark only: it uses
-   the dark/medium variant directly, rather than carrying a light half that
-   only the docs use.
+   The colour tokens match the standard Vole theme in
+   server/web/static/vole.css; the layout tokens are the docs' own. The site is
+   deliberately dark only, so the docs and the forge share one visual language.
 
    Sections, in file order: tokens and fonts, base type, top bar, page layout,
    sidebar, content, tables and code, page footer, search palette, responsive. */
@@ -15,34 +13,46 @@
   color-scheme: dark;
 
   /* surfaces */
-  --bg: #2d353b;
-  --bg-panel: #343f44;
-  --bg-raised: #3d484d;
-  --bg-hover: #475258;
-  --bg-active: #4f585e;
-  --border: #4f585e;
-  --border-strong: #56635f;
+  --bg: #11100f;
+  --bg-panel: #171513;
+  --bg-raised: #1e1b19;
+  --bg-hover: #25211e;
+  --bg-active: #2c2723;
+  --border: #2e2a26;
+  --border-strong: #3d3833;
 
   /* text */
-  --fg: #d3c6aa;
-  --fg-muted: #9da9a0;
-  --fg-faint: #859289;
+  --fg: #ece7e0;
+  --fg-muted: #beb5a9;
+  --fg-faint: #ae9f8f;
 
   /* accent and status */
-  --accent: #a7c080;
-  --accent-fg: #2d353b;
-  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
-  --running: #7fbbb3;
-  --good: #a7c080;
-  --bad: #e67e80;
-  --warn: #dbbc7f;
-  --merged: #d699b6;
+  --accent: #e98b63;
+  --accent-fg: #17110d;
+  --accent-soft: rgba(233, 139, 99, 0.10);
+  --running: var(--accent);
+  --good: #7ad2a4;
+  --bad: #ff8f99;
+  --warn: #e9c75f;
+  --merged: #c9a4f3;
+
+  /* material: machined plates, recessed wells, and hard elevation */
+  --shadow-sm: 0 1px 0 rgba(0, 0, 0, 0.45);
+  --shadow-bar: 0 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 8px 0 rgba(0, 0, 0, 0.42), 0 20px 44px rgba(0, 0, 0, 0.35);
+  --bevel-highlight: rgba(255, 236, 219, 0.08);
+  --bevel-shadow: rgba(0, 0, 0, 0.32);
+  --bevel-plate: inset 0 1px 0 var(--bevel-highlight), inset 0 -1px 0 var(--bevel-shadow);
+  --field-inset: inset 0 2px 5px rgba(0, 0, 0, 0.35);
+  --control-face: linear-gradient(180deg, var(--bg-raised), var(--bg-panel));
+  --control-face-hover: linear-gradient(180deg, var(--bg-hover), var(--bg-raised));
+  --scrim: rgba(0, 0, 0, 0.5);
 
   /* shape, type, and measure */
-  --radius: 6px;
-  --radius-lg: 8px;
+  --radius: 4px;
+  --radius-lg: 6px;
   --page-gutter: 24px;
-  --topbar-h: 46px;
+  --topbar-h: 48px;
   --sidebar-w: 16rem;
   --toc-w: 14rem;
   /* The article is the flexible column: it takes the space the side columns
@@ -60,10 +70,6 @@
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --fs: 15.4px;
   --lh: 1.62;
-
-  /* The head mark is drawn in the text colour, as on the forge's dark theme. */
-  --mark-fill: currentColor;
-  --mark-outline: transparent;
 }
 
 @font-face {
@@ -191,69 +197,53 @@ kbd {
 
 /* ---------- top bar ---------- */
 
-/* The bar is part of the document: it scrolls away with the page rather than
-   pinning itself over the article. */
+/* The bar is a catalog strip: a wordmark with a docs note, and square utility
+   cells for search and Source on the right. It scrolls away with the page
+   rather than pinning itself over the article. */
 .topbar {
   display: flex;
-  align-items: center;
-  gap: 20px;
+  align-items: stretch;
+  gap: 0;
   height: var(--topbar-h);
   padding-block: 0;
   padding-inline: max(var(--page-gutter), calc((100% - var(--layout-max)) / 2 + var(--page-gutter)));
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
+  background: var(--control-face);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: var(--bevel-plate), var(--shadow-bar);
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  height: 100%;
   color: var(--fg);
   white-space: nowrap;
 }
 .brand:hover { text-decoration: none; }
-.brand .mark {
-  display: block;
-  position: relative;
-  flex: none;
-  width: 30px;
-  height: 30px;
-}
-.brand .mark::before,
-.brand .mark::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  -webkit-mask-position: center;
-  -webkit-mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-position: center;
-  mask-size: contain;
-  mask-repeat: no-repeat;
-}
-.brand .mark::before {
-  background-color: var(--mark-outline);
-  -webkit-mask-image: url("vole-head-solid.png");
-  mask-image: url("vole-head-solid.png");
-}
-.brand .mark::after {
-  background-color: var(--mark-fill);
-  -webkit-mask-image: url("vole-head.png");
-  mask-image: url("vole-head.png");
-}
 .brand-name {
+  min-width: 0;
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: calc(15.4px * 1);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 .brand-note {
+  flex: none;
   padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-raised);
+  box-shadow: var(--bevel-plate);
   color: var(--fg-faint);
+  font-family: var(--mono);
   font-size: calc(11.55px * 1);
-  font-weight: 500;
-  letter-spacing: 0.06em;
+  font-weight: 600;
+  line-height: 1.65;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
@@ -261,72 +251,83 @@ kbd {
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 6px;
+  flex: none;
+  width: 44px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius);
+  border-right: 1px solid var(--border);
+  border-radius: 0;
   background: none;
   color: var(--fg-muted);
   cursor: pointer;
 }
 .nav-toggle:hover { background: var(--bg-hover); color: var(--fg); }
+.nav-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .topsearch {
-  flex: 1 1 auto;
-  min-width: 8rem;
-  max-width: 18rem;
+  flex: 0 0 auto;
+  min-width: 0;
+  height: 100%;
   margin-left: auto;
 }
 .topsearch-box {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
-  width: 100%;
-  min-width: 0;
-  min-height: 30px;
-  padding: 5px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--bg);
+  width: auto;
+  height: 100%;
+  min-height: 0;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--fg-muted);
-  font: inherit;
-  font-size: calc(13.75px * 1);
-  text-align: left;
-  cursor: pointer;
-}
-.topsearch-box:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  color: var(--fg);
-}
-.topsearch-box .icon { width: 13px; height: 13px; color: var(--fg-faint); }
-.topsearch-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.topsearch-key {
-  flex: 0 0 auto;
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-panel);
-  color: var(--fg-faint);
   font-family: var(--mono);
   font-size: calc(11.55px * 1);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.topsearch-box:hover { background: var(--bg-hover); color: var(--fg); }
+.topsearch-box:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.topsearch-box .icon { width: 13px; height: 13px; flex: none; color: var(--fg-faint); }
+.topsearch-label { flex: 0 0 auto; }
+.topsearch-key {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-raised);
+  box-shadow: var(--bevel-plate);
+  color: var(--fg-faint);
+  font-family: var(--mono);
+  font-size: calc(10px * 1);
+  font-weight: 600;
+  letter-spacing: 0.06em;
 }
 
 /* The way out to the repository this site documents (mkdocs.yml's repo_url). */
 .topbar-link {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
   flex: none;
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
+  height: 100%;
+  padding: 0 12px;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
   color: var(--fg-muted);
-  font-size: calc(13.75px * 1);
+  font-family: var(--mono);
+  font-size: calc(11.55px * 1);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 .topbar-link:hover {
@@ -334,7 +335,7 @@ kbd {
   color: var(--fg);
   text-decoration: none;
 }
-.topbar-link .icon { width: 13px; height: 13px; color: var(--fg-faint); }
+.topbar-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* ---------- page layout ---------- */
 
@@ -364,6 +365,7 @@ kbd {
   margin: 0 0 6px;
   padding: 0 10px;
   color: var(--fg-faint);
+  font-family: var(--mono);
   font-size: calc(11.55px * 1);
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -385,6 +387,7 @@ kbd {
 .nav-link.active {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: var(--bevel-plate);
   color: var(--accent);
   font-weight: 500;
 }
@@ -428,11 +431,13 @@ kbd {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg-panel);
+  box-shadow: var(--bevel-plate);
   color: var(--fg);
 }
 .start-card:hover {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   background: var(--bg-raised);
+  box-shadow: var(--bevel-plate), var(--shadow-sm);
   text-decoration: none;
 }
 .start-card-title {
@@ -455,6 +460,7 @@ kbd {
   border-left: 3px solid var(--running);
   border-radius: var(--radius);
   background: var(--bg-panel);
+  box-shadow: var(--bevel-plate);
 }
 .admonition-title {
   margin: 0 0 6px;
@@ -497,6 +503,7 @@ kbd {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg-panel);
+  box-shadow: var(--bevel-plate);
 }
 .doc-figure figcaption {
   margin-top: 8px;
@@ -555,10 +562,12 @@ h6:hover .headerlink,
 .content tr:last-child > td { border-bottom: 0; }
 .content th {
   background: var(--bg-raised);
+  box-shadow: var(--bevel-plate);
   color: var(--fg-faint);
+  font-family: var(--mono);
   font-size: calc(12.1px * 1);
-  font-weight: 500;
-  letter-spacing: 0.04em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   padding-top: 7px;
   padding-bottom: 7px;
@@ -579,9 +588,10 @@ h6:hover .headerlink,
 .content pre {
   margin: 12px 0;
   padding: 12px 14px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: var(--bg-panel);
+  background: var(--bg);
+  box-shadow: var(--field-inset);
   overflow: auto;
   font-family: var(--mono);
   font-size: calc(13.2px * 1);
@@ -605,10 +615,11 @@ h6:hover .headerlink,
   right: 7px;
   padding: 3px 7px;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-raised);
+  border-radius: 3px;
+  background: var(--control-face);
+  box-shadow: var(--bevel-plate), var(--shadow-sm);
   color: var(--fg-muted);
-  font-family: var(--font);
+  font-family: var(--mono);
   font-size: calc(11.55px * 1);
   line-height: 1.4;
   cursor: pointer;
@@ -617,7 +628,7 @@ h6:hover .headerlink,
 }
 .codehilite:hover .copy-code,
 .copy-code:focus-visible { opacity: 1; }
-.copy-code:hover { background: var(--bg-hover); color: var(--fg); }
+.copy-code:hover { background: var(--control-face-hover); color: var(--fg); }
 
 /* ---------- pager and footer ---------- */
 
@@ -638,18 +649,21 @@ h6:hover .headerlink,
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg-panel);
+  box-shadow: var(--bevel-plate);
   color: var(--fg);
 }
 .pager-link:hover {
   border-color: var(--border-strong);
   background: var(--bg-raised);
+  box-shadow: var(--bevel-plate), var(--shadow-sm);
   text-decoration: none;
 }
 .pager-next { text-align: right; }
 .pager-where {
   color: var(--fg-faint);
+  font-family: var(--mono);
   font-size: calc(11.55px * 1);
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -684,6 +698,7 @@ h6:hover .headerlink,
 .toc-title {
   margin: 0 0 8px;
   color: var(--fg-faint);
+  font-family: var(--mono);
   font-size: calc(11.55px * 1);
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -718,10 +733,10 @@ h6:hover .headerlink,
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
   color: var(--fg);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--bevel-plate), var(--shadow-lg);
   overflow: hidden;
 }
-.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
+.palette::backdrop { background: var(--scrim); }
 .palette-search {
   display: flex;
   align-items: center;
@@ -738,6 +753,7 @@ h6:hover .headerlink,
   padding: 2px 0;
   border: 0;
   background: transparent;
+  box-shadow: none;
   color: var(--fg);
   font: inherit;
   font-size: calc(15.4px * 1);
@@ -801,7 +817,11 @@ h6:hover .headerlink,
 }
 .palette-foot kbd {
   padding: 0 4px;
-  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-raised);
+  box-shadow: var(--bevel-plate);
+  font-family: var(--mono);
 }
 
 .nav-scrim { display: none; }
@@ -862,22 +882,17 @@ h6:hover .headerlink,
     position: fixed;
     inset: 0;
     z-index: 25;
-    background: rgba(0, 0, 0, 0.5);
+    background: var(--scrim);
   }
   body.nav-open .nav-scrim { display: block; }
 }
 
 @media (max-width: 640px) {
-  .topbar { gap: 10px; padding-inline: 16px; }
-  .brand-note { display: none; }
-  .topsearch { min-width: 0; max-width: none; }
-  .topsearch-label { display: none; }
-  .topsearch-box { justify-content: flex-end; }
+  .topbar { padding-inline: 16px; }
+  .brand { flex: 1 1 auto; }
   .topsearch-key { display: none; }
-  /* Keep the word "Source": the icon alone is a thinner target and a weaker
-     label, and the search box can shrink to make the room. */
-  .topbar-link .icon { display: none; }
-  .topbar-link { padding-inline: 2px; }
+  .topsearch-box { width: auto; padding: 0 10px; justify-content: flex-start; }
+  .topbar-link { padding-inline: 10px; }
   .layout { padding-inline: 16px; }
   .site-footer { padding-inline: 16px; }
   .content h1 { font-size: calc(20.9px * 1); }

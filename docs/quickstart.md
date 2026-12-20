@@ -6,6 +6,11 @@ command, returns its output, and removes the VM when the command exits.
 Start with [Paca and the Linux guest assets installed](install.md#linux-guest-assets).
 You also need Git and SSH access to the Paca repository on Vole.
 
+<figure class="doc-figure">
+  <a href="../assets/screenshots/quickstart-run.webp" target="_blank" rel="noopener"><img src="../assets/screenshots/quickstart-run.webp" alt="A terminal session showing a disposable paca run returning Linux, then a named quickstart VM with exec commands"></a>
+  <figcaption>The quickstart sequence on a Linux KVM host: a disposable run, then a named VM for several commands, and cleanup.</figcaption>
+</figure>
+
 ## 1. Pull the Alpine image
 
 Choose the command for your host architecture. Both commands give the image

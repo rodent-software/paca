@@ -1,11 +1,12 @@
 # The documentation site. MkDocs renders docs/ into dist/site, which
 # `vole pages deploy dist/site` publishes as a snapshot.
 #
-# The theme is the local docs-theme/ directory: the same Everforest dark/medium
-# palette and typography as the forge itself, with no third-party theme or CDN
-# in the build. It is the Rodent documentation theme used by Vole.
+# The theme is the local docs-theme/ directory: the standard Vole palette and
+# typography, with no third-party theme or CDN in the build. It is the Rodent
+# documentation theme used by Vole.
 site_name: Paca
-site_description: Run workloads in Linux, macOS, and Windows virtual machines.
+site_description: Fast, ephemeral VMs for sandboxed workflows.
+site_url: https://paca.rodent.software/
 docs_dir: docs
 exclude_docs: |
   /licensing.md
