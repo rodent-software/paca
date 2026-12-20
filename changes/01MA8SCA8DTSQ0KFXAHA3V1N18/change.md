@@ -1,11 +1,15 @@
 ---
 title: "images: add prebuilt pi-harness images"
-state: open
+state: merged
 author: keenan
 base: main
 head: 6be44c1470deddbca0300b0564449309edad3ee4
 head_ref: images/pi-harness
 created: 2026-12-20T03:54:26Z
+merged_base: d08e2f9447a566535f232528e3c6a3e3fa29172a
+merged_head: 6be44c1470deddbca0300b0564449309edad3ee4
+merged_by: keenan
+merged_at: 2026-12-20T03:55:44Z
 ---
 Adds amd64 and arm64 Pacafiles for a prebuilt Pi coding-agent harness image based on Debian bookworm, with Node.js 24.24.0, npm, Git, and Pi 1.10.0. The published images live on the paca branch at:
 
