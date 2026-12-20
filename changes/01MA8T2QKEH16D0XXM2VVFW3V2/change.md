@@ -3,7 +3,7 @@ title: "Pacafile UX: real --print-plan, deterministic lockfile, --locked, and --
 state: open
 author: keenan
 base: issue/219-pacafile-paths
-head: 49dc23efb59e0ef81fb96409aff142833fb22271
+head: 17503e619b669941b9a4f7e480e5454062acd419
 head_ref: issue/220-lock-plan
 closes:
   - 01MA8STGWANREBE5AMHPDS7TMR
