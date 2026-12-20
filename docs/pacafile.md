@@ -26,7 +26,7 @@ resources:               # optional
   cpu: 4
   memory: 8GiB           # 8G, 8192M and 8192 are also accepted
 
-context: .               # optional; a path is shorthand for {dir: ...}
+context: .               # optional; relative to the Pacafile; shorthand for {dir: ...}
 
 build:
   workdir: /workspace
@@ -82,7 +82,10 @@ affect: `run` takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and
   canonicalized.
 - `run` uses the step `shell`, then `build.shell`, then `/bin/sh -ec`.
 - `copy` copies from the build context into the guest. `mode` is octal and
-  `owner` is `user` or `user:group`.
+  `owner` is `user` or `user:group`. Relative `context`, `copy.from`, and policy
+  paths are resolved against the Pacafile file's directory (or the current
+  directory for a file parsed without a path), not the caller's working
+  directory.
 - `reboot` is valid only for disk-backed guests.
 - `timeout` and `resources.memory` accept a size or duration and reject an
   invalid value; a typo does not silently fall back to a default.
@@ -208,15 +211,18 @@ A successful build writes `<Pacafile>.lock` with:
 - the output digest;
 - the default policy digest when `image.policy` is set;
 - the builder name and version;
-- the build-context digest when the context can affect the build;
+- the build-input digest for referenced relative `copy` sources and relative
+  policy files;
 - the build timestamp.
 
 The output manifest carries the matching `org.paca.pacafile`, `org.paca.base`,
 `org.paca.builder`, `org.paca.builder-version` and `org.paca.context`
 annotations, plus `org.paca.policy` when a default policy is embedded.
-`org.paca.context` is omitted when no context directory or relative copy or
-policy source is used. The context digest excludes the Pacafile lock file, so
-writing the lock cannot change the next build's digest.
+`org.paca.context` is omitted when no relative copy source or relative policy
+file is used. The digest covers only referenced inputs, so unrelated files in
+the context directory (such as `.git` or build outputs) do not affect it, and
+it excludes the Pacafile lock file so writing the lock cannot change the next
+build's digest.
 
 ## Step cache
 
