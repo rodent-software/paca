@@ -35,6 +35,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return err
 	}
 	log := options.logWriter()
+	buildStart := time.Now()
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
@@ -123,7 +124,14 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}); err != nil {
 		return err
 	}
-	defer runtime.Remove(homeDir, runName, true)
+	succeeded := false
+	defer func() {
+		if succeeded || !options.Keep {
+			_ = runtime.Remove(homeDir, runName, true)
+			return
+		}
+		fmt.Fprintf(log, "paca: kept failed build VM %q; inspect with `paca exec %s -- <command>` and remove with `paca rm --force %s`\n", runName, runName, runName)
+	}()
 
 	build := &macBuild{
 		homeDir:       homeDir,
@@ -201,6 +209,8 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}); err != nil {
 		return err
 	}
+	logBuildSummary(log, len(plan.File.Build.Steps), build.hits, build.executed, time.Since(buildStart))
+	succeeded = true
 	reportBuildResult(options.outputWriter(), out, digest, localName)
 	return nil
 }

@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"rodent.software/paca/artifact"
@@ -26,8 +29,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	log := options.logWriter()
+	buildStart := time.Now()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
 	if err != nil {
 		return err
@@ -93,6 +98,20 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return err
 	}
 	runName := ""
+	var activeRun atomic.Value
+	finished := make(chan struct{})
+	defer close(finished)
+	go func() {
+		select {
+		case <-ctx.Done():
+			if name, _ := activeRun.Load().(string); name != "" {
+				_ = runtime.Stop(homeDir, name, false)
+				_ = runtime.Remove(homeDir, name, true)
+			}
+		case <-finished:
+		}
+	}()
+	succeeded := false
 	parent := baseManifest.Digest
 	dirty := false
 	startRun := func() error {
@@ -116,6 +135,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			return err
 		}
 		runName = "build-" + suffix
+		activeRun.Store(runName)
 		return nil
 	}
 	discardRun := func() error {
@@ -127,9 +147,18 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			return err
 		}
 		runName = ""
+		activeRun.Store("")
 		return runtime.Remove(homeDir, run, true)
 	}
-	defer func() { _ = discardRun() }()
+	defer func() {
+		if succeeded || !options.Keep {
+			_ = discardRun()
+			return
+		}
+		if runName != "" {
+			fmt.Fprintf(log, "paca: kept failed build VM %q; inspect with `paca exec %s -- <command>` and remove with `paca rm --force %s`\n", runName, runName, runName)
+		}
+	}()
 
 	snapshotCurrent := func() (artifact.Digest, error) {
 		dir := baseDir
@@ -142,15 +171,23 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return snapshotter.SnapshotChild(ctx, dir, parent)
 	}
 
+	totalSteps := len(plan.File.Build.Steps)
+	cacheHits := 0
+	executed := 0
 	for index, step := range plan.File.Build.Steps {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("build cancelled: %w", err)
+		}
+		total := stepTotal(plan, index)
+		stepStart := logStepStart(log, plan, index, step)
 		cacheable := cacheEnabled && step.Cache && len(step.Secrets) == 0 && len(step.Caches) == 0
 		if cacheEnabled && step.Cache && !cacheable {
-			fmt.Fprintf(log, "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
+			logStepCacheDisabled(log, index, total, "for a step with secrets or cache mounts")
 		}
 		if cacheable && dirty {
 			digest, err := snapshotCurrent()
 			if err != nil {
-				fmt.Fprintf(log, "paca: step %d: cannot snapshot before cache lookup: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cannot snapshot before cache lookup: %v\n", stepPrefix(index, total), err)
 			} else {
 				parent = digest
 				dirty = false
@@ -163,54 +200,58 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		if cacheable {
 			entry, hit, err := stepCache.Lookup(ctx, key)
 			if err != nil {
-				fmt.Fprintf(log, "paca: step %d: cache lookup: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cache lookup: %v\n", stepPrefix(index, total), err)
 			} else if hit {
 				if err := discardRun(); err != nil {
 					return err
 				}
 				if err := snapshotter.Restore(ctx, entry.Snapshot, baseDir); err != nil {
-					return fmt.Errorf("step %d cache restore: %w", index, err)
+					return fmt.Errorf("%s cache restore: %w", stepPrefix(index, total), err)
 				}
 				parent = entry.Snapshot
 				dirty = false
-				fmt.Fprintf(log, "paca: step %d: cache hit %s\n", index, entry.Snapshot)
+				cacheHits++
+				logStepCacheHit(log, index, total, entry.Snapshot)
 				continue
 			}
 			if keyErr != nil {
-				fmt.Fprintf(log, "paca: step %d: cache key: %v\n", index, keyErr)
+				fmt.Fprintf(log, "    %s: cache key: %v\n", stepPrefix(index, total), keyErr)
 			}
+			logStepCacheMiss(log, index, total)
 		}
 		if err := startRun(); err != nil {
 			return err
 		}
 		cleanup, err := stageSecrets(homeDir, runName, step.Secrets, secretTargets, secretSources, log)
 		if err != nil {
-			return fmt.Errorf("step %d secrets: %w", index, err)
+			return fmt.Errorf("%s secrets: %w", stepPrefix(index, total), err)
 		}
-		stepErr := runBuildStep(homeDir, runName, plan, step, index, log)
+		stepErr := runBuildStep(homeDir, runName, plan, step, index, total, log)
 		if cleanup != nil {
 			if cleanupErr := cleanup(); stepErr == nil && cleanupErr != nil {
-				stepErr = fmt.Errorf("step %d secret cleanup: %w", index, cleanupErr)
+				stepErr = fmt.Errorf("%s secret cleanup: %w", stepPrefix(index, total), cleanupErr)
 			}
 		}
 		if stepErr != nil {
 			return stepErr
 		}
+		executed++
 		if cacheable {
 			if err := execInBuild(homeDir, runName, []string{"/bin/sync"}, 30*time.Second, log); err != nil {
-				fmt.Fprintf(log, "paca: step %d: sync before cache save: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: sync before cache save: %v\n", stepPrefix(index, total), err)
 				dirty = true
 			} else if entry, err := stepCache.Save(ctx, key, home.RunDir(homeDir, runName), nil); err != nil {
-				fmt.Fprintf(log, "paca: step %d: cache save: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cache save: %v\n", stepPrefix(index, total), err)
 				dirty = true
 			} else {
 				parent = entry.Snapshot
 				dirty = false
-				fmt.Fprintf(log, "paca: step %d: cached %s\n", index, entry.Snapshot)
+				logStepCached(log, index, total, entry.Snapshot)
 			}
 		} else {
 			dirty = true
 		}
+		logStepDone(log, index, total, time.Since(stepStart))
 	}
 
 	builtDir := baseDir
@@ -218,6 +259,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		if err := runtime.Stop(homeDir, runName, false); err != nil {
 			return err
 		}
+		activeRun.Store("")
 		builtDir = home.RunDir(homeDir, runName)
 	}
 	built, err := image.Load(builtDir)
@@ -269,6 +311,8 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}); err != nil {
 		return err
 	}
+	logBuildSummary(log, totalSteps, cacheHits, executed, time.Since(buildStart))
+	succeeded = true
 	reportBuildResult(options.outputWriter(), out, digest, localName)
 	return nil
 }

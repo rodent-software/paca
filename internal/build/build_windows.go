@@ -42,6 +42,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return err
 	}
 	log := options.logWriter()
+	buildStart := time.Now()
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
@@ -156,7 +157,14 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		}
 	}()
 	defer close(finished)
-	defer func() { _ = pacaRuntime.Remove(homeDir, runName, true) }()
+	succeeded := false
+	defer func() {
+		if succeeded || !options.Keep {
+			_ = pacaRuntime.Remove(homeDir, runName, true)
+			return
+		}
+		fmt.Fprintf(log, "paca: kept failed build VM %q; inspect with `paca exec %s -- <command>` and remove with `paca rm --force %s`\n", runName, runName, runName)
+	}()
 
 	build := &windowsBuild{
 		homeDir:       homeDir,
@@ -174,6 +182,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		vtpm:          vtpm,
 		cache:         buildCache,
 		parent:        manifest.Digest,
+		buildStart:    buildStart,
 	}
 	if err := build.runSteps(ctx); err != nil {
 		return err
@@ -250,6 +259,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}); err != nil {
 		return err
 	}
+	succeeded = true
 	reportBuildResult(options.outputWriter(), out, digest, localName)
 	return nil
 }
@@ -271,17 +281,17 @@ func validateWindowsBuild(plan pacafile.Plan, secretSources map[string]string, h
 	}
 	for index, step := range plan.File.Build.Steps {
 		if step.Reboot != nil {
-			return fmt.Errorf("step %d: reboot is not supported by the Windows builder yet", index)
+			return fmt.Errorf("step %d: reboot is not supported by the Windows builder yet", index+1)
 		}
 		if step.User != "" {
-			return fmt.Errorf("step %d: guest user selection is not supported on Windows yet", index)
+			return fmt.Errorf("step %d: guest user selection is not supported on Windows yet", index+1)
 		}
 		if step.Copy != nil {
 			if step.Copy.Mode != "" {
-				return fmt.Errorf("step %d: copy.mode is not supported on Windows", index)
+				return fmt.Errorf("step %d: copy.mode is not supported on Windows", index+1)
 			}
 			if step.Copy.Owner != "" {
-				return fmt.Errorf("step %d: copy.owner is not supported on Windows", index)
+				return fmt.Errorf("step %d: copy.owner is not supported on Windows", index+1)
 			}
 		}
 		for _, id := range step.Secrets {
@@ -363,6 +373,7 @@ type windowsBuild struct {
 	parentSnapshot *windowsCacheSnapshotRecord
 	dirty          bool
 	runActive      bool
+	buildStart     time.Time
 
 	ensureRunFunc       func(context.Context) error
 	executeStepFunc     func(int, pacafile.Step) error
@@ -371,24 +382,25 @@ type windowsBuild struct {
 }
 
 func (b *windowsBuild) executeStep(index int, step pacafile.Step) error {
+	total := stepTotal(b.plan, index)
 	if err := b.stageCaches(step); err != nil {
-		return fmt.Errorf("step %d cache: %w", index, err)
+		return fmt.Errorf("%s cache: %w", stepPrefix(index, total), err)
 	}
 	cleanup, err := stageWindowsSecrets(b.homeDir, b.runName, step.Secrets, b.secretTargets, b.secretSources, b.log)
 	if err != nil {
-		return fmt.Errorf("step %d secrets: %w", index, err)
+		return fmt.Errorf("%s secrets: %w", stepPrefix(index, total), err)
 	}
-	stepErr := runBuildStep(b.homeDir, b.runName, b.plan, step, index, b.log)
+	stepErr := runBuildStep(b.homeDir, b.runName, b.plan, step, index, total, b.log)
 	if cleanup != nil {
 		if cleanupErr := cleanup(); stepErr == nil && cleanupErr != nil {
-			stepErr = fmt.Errorf("step %d secret cleanup: %w", index, cleanupErr)
+			stepErr = fmt.Errorf("%s secret cleanup: %w", stepPrefix(index, total), cleanupErr)
 		}
 	}
 	if stepErr != nil {
 		return stepErr
 	}
 	if err := b.syncCachesOut(step); err != nil {
-		return fmt.Errorf("step %d cache sync: %w", index, err)
+		return fmt.Errorf("%s cache sync: %w", stepPrefix(index, total), err)
 	}
 	return nil
 }
