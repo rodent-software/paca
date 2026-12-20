@@ -1,6 +1,6 @@
 ---
 title: "Pacafile UX: preflight builds, verify base in --check, and improve init"
-state: open
+state: closed
 author: keenan
 created: 2026-12-20T04:01:56Z
 ---
