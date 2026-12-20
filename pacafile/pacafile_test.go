@@ -689,3 +689,63 @@ func TestWriteLockPreservesTimestampWhenUnchanged(t *testing.T) {
 		t.Fatalf("LockDifferences = %v", diffs)
 	}
 }
+
+func TestSchemaIncludesParserAliasesAndDescriptions(t *testing.T) {
+	schema := Schema()
+	for _, want := range []string{
+		`"mac"`, `"osx"`, `"x64"`, `"arm64v8"`,
+		`"entrypoint"`, `"cmd"`, `"Step-level cache checkpoint`,
+	} {
+		if !strings.Contains(schema, want) {
+			t.Fatalf("schema missing %q", want)
+		}
+	}
+}
+
+func TestStaticValidationEnvAndMounts(t *testing.T) {
+	badBuildEnv := insideBuild(validLinux, "  env:\n    \"BAD KEY\": x\n")
+	if _, err := Parse([]byte(badBuildEnv)); err == nil || !strings.Contains(err.Error(), "build.env") {
+		t.Fatalf("build.env error = %v", err)
+	}
+	badSecretID := insideBuild(validLinux, "  secrets:\n    .bad: /run/secrets/token\n")
+	if _, err := Parse([]byte(badSecretID)); err == nil || !strings.Contains(err.Error(), "secret id") {
+		t.Fatalf("secret id error = %v", err)
+	}
+	badCacheID := insideBuild(validLinux, "  caches:\n    bad/id: /root/go\n")
+	if _, err := Parse([]byte(badCacheID)); err == nil || !strings.Contains(err.Error(), "cache id") {
+		t.Fatalf("cache id error = %v", err)
+	}
+	relativeTarget := insideBuild(validLinux, "  secrets:\n    token: secrets/token\n")
+	file, err := Parse([]byte(relativeTarget))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(file, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "absolute path") {
+		t.Fatalf("relative secret target error = %v", err)
+	}
+	reservedCache := insideBuild(validLinux, "  caches:\n    go: /proc/go\n")
+	file, err = Parse([]byte(reservedCache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(file, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("reserved cache target error = %v", err)
+	}
+	duplicateCache := insideBuild(validLinux, "  caches:\n    go: /root/go\n    go2: /root/go/\n")
+	file, err = Parse([]byte(duplicateCache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(file, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "duplicate cache target") {
+		t.Fatalf("duplicate cache target error = %v", err)
+	}
+	badWindows := insideBuild(validLinux, "  caches:\n    go: C:\\go\n")
+	badWindows = strings.Replace(badWindows, "build:\n", "platform:\n  os: windows\n  arch: amd64\nbuild:\n", 1)
+	file, err = Parse([]byte(badWindows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(file, "windows", "amd64"); err != nil {
+		t.Fatalf("valid Windows target error = %v", err)
+	}
+}

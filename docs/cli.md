@@ -105,7 +105,7 @@ persistent remote configuration.
 | `paca build -f <file>` | Build an image from the given Pacafile. |
 | `paca build -f <file> --check` | Validate the Pacafile, its local inputs, secrets, and that the base resolves locally without starting a VM. |
 | `paca build -f <file> --print-plan` | Validate local files and print the selected platform, resources, resolved base, context, numbered steps, policy, warnings, and target. |
-| `paca build -f <file> --pin` | Resolve `from` in the local artifact store and rewrite it with the resolved digest. |
+| `paca build -f <file> --pin` | Resolve `from` in the local store or a configured remote and rewrite it with the resolved digest. |
 | `paca build --schema` | Print the Pacafile JSON schema. |
 
 | Build option | Purpose |
@@ -119,7 +119,7 @@ persistent remote configuration.
 | `--secret <id>=<source>` | Supply a declared build secret from `store:<name>`, `env:<variable>`, `file:<path>` or `command:<command>`. |
 | `--secret-file <path\|->` | Read `id=source` secret declarations from a file or standard input (`-`) so source specifications stay out of process arguments. |
 
-See the [Pacafile reference](pacafile.md) for file syntax and build behavior.
+Combining `--check` and `--print-plan` runs full validation and then prints the plan. See the [Pacafile reference](pacafile.md) for file syntax and build behavior.
 
 ## Inspect the installation
 
