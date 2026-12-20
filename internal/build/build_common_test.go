@@ -241,3 +241,58 @@ func TestBuildContextDigestIgnoresUnrelatedContextFiles(t *testing.T) {
 		t.Fatal("referenced input change did not change digest")
 	}
 }
+
+func TestWriteBuildLockLockedMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Pacafile.lock")
+	lock := pacafile.Lock{
+		APIVersion:     pacafile.APIVersion,
+		Base:           "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Output:         "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Builder:        "linux-rootfs",
+		BuilderVersion: "linux-v3",
+		BuiltAt:        "2026-01-01T00:00:00Z",
+	}
+	if err := writeBuildLock(path, lock, true); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("missing locked lock error = %v", err)
+	}
+	if err := writeBuildLock(path, lock, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBuildLock(path, lock, true); err != nil {
+		t.Fatalf("matching locked lock error = %v", err)
+	}
+	changed := lock
+	changed.Output = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	if err := writeBuildLock(path, changed, true); err == nil || !strings.Contains(err.Error(), "out of date") || !strings.Contains(err.Error(), "output:") {
+		t.Fatalf("drifted locked lock error = %v", err)
+	}
+	stored, err := pacafile.ReadLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Output != lock.Output {
+		t.Fatalf("locked mode rewrote lock: %+v", stored)
+	}
+	if err := writeBuildLock(path, changed, false); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = pacafile.ReadLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Output != changed.Output {
+		t.Fatalf("unlocked update did not rewrite lock: %+v", stored)
+	}
+}
+
+func TestCheckLockPrebuildRejectsMissingLockBeforeStore(t *testing.T) {
+	command := "true"
+	plan := pacafile.Plan{File: pacafile.File{
+		From:  "paca://local/base:latest",
+		Build: pacafile.Build{Steps: []pacafile.Step{{Run: &command}}},
+	}}
+	err := checkLockPrebuild(plan, t.TempDir(), filepath.Join(t.TempDir(), "Pacafile.lock"))
+	if err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("missing lock error = %v", err)
+	}
+}

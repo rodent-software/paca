@@ -1082,8 +1082,52 @@ type Lock struct {
 	BuiltAt        string `yaml:"builtAt"`
 }
 
-// WriteLock writes a Pacafile lock file.
+// ReadLock reads an existing Pacafile lock file.
+func ReadLock(path string) (Lock, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Lock{}, err
+	}
+	var lock Lock
+	if err := yaml.Unmarshal(data, &lock); err != nil {
+		return Lock{}, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return lock, nil
+}
+
+// LockDifferences returns human-readable field differences between an existing
+// lock and a newly computed one. BuiltAt is deliberately ignored: the timestamp
+// records when the inputs or output last changed, not every invocation.
+func LockDifferences(existing, desired Lock) []string {
+	fields := []struct {
+		name     string
+		existing string
+		desired  string
+	}{
+		{"apiVersion", existing.APIVersion, desired.APIVersion},
+		{"base", existing.Base, desired.Base},
+		{"output", existing.Output, desired.Output},
+		{"policy", existing.Policy, desired.Policy},
+		{"builder", existing.Builder, desired.Builder},
+		{"builderVersion", existing.BuilderVersion, desired.BuilderVersion},
+		{"context", existing.Context, desired.Context},
+	}
+	var differences []string
+	for _, field := range fields {
+		if field.existing != field.desired {
+			differences = append(differences, fmt.Sprintf("%s: lockfile %q, current %q", field.name, field.existing, field.desired))
+		}
+	}
+	return differences
+}
+
+// WriteLock writes a Pacafile lock file. When every recorded input and output
+// matches the existing lock, the existing file and its builtAt timestamp are
+// kept so identical rebuilds do not churn the working tree.
 func WriteLock(path string, lock Lock) error {
+	if existing, err := ReadLock(path); err == nil && len(LockDifferences(existing, lock)) == 0 {
+		return nil
+	}
 	data, err := yaml.Marshal(lock)
 	if err != nil {
 		return err

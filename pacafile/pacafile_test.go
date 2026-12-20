@@ -644,3 +644,48 @@ build:
 		t.Fatalf("CheckFiles with relative context: %v", err)
 	}
 }
+
+func TestWriteLockPreservesTimestampWhenUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Pacafile.lock")
+	first := Lock{
+		APIVersion:     APIVersion,
+		Base:           "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Output:         "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Builder:        "linux-rootfs",
+		BuilderVersion: "linux-v3",
+		BuiltAt:        "2026-01-01T00:00:00Z",
+	}
+	if err := WriteLock(path, first); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := first
+	unchanged.BuiltAt = "2026-02-02T00:00:00Z"
+	if err := WriteLock(path, unchanged); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := ReadLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.BuiltAt != first.BuiltAt {
+		t.Fatalf("unchanged lock timestamp = %q, want %q", stored.BuiltAt, first.BuiltAt)
+	}
+	changed := first
+	changed.Output = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	changed.BuiltAt = "2026-03-03T00:00:00Z"
+	if err := WriteLock(path, changed); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = ReadLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Output != changed.Output || stored.BuiltAt != changed.BuiltAt {
+		t.Fatalf("changed lock = %+v", stored)
+	}
+	diffs := LockDifferences(first, changed)
+	if len(diffs) != 1 || !strings.Contains(diffs[0], "output:") {
+		t.Fatalf("LockDifferences = %v", diffs)
+	}
+}
