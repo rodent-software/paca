@@ -27,7 +27,7 @@ Give Paca the same product-marketing treatment as Vole under the new tagline:
 
 The quickstart and Pacafile build captures are built from real local `paca` runs on Linux KVM; the hero and social card are illustrative compositions built around valid Paca CLI commands (the Pi harness image and policy are examples, not built-in features). Diagrams summarize documented behavior:
 
-- `docs/assets/header.webp`: three-card hero collage covering a Pi coding-agent run in an ephemeral KVM VM with an egress policy, a Pacafile build recipe that embeds the policy, and native macOS and Windows guest sessions.
+- `docs/assets/header.webp`: three-card hero collage covering a Pi coding-agent run in an ephemeral KVM VM with an egress policy, a Pacafile build recipe that embeds the policy, and the egress policy YAML behind them.
 - `docs/assets/diagrams/workflow.webp`: Pacafile to pinned artifact to local/Git+LFS store to isolated ephemeral or named VM.
 - `docs/assets/diagrams/platforms.webp`: Linux KVM, Mac Virtualization.framework, and Windows Hyper-V/HCS guest support with limits.
 - `docs/assets/screenshots/quickstart-run.webp`: real quickstart session with disposable run, named VM, exec, and cleanup.
