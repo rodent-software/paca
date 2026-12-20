@@ -1,6 +1,6 @@
 ---
 title: "Pacafile UX: align docs, schema, and static validation"
-state: open
+state: closed
 author: keenan
 created: 2026-12-20T04:02:17Z
 ---
