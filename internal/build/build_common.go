@@ -3,7 +3,6 @@
 package build
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,7 +25,81 @@ const (
 	windowsBuilderVersion         = "windows-hcs-v1"
 )
 
-func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Step, index int, log io.Writer) error {
+func stepTotal(plan pacafile.Plan, index int) int {
+	total := len(plan.File.Build.Steps)
+	if total < index+1 {
+		total = index + 1
+	}
+	return total
+}
+
+func stepPrefix(index, total int) string {
+	return fmt.Sprintf("step %d/%d", index+1, total)
+}
+
+func summarizeStepText(value string, limit int) string {
+	value = strings.Join(strings.Fields(value), " ")
+	if limit > 0 && len(value) > limit {
+		return value[:limit-3] + "..."
+	}
+	return value
+}
+
+func describeStep(step pacafile.Step) string {
+	switch {
+	case step.Run != nil:
+		return "run: " + summarizeStepText(*step.Run, 80)
+	case step.Copy != nil:
+		description := fmt.Sprintf("copy: %s -> %s", step.Copy.From, step.Copy.To)
+		if step.Copy.Mode != "" {
+			description += " (mode " + step.Copy.Mode + ")"
+		}
+		if step.Copy.Owner != "" {
+			description += " (owner " + step.Copy.Owner + ")"
+		}
+		return description
+	case step.Reboot != nil:
+		if step.Reboot.Timeout != "" {
+			return "reboot (timeout " + step.Reboot.Timeout + ")"
+		}
+		return "reboot"
+	default:
+		return "unknown step"
+	}
+}
+
+func logStepStart(log io.Writer, plan pacafile.Plan, index int, step pacafile.Step) time.Time {
+	fmt.Fprintf(log, "==> [%d/%d] %s\n", index+1, stepTotal(plan, index), describeStep(step))
+	return time.Now()
+}
+
+func logStepDone(log io.Writer, index, total int, elapsed time.Duration) {
+	fmt.Fprintf(log, "    [%d/%d] done in %s\n", index+1, total, elapsed.Round(time.Millisecond))
+}
+
+func logStepCacheHit(log io.Writer, index, total int, snapshot artifact.Digest) {
+	fmt.Fprintf(log, "    %s: cache hit %s\n", stepPrefix(index, total), snapshot)
+}
+
+func logStepCacheMiss(log io.Writer, index, total int) {
+	fmt.Fprintf(log, "    %s: cache miss; running step\n", stepPrefix(index, total))
+}
+
+func logStepCacheDisabled(log io.Writer, index, total int, reason string) {
+	fmt.Fprintf(log, "    %s: caching disabled %s\n", stepPrefix(index, total), reason)
+}
+
+func logStepCached(log io.Writer, index, total int, snapshot artifact.Digest) {
+	fmt.Fprintf(log, "    %s: cached %s\n", stepPrefix(index, total), snapshot)
+}
+
+func logBuildSummary(log io.Writer, total, hits, executed int, elapsed time.Duration) {
+	fmt.Fprintf(log, "paca: %d steps: %d cache hit(s), %d executed in %s\n",
+		total, hits, executed, elapsed.Round(time.Millisecond))
+}
+
+func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Step, index, total int, log io.Writer) error {
+	prefix := stepPrefix(index, total)
 	switch {
 	case step.Copy != nil:
 		source := step.Copy.From
@@ -38,19 +111,19 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 			source = filepath.Join(contextDir, source)
 		}
 		if err := runtime.Copy(homeDir, source, runName+":"+step.Copy.To, 0); err != nil {
-			return fmt.Errorf("step %d copy: %w", index, err)
+			return fmt.Errorf("%s copy %s -> %s: %w", prefix, step.Copy.From, step.Copy.To, err)
 		}
 		if step.Copy.Mode != "" {
 			if _, err := pacafile.ParseMode(step.Copy.Mode); err != nil {
-				return fmt.Errorf("step %d copy: %w", index, err)
+				return fmt.Errorf("%s copy: %w", prefix, err)
 			}
 			if err := execInBuild(homeDir, runName, []string{"chmod", step.Copy.Mode, step.Copy.To}, 0, log); err != nil {
-				return fmt.Errorf("step %d chmod: %w", index, err)
+				return fmt.Errorf("%s chmod %s: %w", prefix, step.Copy.Mode, err)
 			}
 		}
 		if step.Copy.Owner != "" {
 			if err := execInBuild(homeDir, runName, []string{"chown", step.Copy.Owner, step.Copy.To}, 0, log); err != nil {
-				return fmt.Errorf("step %d chown: %w", index, err)
+				return fmt.Errorf("%s chown %s: %w", prefix, step.Copy.Owner, err)
 			}
 		}
 		return nil
@@ -65,7 +138,7 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 		}
 		duration, err := pacafile.ParseTimeout(timeout)
 		if err != nil {
-			return fmt.Errorf("step %d: %w", index, err)
+			return fmt.Errorf("%s: %w", prefix, err)
 		}
 		args := append(strings.Fields(shell), *step.Run)
 		execOptions := runtime.ExecOptions{
@@ -85,16 +158,16 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 		}
 		status, err := runtime.Exec(homeDir, runName, execOptions)
 		if err != nil {
-			return fmt.Errorf("step %d run: %w", index, err)
+			return fmt.Errorf("%s run %q: %w", prefix, summarizeStepText(*step.Run, 80), err)
 		}
 		if status != 0 {
-			return fmt.Errorf("step %d run exited with status %d", index, status)
+			return fmt.Errorf("%s run %q exited with status %d", prefix, summarizeStepText(*step.Run, 80), status)
 		}
 		return nil
 	case step.Reboot != nil:
-		return errors.New("reboot is not supported by this builder")
+		return fmt.Errorf("%s: reboot is not supported by this builder", prefix)
 	default:
-		return fmt.Errorf("step %d has no action", index)
+		return fmt.Errorf("%s has no action", prefix)
 	}
 }
 

@@ -5,6 +5,7 @@ package build
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"rodent.software/paca/artifact"
@@ -165,5 +166,26 @@ func TestBuildContextIncludesPolicyFile(t *testing.T) {
 	}
 	if _, _, err := pacafile.ResolvePolicy(pacafile.File{Image: pacafile.Image{Policy: "missing.yaml"}}); err == nil {
 		t.Fatal("missing policy file accepted")
+	}
+}
+
+func TestStepProgressMessages(t *testing.T) {
+	if got := stepPrefix(0, 3); got != "step 1/3" {
+		t.Fatalf("stepPrefix = %q", got)
+	}
+	command := "echo hello\nworld"
+	step := pacafile.Step{Run: &command}
+	if got := describeStep(step); got != "run: echo hello world" {
+		t.Fatalf("describeStep = %q", got)
+	}
+	var log strings.Builder
+	logStepCacheDisabled(&log, 1, 3, "for a step with secrets or cache mounts")
+	logStepCacheHit(&log, 1, 3, artifact.FromBytes([]byte("snap")))
+	logStepCached(&log, 2, 3, artifact.FromBytes([]byte("snap")))
+	text := log.String()
+	for _, want := range []string{"step 2/3: caching disabled for a step with secrets or cache mounts", "step 2/3: cache hit", "step 3/3: cached"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("progress log = %q, missing %q", text, want)
+		}
 	}
 }

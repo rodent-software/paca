@@ -128,7 +128,7 @@ Usage:
   paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>] [--vtpm]
-  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]... [--secret-file <path|->]...
+  paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--keep] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]... [--secret-file <path|->]...
   paca build --schema
   paca build -f Pacafile --pin [--home <path>]
   paca init [path]
@@ -179,6 +179,7 @@ func buildCommand(args []string) {
 		noCache       bool
 		requirePinned bool
 		push          bool
+		keep          bool
 	)
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -194,6 +195,8 @@ func buildCommand(args []string) {
 			checkOnly = true
 		case args[i] == "--no-cache":
 			noCache = true
+		case args[i] == "--keep":
+			keep = true
 		case args[i] == "--schema":
 			showSchema = true
 		case args[i] == "--pin":
@@ -341,6 +344,7 @@ func buildCommand(args []string) {
 	buildOptions := build.Options{
 		Log:    os.Stderr,
 		Output: os.Stdout,
+		Keep:   keep,
 		PushOutput: func(ctx context.Context, built image.Image, out artifact.Reference, options image.SaveOptions) (artifact.Digest, error) {
 			if buildLocator != nil {
 				store, rewritten, err := directStoreFor(*buildLocator, dir)

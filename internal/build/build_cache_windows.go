@@ -15,6 +15,7 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/windows"
 
@@ -434,17 +435,27 @@ func windowsStepStateDigest(parent artifact.Digest, step pacafile.Step, plan pac
 }
 
 func (b *windowsBuild) runSteps(ctx context.Context) error {
+	log := b.logWriter()
+	started := b.buildStart
+	if started.IsZero() {
+		started = time.Now()
+	}
+	totalSteps := len(b.plan.File.Build.Steps)
+	cacheHits := 0
+	executed := 0
 	for index, step := range b.plan.File.Build.Steps {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("build cancelled: %w", err)
 		}
+		total := stepTotal(b.plan, index)
+		stepStart := logStepStart(log, b.plan, index, step)
 		cacheable := b.cache != nil && step.Cache && len(step.Secrets) == 0 && len(step.Caches) == 0 && b.network == "none"
 		if b.cache != nil && step.Cache && !cacheable {
 			switch {
 			case len(step.Secrets) > 0 || len(step.Caches) > 0:
-				b.configError("paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
+				logStepCacheDisabled(log, index, total, "for a step with secrets or cache mounts")
 			case b.network != "none":
-				b.configError("paca: step %d: caching disabled for build.network %s\n", index, b.network)
+				logStepCacheDisabled(log, index, total, "for build.network "+b.network)
 			}
 		}
 		var key cache.Key
@@ -452,29 +463,31 @@ func (b *windowsBuild) runSteps(ctx context.Context) error {
 			var err error
 			key, err = windowsStepKey(b.parent, step, b.plan, b.secretSources, b.homeDir)
 			if err != nil {
-				b.configError("paca: step %d: cache key: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cache key: %v\n", stepPrefix(index, total), err)
 				cacheable = false
 			}
 		}
 		if cacheable {
 			entry, hit, err := b.cache.store.Lookup(ctx, key)
 			if err != nil {
-				b.configError("paca: step %d: cache lookup: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cache lookup: %v\n", stepPrefix(index, total), err)
 			} else if hit {
 				var record windowsCacheSnapshotRecord
 				record, err = b.cache.validateForRestore(entry.Snapshot, key.Parent)
 				if err == nil {
 					if err := b.discard(ctx); err != nil {
-						return fmt.Errorf("step %d cache hit cleanup: %w", index, err)
+						return fmt.Errorf("%s cache hit cleanup: %w", stepPrefix(index, total), err)
 					}
 					b.parent = record.ID
 					b.parentSnapshot = &record
 					b.dirty = false
-					b.configError("paca: step %d: cache hit %s\n", index, record.ID)
+					cacheHits++
+					logStepCacheHit(log, index, total, record.ID)
 					continue
 				}
-				b.configError("paca: step %d: cache lookup: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cache lookup: %v\n", stepPrefix(index, total), err)
 			}
+			logStepCacheMiss(log, index, total)
 		}
 		if err := b.ensure(ctx); err != nil {
 			return err
@@ -482,23 +495,26 @@ func (b *windowsBuild) runSteps(ctx context.Context) error {
 		if err := b.execute(ctx, index, step); err != nil {
 			return err
 		}
+		executed++
 		if !cacheable {
 			if err := b.advanceUncached(step); err != nil {
-				return fmt.Errorf("step %d state key: %w", index, err)
+				return fmt.Errorf("%s state key: %w", stepPrefix(index, total), err)
 			}
 			b.dirty = true
+			logStepDone(log, index, total, time.Since(stepStart))
 			continue
 		}
 		record, err := b.capture(ctx, key.Parent)
 		if err != nil {
 			if !b.runActive {
-				return fmt.Errorf("step %d cache save: %w", index, err)
+				return fmt.Errorf("%s cache save: %w", stepPrefix(index, total), err)
 			}
-			b.configError("paca: step %d: cache save: %v\n", index, err)
+			fmt.Fprintf(log, "    %s: cache save: %v\n", stepPrefix(index, total), err)
 			if advanceErr := b.advanceUncached(step); advanceErr != nil {
-				return fmt.Errorf("step %d state key: %w", index, advanceErr)
+				return fmt.Errorf("%s state key: %w", stepPrefix(index, total), advanceErr)
 			}
 			b.dirty = true
+			logStepDone(log, index, total, time.Since(stepStart))
 			continue
 		}
 		entry := cache.Entry{
@@ -510,14 +526,16 @@ func (b *windowsBuild) runSteps(ctx context.Context) error {
 			},
 		}
 		if err := b.cache.store.Put(ctx, key, entry); err != nil {
-			b.configError("paca: step %d: cache save: %v\n", index, err)
+			fmt.Fprintf(log, "    %s: cache save: %v\n", stepPrefix(index, total), err)
 		} else {
-			b.configError("paca: step %d: cached %s\n", index, record.ID)
+			logStepCached(log, index, total, record.ID)
 		}
 		b.parent = record.ID
 		b.parentSnapshot = &record
 		b.dirty = false
+		logStepDone(log, index, total, time.Since(stepStart))
 	}
+	logBuildSummary(log, totalSteps, cacheHits, executed, time.Since(started))
 	return nil
 }
 

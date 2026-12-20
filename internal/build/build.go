@@ -18,6 +18,8 @@ type Options struct {
 	Output io.Writer
 	// PushOutput publishes a built image when --push is set.
 	PushOutput func(context.Context, image.Image, artifact.Reference, image.SaveOptions) (artifact.Digest, error)
+	// Keep retains a failed builder VM for inspection.
+	Keep bool
 }
 
 func (o Options) logWriter() io.Writer {

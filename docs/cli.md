@@ -114,6 +114,7 @@ persistent remote configuration.
 | `--push` | Publish the output to the remote reference supplied with `-t`. |
 | `--require-pinned` | Require a digest in the base reference. |
 | `--no-cache` | Bypass the step cache. |
+| `--keep` | Keep a failed builder VM for inspection instead of removing it. |
 | `--secret <id>=<source>` | Supply a declared build secret from `store:<name>`, `env:<variable>`, `file:<path>` or `command:<command>`. |
 | `--secret-file <path\|->` | Read `id=source` secret declarations from a file or standard input (`-`) so source specifications stay out of process arguments. |
 

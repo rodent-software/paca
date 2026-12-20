@@ -39,6 +39,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		return err
 	}
 	log := options.logWriter()
+	buildStart := time.Now()
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
@@ -130,7 +131,17 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		}
 	}()
 	defer close(finished)
-	defer func() { _ = pacaRuntime.Remove(homeDir, runName, true) }()
+	succeeded := false
+	activeRun := false
+	defer func() {
+		if succeeded || !options.Keep {
+			_ = pacaRuntime.Remove(homeDir, runName, true)
+			return
+		}
+		if activeRun {
+			fmt.Fprintf(log, "paca: kept failed build VM %q; inspect with `paca exec %s -- <command>` and remove with `paca rm --force %s`\n", runName, runName, runName)
+		}
+	}()
 
 	startRun := func(imageName string) error {
 		_, err := pacaRuntime.Create(homeDir, imageName, pacaRuntime.CreateOptions{
@@ -145,7 +156,6 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		})
 		return err
 	}
-	activeRun := false
 	discardRun := func() error {
 		if !activeRun {
 			return nil
@@ -176,19 +186,24 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 
 	parent := baseManifest.Digest
 	dirty := false
+	totalSteps := len(plan.File.Build.Steps)
+	cacheHits := 0
+	executed := 0
 	for index, step := range plan.File.Build.Steps {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("build cancelled: %w", err)
 		}
+		total := stepTotal(plan, index)
+		stepStart := logStepStart(log, plan, index, step)
 		cacheable := cacheEnabled && step.Cache && len(step.Secrets) == 0 && len(step.Caches) == 0
 		if cacheEnabled && step.Cache && !cacheable {
-			fmt.Fprintf(log, "paca: step %d: caching disabled for a step with secrets or cache mounts\n", index)
+			logStepCacheDisabled(log, index, total, "for a step with secrets or cache mounts")
 		}
 		if cacheable && dirty {
 			if !activeRun {
 				dirty = false
 			} else if digest, err := snapshotter.Snapshot(ctx, home.RunDir(homeDir, runName)); err != nil {
-				fmt.Fprintf(log, "paca: step %d: cannot snapshot before cache lookup: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cannot snapshot before cache lookup: %v\n", stepPrefix(index, total), err)
 			} else {
 				parent = digest
 				dirty = false
@@ -197,16 +212,16 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		key, keyErr := linuxWindowsStepKey(parent, step, plan, secretSources, homeDir)
 		if keyErr != nil {
 			cacheable = false
-			fmt.Fprintf(log, "paca: step %d: cache key: %v\n", index, keyErr)
+			fmt.Fprintf(log, "    %s: cache key: %v\n", stepPrefix(index, total), keyErr)
 		}
 		if cacheable {
 			entry, hit, err := stepCache.Lookup(ctx, key)
 			if err != nil {
-				fmt.Fprintf(log, "paca: step %d: cache lookup: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cache lookup: %v\n", stepPrefix(index, total), err)
 			} else if hit {
 				name, restoreErr := materializeSnapshot(entry.Snapshot)
 				if restoreErr != nil {
-					fmt.Fprintf(log, "paca: step %d: cache restore: %v\n", index, restoreErr)
+					fmt.Fprintf(log, "    %s: cache restore: %v\n", stepPrefix(index, total), restoreErr)
 				} else {
 					if err := discardRun(); err != nil {
 						return err
@@ -214,10 +229,12 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 					imageForNextRun = name
 					parent = entry.Snapshot
 					dirty = false
-					fmt.Fprintf(log, "paca: step %d: cache hit %s\n", index, entry.Snapshot)
+					cacheHits++
+					logStepCacheHit(log, index, total, entry.Snapshot)
 					continue
 				}
 			}
+			logStepCacheMiss(log, index, total)
 		}
 		if !activeRun {
 			if err := startRun(imageForNextRun); err != nil {
@@ -227,32 +244,34 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		}
 		cleanup, err := stageSecrets(homeDir, runName, step.Secrets, secretTargets, secretSources, log)
 		if err != nil {
-			return fmt.Errorf("step %d secrets: %w", index, err)
+			return fmt.Errorf("%s secrets: %w", stepPrefix(index, total), err)
 		}
-		stepErr := runBuildStep(homeDir, runName, plan, step, index, log)
+		stepErr := runBuildStep(homeDir, runName, plan, step, index, total, log)
 		if cleanup != nil {
 			if cleanupErr := cleanup(); stepErr == nil && cleanupErr != nil {
-				stepErr = fmt.Errorf("step %d secret cleanup: %w", index, cleanupErr)
+				stepErr = fmt.Errorf("%s secret cleanup: %w", stepPrefix(index, total), cleanupErr)
 			}
 		}
 		if stepErr != nil {
 			return stepErr
 		}
+		executed++
 		if cacheable {
 			if err := execInBuild(homeDir, runName, []string{"/bin/sync"}, 30*time.Second, log); err != nil {
-				fmt.Fprintf(log, "paca: step %d: sync before cache save: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: sync before cache save: %v\n", stepPrefix(index, total), err)
 				dirty = true
 			} else if entry, err := stepCache.Save(ctx, key, home.RunDir(homeDir, runName), nil); err != nil {
-				fmt.Fprintf(log, "paca: step %d: cache save: %v\n", index, err)
+				fmt.Fprintf(log, "    %s: cache save: %v\n", stepPrefix(index, total), err)
 				dirty = true
 			} else {
 				parent = entry.Snapshot
 				dirty = false
-				fmt.Fprintf(log, "paca: step %d: cached %s\n", index, entry.Snapshot)
+				logStepCached(log, index, total, entry.Snapshot)
 			}
 		} else {
 			dirty = true
 		}
+		logStepDone(log, index, total, time.Since(stepStart))
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("build cancelled: %w", err)
@@ -332,6 +351,8 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	}); err != nil {
 		return err
 	}
+	logBuildSummary(log, totalSteps, cacheHits, executed, time.Since(buildStart))
+	succeeded = true
 	reportBuildResult(options.outputWriter(), out, digest, localName)
 	return nil
 }
@@ -406,16 +427,16 @@ func validateLinuxBuildWindows(plan pacafile.Plan, secretSources map[string]stri
 	}
 	for index, step := range plan.File.Build.Steps {
 		if step.Reboot != nil {
-			return fmt.Errorf("step %d: reboot is not supported by the Linux builder on Windows", index)
+			return fmt.Errorf("step %d: reboot is not supported by the Linux builder on Windows", index+1)
 		}
 		if step.Copy != nil && step.Copy.Mode != "" {
 			if _, err := pacafile.ParseMode(step.Copy.Mode); err != nil {
-				return fmt.Errorf("step %d copy: %w", index, err)
+				return fmt.Errorf("step %d copy: %w", index+1, err)
 			}
 		}
 		for _, id := range step.Secrets {
 			if _, ok := targets[id]; !ok {
-				return fmt.Errorf("step %d: unknown secret %q", index, id)
+				return fmt.Errorf("step %d: unknown secret %q", index+1, id)
 			}
 			if _, ok := secretSources[id]; !ok {
 				return fmt.Errorf("secret %q has no --secret source", id)
