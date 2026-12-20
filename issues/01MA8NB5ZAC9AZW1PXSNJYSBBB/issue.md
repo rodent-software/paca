@@ -1,6 +1,6 @@
 ---
 title: "Restructure the Paca README with product visuals and the new tagline"
-state: open
+state: closed
 author: keenan
 created: 2026-12-20T02:43:55Z
 labels:

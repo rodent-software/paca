@@ -1,6 +1,6 @@
 ---
 title: "Restructure the Paca README and add product visuals"
-state: open
+state: merged
 author: keenan
 base: main
 head: d08e2f9447a566535f232528e3c6a3e3fa29172a
@@ -8,6 +8,10 @@ head_ref: readme-marketing
 closes:
   - 01MA8NB5ZAC9AZW1PXSNJYSBBB
 created: 2026-12-20T02:44:11Z
+merged_base: d2befb8205a1add8527b240e2e151afb2808d3c5
+merged_head: d08e2f9447a566535f232528e3c6a3e3fa29172a
+merged_by: keenan
+merged_at: 2026-12-20T03:08:36Z
 ---
 ## What changed
 
