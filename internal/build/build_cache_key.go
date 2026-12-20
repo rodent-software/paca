@@ -108,14 +108,7 @@ func normalizeBuildStep(plan pacafile.Plan, step pacafile.Step) (normalizedBuild
 func stepInputs(plan pacafile.Plan, step pacafile.Step, secretSources map[string]string, homeDirs ...string) ([]artifact.Digest, error) {
 	var inputs []artifact.Digest
 	if step.Copy != nil {
-		source := step.Copy.From
-		if !filepath.IsAbs(source) {
-			contextDir := plan.File.Context.Dir
-			if contextDir == "" {
-				contextDir = "."
-			}
-			source = filepath.Join(contextDir, source)
-		}
+		source := plan.File.ResolveCopySource(step.Copy.From)
 		digest, err := cache.TreeDigest(source)
 		if err != nil {
 			return nil, fmt.Errorf("digest copy source %s: %w", source, err)

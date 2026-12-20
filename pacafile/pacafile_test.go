@@ -585,3 +585,62 @@ func TestImagePolicyResolution(t *testing.T) {
 }
 
 func stringPtrForTest(value string) *string { return &value }
+
+func TestLoadResolvesPathsRelativeToPacafile(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	files := filepath.Join(project, "files")
+	if err := os.MkdirAll(files, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "input"), []byte("project"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(files, "input"), []byte("context"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text := `name: demo
+from: paca://local/base:latest
+build:
+  steps:
+    - copy:
+        from: input
+        to: /input
+`
+	// Without context, relative copy resolves against the Pacafile directory.
+	pacafilePath := filepath.Join(project, "Pacafile")
+	if err := os.WriteFile(pacafilePath, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "input"), []byte("wrong"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(other)
+	file, err := Load(pacafilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(project, "input")
+	if got := file.ResolveCopySource("input"); got != want {
+		t.Fatalf("copy source = %q, want %q", got, want)
+	}
+	if err := CheckFiles(file); err != nil {
+		t.Fatalf("CheckFiles from another directory: %v", err)
+	}
+	// An explicit relative context is also anchored at the Pacafile directory.
+	withContext := strings.Replace(text, "build:\n", "context: files\nbuild:\n", 1)
+	if err := os.WriteFile(pacafilePath, []byte(withContext), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file, err = Load(pacafilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := file.ResolveCopySource("input"), filepath.Join(files, "input"); got != want {
+		t.Fatalf("context copy source = %q, want %q", got, want)
+	}
+	if err := CheckFiles(file); err != nil {
+		t.Fatalf("CheckFiles with relative context: %v", err)
+	}
+}

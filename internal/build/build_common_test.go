@@ -189,3 +189,55 @@ func TestStepProgressMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildContextDigestIgnoresUnrelatedContextFiles(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input")
+	if err := os.WriteFile(input, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitFile := filepath.Join(dir, ".git", "config")
+	if err := os.WriteFile(gitFile, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	junk := filepath.Join(dir, "unrelated.log")
+	if err := os.WriteFile(junk, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan := pacafile.Plan{File: pacafile.File{
+		Context: pacafile.Context{Dir: dir},
+		Build: pacafile.Build{Steps: []pacafile.Step{{
+			Copy: &pacafile.CopyStep{From: "input", To: "/tmp/input"},
+		}}},
+	}}
+	first, err := buildContextDigest(plan, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gitFile, []byte("two"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(junk, []byte("two"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, err := buildContextDigest(plan, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Fatalf("unrelated context files changed digest: %s != %s", first, second)
+	}
+	if err := os.WriteFile(input, []byte("two"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	third, err := buildContextDigest(plan, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third == second {
+		t.Fatal("referenced input change did not change digest")
+	}
+}

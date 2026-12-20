@@ -336,14 +336,7 @@ func linuxStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan
 	}
 	inputs := []artifact.Digest{artifact.FromBytes(data)}
 	if step.Copy != nil {
-		source := step.Copy.From
-		if !filepath.IsAbs(source) {
-			contextDir := plan.File.Context.Dir
-			if contextDir == "" {
-				contextDir = "."
-			}
-			source = filepath.Join(contextDir, source)
-		}
+		source := plan.File.ResolveCopySource(step.Copy.From)
 		digest, err := cache.TreeDigest(source)
 		if err != nil {
 			return cache.Key{}, err

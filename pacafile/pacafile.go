@@ -42,8 +42,9 @@ type File struct {
 	Build     Build     `yaml:"build"`
 	Image     Image     `yaml:"image,omitempty"`
 
-	Raw    []byte          `yaml:"-"`
-	Digest artifact.Digest `yaml:"-"`
+	Raw     []byte          `yaml:"-"`
+	Digest  artifact.Digest `yaml:"-"`
+	BaseDir string          `yaml:"-"`
 }
 
 // Platform identifies the guest. Every field is optional; the values are
@@ -366,13 +367,59 @@ type ResolveOptions struct {
 	Target string
 }
 
-// Load reads and validates one Pacafile.
+// Load reads and validates one Pacafile. Relative context, copy and policy
+// paths are resolved against the Pacafile's directory.
 func Load(path string) (File, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return File{}, err
 	}
-	return Parse(data)
+	file, err := Parse(data)
+	if err != nil {
+		return File{}, err
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return File{}, err
+	}
+	file.BaseDir = filepath.Dir(absolute)
+	return file, nil
+}
+
+// ContextDir returns the absolute build context directory when the file was
+// loaded from disk, falling back to the current directory for parsed files.
+func (f File) ContextDir() string {
+	if f.Context.Dir == "" {
+		if f.BaseDir != "" {
+			return f.BaseDir
+		}
+		return "."
+	}
+	if filepath.IsAbs(f.Context.Dir) {
+		return f.Context.Dir
+	}
+	if f.BaseDir != "" {
+		return filepath.Join(f.BaseDir, f.Context.Dir)
+	}
+	return f.Context.Dir
+}
+
+// ResolveCopySource resolves a copy step's from path against the context
+// directory. Absolute paths are returned unchanged.
+func (f File) ResolveCopySource(source string) string {
+	if filepath.IsAbs(source) {
+		return source
+	}
+	return filepath.Join(f.ContextDir(), source)
+}
+
+// ResolvePolicyPath resolves a relative policy path against the context
+// directory. Absolute paths are returned unchanged.
+func (f File) ResolvePolicyPath(source string) string {
+	if filepath.IsAbs(source) {
+		return source
+	}
+	return filepath.Join(f.ContextDir(), source)
 }
 
 // Parse decodes exactly one YAML document with strict fields.
@@ -945,15 +992,7 @@ func ResolvePolicy(file File) ([]byte, string, error) {
 	if netpolicy.IsPreset(source) {
 		data, err = netpolicy.SourceData(source)
 	} else {
-		path := source
-		if !filepath.IsAbs(path) {
-			base := file.Context.Dir
-			if base == "" {
-				base = "."
-			}
-			path = filepath.Join(base, path)
-		}
-		data, err = os.ReadFile(path)
+		data, err = os.ReadFile(file.ResolvePolicyPath(source))
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("image.policy %q: %w", source, err)
@@ -968,8 +1007,8 @@ func ResolvePolicy(file File) ([]byte, string, error) {
 // the context directory, default policy and every copy source. Run it after
 // Validate for a `--check` that fails before booting a VM.
 func CheckFiles(file File) error {
-	contextDir := file.Context.Dir
-	if contextDir != "" {
+	if file.Context.Dir != "" {
+		contextDir := file.ContextDir()
 		info, err := os.Stat(contextDir)
 		if err != nil {
 			return fmt.Errorf("context %s: %w", contextDir, err)
@@ -985,16 +1024,9 @@ func CheckFiles(file File) error {
 		if step.Copy == nil {
 			continue
 		}
-		source := step.Copy.From
-		if !filepath.IsAbs(source) {
-			base := contextDir
-			if base == "" {
-				base = "."
-			}
-			source = filepath.Join(base, source)
-		}
+		source := file.ResolveCopySource(step.Copy.From)
 		if _, err := os.Stat(source); err != nil {
-			return fmt.Errorf("step %d: copy source %s: %w", index, step.Copy.From, err)
+			return fmt.Errorf("step %d: copy source %s (%s): %w", index+1, step.Copy.From, source, err)
 		}
 	}
 	return nil

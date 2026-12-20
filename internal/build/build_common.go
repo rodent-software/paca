@@ -3,10 +3,13 @@
 package build
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -102,14 +105,7 @@ func runBuildStep(homeDir, runName string, plan pacafile.Plan, step pacafile.Ste
 	prefix := stepPrefix(index, total)
 	switch {
 	case step.Copy != nil:
-		source := step.Copy.From
-		if !filepath.IsAbs(source) {
-			contextDir := plan.File.Context.Dir
-			if contextDir == "" {
-				contextDir = "."
-			}
-			source = filepath.Join(contextDir, source)
-		}
+		source := plan.File.ResolveCopySource(step.Copy.From)
 		if err := runtime.Copy(homeDir, source, runName+":"+step.Copy.To, 0); err != nil {
 			return fmt.Errorf("%s copy %s -> %s: %w", prefix, step.Copy.From, step.Copy.To, err)
 		}
@@ -290,34 +286,46 @@ func buildContextDigest(plan pacafile.Plan, lockPath string) (artifact.Digest, e
 	if _, _, err := pacafile.ResolvePolicy(plan.File); err != nil {
 		return "", err
 	}
-	contextDir := plan.File.Context.Dir
-	used := contextDir != "" || pacafile.PolicyUsesContext(plan.File)
-	if !used {
-		for _, step := range plan.File.Build.Steps {
-			if step.Copy != nil && !filepath.IsAbs(step.Copy.From) {
-				used = true
-				break
-			}
+	type input struct {
+		label string
+		path  string
+	}
+	inputs := make([]input, 0)
+	seen := map[string]bool{}
+	add := func(label, path string) {
+		key := label + "\x00" + path
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		inputs = append(inputs, input{label: label, path: path})
+	}
+	for _, step := range plan.File.Build.Steps {
+		if step.Copy != nil && !filepath.IsAbs(step.Copy.From) {
+			add("copy:"+step.Copy.From, plan.File.ResolveCopySource(step.Copy.From))
 		}
 	}
-	if !used {
+	if pacafile.PolicyUsesContext(plan.File) {
+		add("policy:"+plan.File.Image.Policy, plan.File.ResolvePolicyPath(plan.File.Image.Policy))
+	}
+	if len(inputs) == 0 {
 		return "", nil
 	}
-	if contextDir == "" {
-		contextDir = "."
+	sort.Slice(inputs, func(i, j int) bool {
+		if inputs[i].label != inputs[j].label {
+			return inputs[i].label < inputs[j].label
+		}
+		return inputs[i].path < inputs[j].path
+	})
+	hash := sha256.New()
+	for _, item := range inputs {
+		digest, err := cache.TreeDigestExcluding(item.path, lockPath)
+		if err != nil {
+			return "", fmt.Errorf("digest %s: %w", item.label, err)
+		}
+		fmt.Fprintf(hash, "%s\x00%s\n", item.label, digest)
 	}
-	info, err := os.Stat(contextDir)
-	if err != nil {
-		return "", fmt.Errorf("build context %s: %w", contextDir, err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("build context %s is not a directory", contextDir)
-	}
-	digest, err := cache.TreeDigestExcluding(contextDir, lockPath)
-	if err != nil {
-		return "", fmt.Errorf("digest build context %s: %w", contextDir, err)
-	}
-	return digest, nil
+	return artifact.Digest("sha256:" + hex.EncodeToString(hash.Sum(nil))), nil
 }
 
 // outputPolicy resolves the default policy saved with a build. An explicit
