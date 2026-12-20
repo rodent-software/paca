@@ -302,6 +302,10 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	if err != nil {
 		return err
 	}
+	localName, err := materializeBuildTarget(ctx, homeDir, store, out, digest, log)
+	if err != nil {
+		return err
+	}
 	if push {
 		pushed, err := options.push(ctx, built, out, saveOptions)
 		if err != nil {
@@ -310,7 +314,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		if pushed != digest {
 			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
 		}
-		fmt.Fprintf(options.outputWriter(), "pushed %s\n", pushed)
+		fmt.Fprintf(options.outputWriter(), "pushed %s (%s)\n", out.String(), pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
 	if err := pacafile.WriteLock(lockPath, pacafile.Lock{
@@ -325,7 +329,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(options.outputWriter(), "built %s\n", digest)
+	reportBuildResult(options.outputWriter(), out, digest, localName)
 	return nil
 }
 

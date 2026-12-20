@@ -49,8 +49,10 @@ step, and saves the result as `paca://local/paca-hello:latest`. It also writes
 
 ### 3. Run the result
 
+`paca build` materializes the local target, so the new image is immediately
+available under its name:
+
 ```sh
-paca image pull paca://local/paca-hello:latest
 paca run paca-hello -- /bin/busybox cat /hello.txt
 ```
 
@@ -72,7 +74,6 @@ and run the result.
 
 ```powershell
 paca build -f Pacafile
-paca image pull paca://local/win-example:latest
 paca run win-example -- cmd.exe /c type C:\Windows\Temp\paca-build\seen.txt
 ```
 
