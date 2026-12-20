@@ -1,6 +1,6 @@
 ---
 title: "sandbox: Paca-native agent kits, starter images and composition"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T17:18:51Z
 labels:
