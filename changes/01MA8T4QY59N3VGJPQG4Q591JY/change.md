@@ -2,7 +2,7 @@
 title: "Pacafile UX: align docs, schema, and static validation"
 state: open
 author: keenan
-base: issue/220-lock-plan
+base: main
 head: afc94640bceb3702ba757124b651cc4f282fcda5
 head_ref: issue/221-docs-schema-validation
 closes:
