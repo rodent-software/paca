@@ -25,7 +25,7 @@ Give Paca the same product-marketing treatment as Vole under the new tagline:
 
 ### Product images
 
-All terminal and diagram content is built from verified Paca CLI output and documented behavior:
+The quickstart and Pacafile build captures are built from real local `paca` runs on Linux KVM; the hero and social card are illustrative compositions built around valid Paca CLI commands (the Pi harness image and policy are examples, not built-in features). Diagrams summarize documented behavior:
 
 - `docs/assets/header.webp`: three-card hero collage covering a Pi coding-agent run in an ephemeral KVM VM with an egress policy, a Pacafile build recipe that embeds the policy, and native macOS and Windows guest sessions.
 - `docs/assets/diagrams/workflow.webp`: Pacafile to pinned artifact to local/Git+LFS store to isolated ephemeral or named VM.
@@ -47,4 +47,4 @@ All terminal and diagram content is built from verified Paca CLI output and docu
 - `python3 scripts/check-links.py` and `git diff --check` passed.
 - All external documentation links used by the README return HTTP 200.
 - Previewed built desktop and mobile docs pages: overview, quickstart, build-image, and 404.
-- Terminal captures were taken from real local `paca` runs on Linux KVM and verified against the documented command flow.
+- The quickstart and Pacafile build captures were taken from real local `paca` runs on Linux KVM and verified against the documented command flow; the Pi harness hero is an illustrative example.
