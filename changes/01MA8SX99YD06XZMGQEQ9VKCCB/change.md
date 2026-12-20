@@ -2,7 +2,7 @@
 title: "Pacafile UX: preflight builds, verify base in --check, and improve init"
 state: open
 author: keenan
-base: issue/216-build-runnable
+base: main
 head: 1554739b27539f1a93b1dd2f509496ef076d4d5d
 head_ref: issue/217-preflight-init
 closes:
