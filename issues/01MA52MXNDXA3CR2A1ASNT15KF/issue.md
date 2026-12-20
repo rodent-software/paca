@@ -1,6 +1,6 @@
 ---
 title: "Tracking: open-source Docker Sandboxes replacement positioning and gaps"
-state: open
+state: closed
 author: keenan
 created: 2026-12-18T17:19:28Z
 labels:
