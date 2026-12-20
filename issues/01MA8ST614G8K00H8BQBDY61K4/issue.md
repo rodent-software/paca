@@ -1,6 +1,6 @@
 ---
 title: "Pacafile UX: add step progress, cache visibility, timing, and failure debugging"
-state: open
+state: closed
 author: keenan
 created: 2026-12-20T04:02:01Z
 ---
