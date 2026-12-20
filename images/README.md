@@ -1,12 +1,14 @@
-# Base images
+# Base and starter images
 
-These are the Linux base images Vole workflows run in. They live on this
-repository's `paca` branch, so Vole lists them under **Images** here:
+These are the Linux base images Vole workflows run in and the prebuilt Pi
+harness images for experiments. They live on this repository's `paca` branch,
+so Vole lists them under **Images** here:
 
 ```
 paca://rodent.software/paca/images/alpine:3.22.8-amd64
 paca://rodent.software/paca/images/debian:bookworm-amd64
 paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64
+paca://rodent.software/paca/images/pi-harness:1.10.0-node24-bookworm-amd64
 ```
 
 The tag is an alias; pin the manifest digest in a workflow.
@@ -19,9 +21,13 @@ The tag is an alias; pin the manifest digest in a workflow.
 | `images/debian:bookworm-arm64` | linux/arm64 | `sha256:b603320fce748ba06040b5844e81bff63b57f03611a1d696413c8d791384d670` | bootstrap import |
 | `images/golang:1.27.4-bookworm-amd64` | linux/amd64 | `sha256:fa0aafc74e89bb9effb1de459f0a1c72636b255a30d3522591643f47154ef52a` | `golang-1.27.4-bookworm-amd64.Pacafile` |
 | `images/golang:1.27.4-bookworm-arm64` | linux/arm64 | `sha256:8e7e81aeef2e4a6c1301bac39dbef8d79b38da9f54d9bfc3fe0d31c28de3f5c6` | `golang-1.27.4-bookworm-arm64.Pacafile` |
+| `images/pi-harness:1.10.0-node24-bookworm-amd64` | linux/amd64 | `sha256:f0d7d6a5d49f38309a8cf2b9011923b217bed7ccf78a0eed4245b5fadf8af392` | `pi-harness-1.10.0-node24-bookworm-amd64.Pacafile` |
+| `images/pi-harness:1.10.0-node24-bookworm-arm64` | linux/arm64 | `sha256:f0e68ad5956339a3c709f3fabc56a7ee75b54aaa08de71f0836fca95f65c436a` | `pi-harness-1.10.0-node24-bookworm-arm64.Pacafile` |
 
 The Go image is the Debian base plus the Go toolchain. Workflow image recipes in
-Vole add the packages their steps need on top of it.
+Vole add the packages their steps need on top of it. The Pi harness images add
+Node.js 24.24.0, npm, Git, and Pi 1.10.0 to Debian bookworm; see
+[Try the Pi coding agent](../docs/pi-harness.md).
 
 ## Bootstrap and Pacafiles
 
@@ -36,18 +42,25 @@ cannot boot an arm64 guest.
 The two Go images are also expressed as Pacafiles here. They are the viewable
 form of the same recipe: download the pinned Go release, verify its checksum,
 install it under `/usr/local`, and link the binaries into `/usr/local/bin`.
-Validate one without starting a VM:
+The Pi harness images use the same pattern: install Git from Debian package
+data, unpack the pinned Node.js tarball, verify its checksum, and install the
+pinned Pi npm package. Validate a matching-architecture recipe without starting
+a VM:
 
 ```sh
 paca build -f images/golang-1.27.4-bookworm-amd64.Pacafile --check
+paca build -f images/pi-harness-1.10.0-node24-bookworm-amd64.Pacafile --check
 ```
 
 `paca build` resolves `from` in the local artifact store. The checked-in
 Pacafiles pin the published Debian digests, so build them on a host that has the
-matching Debian artifact locally, with the Go release reachable over the guest's
-`nat` network. The published amd64 image above was built from its Pacafile; the
-arm64 image was assembled by the bootstrap script because this project's
-publishing host is amd64.
+matching Debian artifact locally, with the Go release or npm registry reachable
+over the guest's `nat` network. The published amd64 Go image was built from its
+Pacafile; the arm64 Go image was assembled by the bootstrap script because this
+project's publishing host is amd64. The published amd64 Pi harness image was
+built from its Pacafile; the arm64 Pi harness image was assembled on the amd64
+host from the arm64 Debian base with the same pinned versions, and its Pacafile
+is the matching recipe for an arm64 host.
 
 ## Rebuild
 
@@ -59,6 +72,14 @@ PACA_REMOTE=ssh://git@rodent.software/paca.git \
 ```
 
 The script prints one `paca://` reference per image with its manifest digest.
+For the Pi harness images, build on a matching host and push the pinned target:
+
+```sh
+PACA_REMOTE=ssh://git@rodent.software/paca.git \
+  paca build -f images/pi-harness-1.10.0-node24-bookworm-amd64.Pacafile \
+  -t paca://rodent.software/paca/images/pi-harness:1.10.0-node24-bookworm-amd64 --push
+```
+
 Update the table above and every workflow pin when a rebuild changes a digest.
 The `paca` branch is metadata and Git LFS pointers; the images themselves are
 Git LFS objects.

@@ -55,6 +55,7 @@ nav:
   - Get started:
       - Install Paca: install.md
       - Run your first VM: quickstart.md
+      - Try the Pi coding agent: pi-harness.md
   - Work with VMs:
       - Run and manage VMs: runs.md
       - Copy and share files: vm-files.md

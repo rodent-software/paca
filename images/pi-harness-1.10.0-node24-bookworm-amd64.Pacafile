@@ -1,0 +1,54 @@
+name: pi-harness-1.10.0-node24-bookworm-amd64
+platform:
+  os: linux
+  arch: amd64
+from: paca://rodent.software/paca/images/debian:bookworm-amd64@sha256:5e6535980b526b89e58e1bcb82207cface551d5b324904989303e8ecffdadf0c
+resources:
+  cpu: 2
+  memory: 2GiB
+build:
+  network: nat
+  timeout: 30m
+  steps:
+    - run: |
+        set -eu
+        export DEBIAN_FRONTEND=noninteractive
+        mkdir -p /tmp/debs
+        cd /tmp/debs
+        apt-get update -qq
+        apt-get download git git-man liberror-perl libgdbm-compat4 libperl5.36 perl perl-modules-5.36
+        # The build guest writes through a user-owned rootfs, so dpkg cannot
+        # chown to root. Extracting the package data without preserving owners
+        # installs the same files for a rootfs image.
+        for deb in *.deb; do
+          dpkg-deb --fsys-tarfile "$deb" | tar --no-same-owner -xf - -C /
+        done
+        rm -rf /tmp/debs /var/lib/apt/lists/*
+        mkdir -p /workspace
+        chmod 1777 /workspace
+        git --version
+    - run: |
+        set -eu
+        cd /tmp
+        version=24.24.0
+        file="node-v${version}-linux-x64.tar.xz"
+        curl -fsSLO "https://nodejs.org/dist/v${version}/$file"
+        curl -fsSLO "https://nodejs.org/dist/v${version}/SHASUMS256.txt"
+        grep "  $file\$" SHASUMS256.txt | sha256sum -c -
+        tar --no-same-owner -C /usr/local --strip-components=1 -xJf "$file"
+        rm -f "$file" SHASUMS256.txt
+        node --version
+        npm --version
+      cache: true
+    - run: |
+        set -eu
+        npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0
+        npm cache clean --force
+        pi --version
+      cache: true
+    - run: |
+        set -eu
+        node --version
+        npm --version
+        pi --version
+        git --version

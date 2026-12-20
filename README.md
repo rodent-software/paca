@@ -97,6 +97,7 @@ performance notes.
 |---|---|
 | Install Paca on Linux, macOS, or Windows | [Installation](https://paca.rodent.software/install/) |
 | Pull an image and run my first command | [Quickstart](https://paca.rodent.software/quickstart/) |
+| Try the Pi coding agent in a prebuilt image | [Pi harness](https://paca.rodent.software/pi-harness/) |
 | Keep a VM, copy files, share directories, or publish a port | [VM guides](https://paca.rodent.software/runs/) |
 | Find, build, and share images | [Image guides](https://paca.rodent.software/images/) |
 | Write a Pacafile | [Pacafile reference](https://paca.rodent.software/pacafile/) |
@@ -109,7 +110,7 @@ performance notes.
 - [Paca artifacts](docs/artifacts.md): the content-addressed image format.
 - [Release process](RELEASING.md): packages, repositories, signatures, and the
   SBOM.
-- [Base image catalog](images/README.md): published Linux image tags and digests.
+- [Image catalog](images/README.md): published Linux base images, Pi harness images, tags, and digests.
 - [Signing inside macOS jobs](docs/signing.md): secret handling and notarization.
 - [runc-compatible surface](docs/runtime-spec.md): the optional OCI runtime
   command mapping, separate from Paca's image format.

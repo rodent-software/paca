@@ -86,7 +86,8 @@ for the platform design, support matrix, non-goals, and performance notes.
 
 [Install Paca](install.md), then [run your first Linux VM](quickstart.md).
 The quickstart is the shortest path through pulling an image, running a
-command, and understanding the image/run lifecycle.
+command, and understanding the image/run lifecycle. To skip image building and
+try a coding agent, pull the [Pi harness image](pi-harness.md).
 
 If you already have a prepared macOS or Windows guest disk, follow
 [Prepare a macOS image](macos-image.md) or [Prepare a Windows image](windows.md).

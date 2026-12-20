@@ -7,10 +7,12 @@ prepared guest disk. Choose an image that matches the guest OS and the
 
 ## Find a base image
 
-Paca publishes Alpine, Debian, and Go base images. The
-[base image catalog](https://rodent.software/paca/blob/main/images/README.md)
+Paca publishes Alpine, Debian, and Go base images, plus a prebuilt Pi harness
+image for coding-agent experiments. The
+[image catalog](https://rodent.software/paca/blob/main/images/README.md)
 lists their tags, architectures, and digests. Follow the [quickstart](quickstart.md)
-to pull Alpine or [configure a remote](share-images.md) for other images.
+to pull Alpine, [configure a remote](share-images.md) for other images, or follow
+[Try the Pi coding agent](pi-harness.md) to run Pi.
 
 Run `paca image list` to see local image names. Run
 `paca image inspect paca-quickstart` to see the platform, source, and any
