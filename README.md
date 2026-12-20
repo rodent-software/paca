@@ -2,7 +2,7 @@
 
 *Fast, ephemeral VMs for sandboxed workflows.*
 
-![A Paca product collage showing a disposable KVM run command with Linux output in front, a named VM session and a Pacafile build recipe behind it](docs/assets/header.webp)
+![A Paca product collage showing a Pi coding agent running in an ephemeral KVM VM in front, a Pacafile build recipe and native macOS and Windows guest sessions behind it](docs/assets/header.webp)
 
 Paca runs Linux, macOS, and Windows workloads in fast, ephemeral virtual
 machines with a container-style CLI. Choose an image, run a command, and get
