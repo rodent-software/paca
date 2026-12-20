@@ -1,6 +1,6 @@
 ---
 title: "Pacafile UX: make build results immediately runnable and report next actions"
-state: open
+state: closed
 author: keenan
 created: 2026-12-20T04:01:51Z
 ---
