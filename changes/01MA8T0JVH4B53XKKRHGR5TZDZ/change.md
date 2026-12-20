@@ -3,7 +3,7 @@ title: "Pacafile UX: resolve paths from the Pacafile directory and focus context
 state: open
 author: keenan
 base: issue/218-step-progress
-head: 804b0997d26ab3519a04858ce00620b0b8c3ab7f
+head: 80aefa7042e481c49e644285128d7b7d3707384e
 head_ref: issue/219-pacafile-paths
 closes:
   - 01MA8STBCZ391N27NYW41HRA7E
