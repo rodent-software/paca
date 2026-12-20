@@ -27,12 +27,12 @@ Give Paca the same product-marketing treatment as Vole under the new tagline:
 
 All terminal and diagram content is built from verified Paca CLI output and documented behavior:
 
-- `docs/assets/header.webp`: three-card hero collage covering an ephemeral KVM run, a named VM session, and a Pacafile build recipe.
+- `docs/assets/header.webp`: three-card hero collage covering a Pi coding-agent run in an ephemeral KVM VM with an egress policy, a Pacafile build recipe that embeds the policy, and native macOS and Windows guest sessions.
 - `docs/assets/diagrams/workflow.webp`: Pacafile to pinned artifact to local/Git+LFS store to isolated ephemeral or named VM.
 - `docs/assets/diagrams/platforms.webp`: Linux KVM, Mac Virtualization.framework, and Windows Hyper-V/HCS guest support with limits.
 - `docs/assets/screenshots/quickstart-run.webp`: real quickstart session with disposable run, named VM, exec, and cleanup.
 - `docs/assets/screenshots/pacafile-build.webp`: real cached `paca build` output with pinned manifest digest.
-- `docs/assets/social-card.png`: 1200×630 Open Graph card matching the Vole social card.
+- `docs/assets/social-card.png`: 1200×630 Open Graph card matching the Vole social card, with the Pi sandbox command and PASS result.
 
 ### Docs and theme
 
