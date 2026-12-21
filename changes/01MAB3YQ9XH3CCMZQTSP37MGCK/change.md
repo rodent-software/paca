@@ -1,11 +1,15 @@
 ---
 title: "docs: audit and correct stale documentation"
-state: open
+state: merged
 author: keenan
 base: main
 head: ec5e7b75eaf674f00e9ed4e63614aaaa6365185f
 head_ref: docs/audit-outdated-docs
 created: 2026-12-21T01:37:44Z
+merged_base: 3a8a0451338b80eebbdfad0049e41139365fae97
+merged_head: ec5e7b75eaf674f00e9ed4e63614aaaa6365185f
+merged_by: keenan
+merged_at: 2026-12-21T01:40:36Z
 ---
 Audit the documentation against the current CLI, runtime, and release setup.
 
