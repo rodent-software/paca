@@ -12,7 +12,6 @@ exclude_docs: |
   /licensing.md
   /signing.md
   /vole-macos.md
-  /runtime-spec.md
   /scope.md
   /tart-parity.md
   /spikes/

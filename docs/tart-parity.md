@@ -47,9 +47,7 @@ Parity is measured on Vole's contract, not on Tart's CLI:
 - the runner's own disk stays bounded.
 
 Tart's flag names, its Linux guests and its CLI surface are not part of the
-contract. Neither is the OCI runtime-spec surface in
-[runtime-spec.md](runtime-spec.md): Vole's seam is `ci/execute.Executor`, so the
-runc verbs are a compatibility extra and are not extended for Vole.
+contract. Vole's seam is `ci/execute.Executor`, not a runc-compatible surface.
 
 ## Where it stands
 
@@ -66,7 +64,7 @@ runc verbs are a compatibility extra and are not extended for Vole.
 | Artifacts from the host checkout after steps | yes, via the workspace share | copy-out, so the share can go |
 | Secrets in a step | yes, sourced by Vole in the guest | keep |
 | `network: none` really has no network | yes: no network device | keep |
-| `image:` as a Paca reference in `Prepare` | local Paca references work; Paca CLI remote pull works, but Vole's `Prepare` still needs wiring | resolve from the Git + LFS store |
+| `image:` as a Paca reference in `Prepare` | yes: workflows resolve `paca://` references from the Git + LFS store or local prepared image names | keep |
 | `image-file:` for a VM job | yes: `from`/`env`/`run` builds a VM snapshot | keep |
 | Memory and CPU as an advertised bound | yes: VM settings, validated against the host, `Limits` true | keep |
 | Keychain and signing identities | partial: temporary-keychain helper and secret contract; no real identity on this host | finish with a Developer ID and notarization evidence (#74) |
@@ -81,8 +79,8 @@ the remaining gap is live Apple silicon benchmark evidence and real signing
 
 Paca no longer reads or writes Tart media types or OCI manifests. Existing
 `tahoe-base` and `tahoe-xcode` images must be imported as Paca artifacts or
-rebuilt from an IPSW/local disk. #63 tracks the base-image path and the removal
-of the OCI image pipeline.
+rebuilt from a distribution rootfs or local disk; see
+[Build base images](build-base-images.md).
 
 ## How it is measured
 

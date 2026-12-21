@@ -127,7 +127,7 @@ Usage:
   paca image push <image> [--to <reference>] [--prefix <prefix>] [--home <path>]
   paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
-  paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>] [--vtpm]
+  paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>] [--nvram <file>] [--vtpm]
   paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--keep] [--locked] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]... [--secret-file <path|->]...
   paca build --schema
   paca build -f Pacafile --pin [--home <path>]
@@ -135,7 +135,7 @@ Usage:
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca assets install-linux [--home <path>] [--force] [--repo <url>]
-  paca run <image> [--name <name>] [--kernel <path>] [--initramfs <path>]
+  paca run <image> [--name <name>] [--agent <path>] [--kernel <path>] [--initramfs <path>]
              [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--policy <preset|file>]... [--no-image-policy] [--user <user>] [--snapshot <name>]
              [--cwd <path>] [--env K=V]... [--publish <host>:<guest>]... [--vtpm]
@@ -143,9 +143,9 @@ Usage:
              [--secret-file <path|->]...
              [--share <host>[:<tag>][:<guest-path>][:ro]]...
              [--boot-timeout <seconds>]
-             [--timeout <seconds>] [--keep]
+             [--timeout <seconds>] [--keep] [--timing]
              [-- <command>]
-  paca create <image> [--name <name>] [--network none|nat|bridge] [--policy <preset|file>]... [--no-image-policy] [--rootfs memory|disk|copy] [--memory <MiB>]
+  paca create <image> [--name <name>] [--network none|nat] [--policy <preset|file>]... [--no-image-policy] [--rootfs memory|disk|copy] [--memory <MiB>]
               [--cpu <n>] [--boot-timeout <seconds>] [--publish <host>:<guest>]... [--snapshot <name>] [--vtpm]
               [--secret <id>=<source>[,target=<guest-path>]]...
               [--secret-file <path|->]...
@@ -156,7 +156,7 @@ Usage:
   paca secret set <name> | paca secret ls | paca secret rm <name>
   paca exec <run> [--cwd <path>] [--user <user>] [--env K=V]... [--stdin] -- <command>
   paca cp <host-path> <run>:<guest-path>   (or the reverse)
-  paca stop <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc
+  paca stop [--force] <run> | paca rm [--force] <run> | paca ps [--format json] | paca gc
   paca network log <run>
   paca capabilities [--json]
 

@@ -158,9 +158,11 @@ copying out of images if it matters to you.
 
 ## Registry and remote credentials
 
-Paca image pull/push and Git LFS HTTP remotes use host-side credentials and
-redaction directly on the host. They do not need a guest secret mount; supply a
-token through the host store or the existing remote credential options.
+Paca image pull/push and Git LFS remotes use host-side credentials and redaction
+directly on the host. They do not read from the guest secret store: for HTTP
+remotes supply `PACA_LFS_TOKEN` or a host token such as `GITHUB_TOKEN` or
+`GITLAB_TOKEN`, URL credentials, or a configured Git credential helper; SSH
+remotes use the host's SSH configuration. See [Share images](share-images.md).
 
 ## Scope and limitations
 

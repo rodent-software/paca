@@ -12,8 +12,9 @@ VMs through the Host Compute System (HCS) API and reaches the guest over
 HvSocket. HCS is the local VM API behind WSL, Windows Sandbox and containers, so
 the spike exercises the product path instead of a throwaway PowerShell one.
 
-This spike proves the HCS + HvSocket transport gate. It does not implement the
-Paca Windows driver; that remains issue #70.
+This spike proves the HCS + HvSocket transport gate. It predates the product
+driver; the spike sections below are historical, and the
+[Product runtime](#product-runtime) section records what replaced them.
 
 ## Prerequisites
 
@@ -494,17 +495,21 @@ The HCS/HvSocket spike has been replaced by the product path under
   VHDX, reparents a temporary copy of the run differencing disk, and flattens it
   with `Set-VHD`/`Merge-VHD`; the sealed base image is not modified.
 - `paca build` runs Windows Pacafiles through the agent, commits the disk and
-  saves a bootable Paca VHDX artifact with `Pacafile.lock` provenance. Secrets
-  are copied in for one step and removed; declared caches are copied in/out of
-  the guest around steps. Unsupported features fail before boot.
+  saves a bootable Paca VHDX artifact with `Pacafile.lock` provenance. Build
+  secrets are mounted read-only as VSMB shares and linked at their targets;
+  values stay on the host, and steps that use secrets or declared caches are not
+  cached. Declared caches are copied in/out of the guest around steps.
+  Unsupported features fail before boot.
 - `--publish <host>:<guest>` forwards host loopback connections through the
   agent to guest loopback, with or without a guest network adapter.
-- `--network nat` creates a shared HCN `paca-nat` network and per-run static
-  endpoint through `computenetwork.dll` (HCN works from the Medium-IL
-  `Hyper-V Administrators` token even though `Get-HnsNetwork` is denied),
-  configures the guest NIC through the agent, stores the address for
-  `paca ip`, and cleans endpoints/network on stop/rm/gc. Internet HTTP/HTTPS,
-  DNS and a firewall-allowed host service were verified from a guest.
+- `--network nat` for Windows guests creates a shared HCN `paca-nat` network
+  and per-run static endpoint through `computenetwork.dll` (HCN works from the
+  Medium-IL `Hyper-V Administrators` token even though `Get-HnsNetwork` is
+  denied), configures the guest NIC through the agent, stores the address for
+  `paca ip`, and cleans endpoints/network on stop/rm/gc. Linux guests on HCS
+  use HCN NAT normally and the `paca-net` netstack gateway when `--policy` is
+  set. Internet HTTP/HTTPS, DNS and a firewall-allowed host service were
+  verified from a guest.
 - `--share <host>[:<tag>][:<guest-path>][:ro]` on `paca run`/`paca create`
   exports local host directories through HCS `Devices.VirtualSmb`; a helper
   sent over HvSocket initializes the guest's VSMB redirector and maps each

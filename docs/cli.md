@@ -18,7 +18,7 @@ is `~/.paca` on Linux and macOS, and `%ProgramData%\Paca` on Windows when
 
 | Command | Purpose |
 | --- | --- |
-| `paca run <image> [options] -- <command>` | Run one command in a Linux or Windows guest. Paca returns the guest command's exit status and removes the run unless you pass `--keep`. |
+| `paca run <image> [options] -- <command>` | Run one command in a Linux, macOS, or Windows guest on a supported host. Paca returns the guest command's exit status and removes the run unless you pass `--keep`. |
 | `paca create <image> [options]` | Start a named VM for subsequent commands. Set the name with `--name <run>`. |
 | `paca exec <run> [options] -- <command>` | Run a command in an existing VM. |
 | `paca cp <source> <destination>` | Copy files or directories. Write the guest side as `<run>:<guest-path>`. |
@@ -28,7 +28,7 @@ is `~/.paca` on Linux and macOS, and `%ProgramData%\Paca` on Windows when
 | `paca secret set <name>` | Read a secret from stdin or a prompt and store it in the host secret store. |
 | `paca secret ls` | List secret names in the host store. |
 | `paca secret rm <name>` | Delete a secret from the host store. |
-| `paca stop <run>` | Stop a VM and retain its run data. |
+| `paca stop [--force] <run>` | Stop a VM and retain its run data. `--force` kills a wedged VM host. |
 | `paca rm [--force] <run>` | Stop a VM and remove its run data. |
 | `paca gc [--dry-run]` | Reclaim stale run data. Use `--dry-run` to preview cleanup. |
 
@@ -50,9 +50,9 @@ Availability depends on the host and guest. See
 | `--no-image-policy` | `run`, `create` | Disable the default policy embedded in the image by its Pacafile. |
 | `--secret <id>=<source>[,target=<guest-path>]` | `run`, `create` | Mount a host secret read-only in the VM. Repeat for multiple secrets. Prefer `--secret-file` to keep source specifications out of process arguments. See [Secrets](secrets.md). |
 | `--secret-file <path\|->` | `run`, `create` | Read `id=source[,target=<guest-path>]` declarations from a file or standard input (`-`). Blank lines and `#` comments are ignored. |
-| `--share <host>[:<tag>][:<guest-path>][:ro]` | `create`, Windows guest `run` | Mount a host directory in the VM. See [Copy and share files](vm-files.md). |
+| `--share <host>[:<tag>][:<guest-path>][:ro]` | `create`; `run` for macOS and Windows guests | Mount a host directory in the VM. Linux one-shot runs do not accept shares. See [Copy and share files](vm-files.md). |
 | `--kernel <path>`, `--initramfs <path>` | `run`, `create` | Override the installed Linux guest boot assets. |
-| `--rootfs <mode>` | `run`, `create` | Choose how Paca stores writes to a Linux root filesystem. Values include `memory`, `disk`, and `copy`, depending on the host. |
+| `--rootfs <mode>` | `run`, `create` (Linux guests) | Choose how Paca stores writes to a Linux root filesystem. Values include `memory`, `disk`, and `copy`, depending on the host. |
 | `--agent <path>` | `run`, `create` | Provide a guest agent override where supported. |
 | `--keep`, `--timing` | `run` | Retain run data or report timing, respectively. |
 | `--snapshot <name>` | `run`, `create` | Restore a saved macOS VZ or Windows HCS snapshot by name. Restores require `--network none` and reject shares, secrets, and policies; macOS restores also reject publishing ports. |
@@ -80,7 +80,7 @@ digest. See [Find and manage images](images.md) and [Share images](share-images.
 | --- | --- |
 | `paca image list` | List local runnable images. |
 | `paca image inspect <image> [--json]` | Show an image's configuration and source information. |
-| `paca image import <name> <source-option>` | Create a local image using one of `--rootfs <dir>`, `--rootfs-tar <file>`, or `--disk <file>`. Set the guest platform with `--os` and `--arch`. Pass `--nvram <file>` with a macOS disk. |
+| `paca image import <name> <source-option>` | Create a local image using one of `--rootfs <dir>`, `--rootfs-tar <file>`, or `--disk <file>`. Set the guest platform with `--os` and `--arch`. Pass `--nvram <file>` with a macOS disk, or `--vtpm` to enable vTPM by default for a Windows guest. |
 | `paca image prepare <image>` | Prepare the image's guest agent. The steps differ for [macOS](macos-image.md) and [Windows](windows.md). |
 | `paca image commit <run> <image> [--force]` | Save a VM's changes as a new local image on supported platforms. |
 | `paca image store` | Print the local artifact store path. |

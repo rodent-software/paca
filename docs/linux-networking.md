@@ -19,9 +19,10 @@ use the network initramfs installed with the
 host's NAT networking. Use `paca ip <run>` to look up the address of a
 named VM with NAT enabled.
 
-On KVM and macOS, the guest uses `192.168.127.2`, the gateway and DNS server
-use `192.168.127.1`, and `192.168.127.254` reaches host loopback. Each VM
-has its own network stack.
+Linux guests on KVM and macOS VZ use `192.168.127.2`, the gateway and DNS server
+use `192.168.127.1`, and `192.168.127.254` reaches host loopback. Each VM has
+its own network stack. A macOS guest's default non-policy VZ NAT uses a
+`192.168.64.0/24` network instead; use `paca ip <run>` to read its address.
 
 ## Reach a guest service from the host
 

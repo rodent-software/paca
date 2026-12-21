@@ -112,8 +112,6 @@ performance notes.
   SBOM.
 - [Image catalog](images/README.md): published Linux base images, Pi harness images, tags, and digests.
 - [Signing inside macOS jobs](docs/signing.md): secret handling and notarization.
-- [runc-compatible surface](docs/runtime-spec.md): the optional OCI runtime
-  command mapping, separate from Paca's image format.
 
 The artifact and Pacafile layers are also importable as Go packages:
 `rodent.software/paca/artifact`, `rodent.software/paca/artifact/gitlfs`,

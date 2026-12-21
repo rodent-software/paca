@@ -9,7 +9,8 @@ or save the changes as a new image.
 Use `paca run <image> -- <command>` when the command defines the workload.
 Paca starts the VM, streams the guest output, returns the command's exit
 status, and removes the run. See the [quickstart](quickstart.md) for a
-working Linux example. To run a macOS guest, use a named VM.
+working Linux example. On a supported host, `paca run` works for prepared
+macOS and Windows guests too.
 
 ## Keep a VM for several commands
 

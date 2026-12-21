@@ -149,7 +149,11 @@ The NAT path was verified end-to-end with the net initramfs: the guest
 agent in 382.7 ms (single sample, including listener setup). Scratch writes
 were also verified inside the overlay (`echo hi > /scratch-test; sync`).
 
-## Production integration on x86_64
+## Production integration on x86_64 (initial virtiofsd integration)
+
+> Historical: this section records the first integration before the in-process
+> virtio-9p migration at the end of this document. The current backend has no
+> `virtiofsd` process.
 
 `internal/hypervisor/kvm` on `linux/amd64` now implements the backend contract
 directly and is selected by `runtime.newLinuxMachine`; the runtime no longer

@@ -323,7 +323,12 @@ buffered output because `Wait` closes the pipe read end when the child exits.
 All three adapters now use `io.Pipe` writers so `Wait` drains the copy
 goroutine before the writers close.
 
-## S1 product path
+## S1 product path (historical)
+
+> Historical: this section describes the pre-Paca-artifact, Cloud
+> Hypervisor-backed S1 path. The current product uses Paca artifacts, the
+> in-process direct KVM VMM and virtio-9p; see
+> [direct-kvm.md](direct-kvm.md) and [scope.md](../scope.md).
 
 `paca run` now uses the KVM backend end to end:
 

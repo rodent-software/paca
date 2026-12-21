@@ -110,11 +110,16 @@ export PACA_REMOTE=ssh://git@forge.example.com/paca/acme.git
 paca image push paca-quickstart --to paca://forge.example.com/paca/acme/images/alpine:latest
 ```
 
-`paca image push` writes to the configured remote when `--to` is omitted,
-`paca build --push` publishes its `-t` target, and `paca image pull` uses the
-local store for `paca://local/` references and the configured remote for other
-logical references. `paca image pull` with `--prefix` overrides the prefix
-derived from `PACA_REMOTE`.
+`paca image push` with no `--to` writes to the configured remote when exactly
+one remote is configured, `paca build --push` publishes its `-t` target, and
+`paca image pull` uses the local store for `paca://local/` references and the
+configured remote for other logical references. `paca image pull` with
+`--prefix` overrides the prefix derived from `PACA_REMOTE`.
+
+Paca verifies SSH host keys strictly by default. Set `PACA_KNOWN_HOSTS` to
+choose a known-hosts file, `PACA_SSH_COMMAND` (or `GIT_SSH_COMMAND`) to override
+the `ssh` command, and `PACA_INSECURE_HOST_KEY=1` only for throwaway test
+instances.
 
 ## Configure several repositories
 

@@ -159,7 +159,7 @@ scripts, notices, and a fixed-timestamp sorted manifest so the archive rebuilds
 byte for byte. Branch `verify` runs the same packaging step and the packager
 unit tests. There is no MSI or package repository for Windows yet; live HCS
 smoke validation is run on a Windows 11 host, as recorded in
-[docs/windows.md](docs/windows.md#measurements-on-the-test-host).
+[the Windows boot spike](docs/spikes/windows-boot.md).
 
 The SBOM lists linked Go modules, their versions and `go.sum` hashes, the Go
 toolchain, and detected license evidence. One SBOM covers both architectures and

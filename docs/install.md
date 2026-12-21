@@ -7,7 +7,7 @@ guests, also [install the Linux guest assets](#linux-guest-assets).
 | --- | --- | --- |
 | Linux | Package repository installer | Access to `/dev/kvm` |
 | macOS | User-level installer script | Apple silicon for macOS guests; Intel or Apple silicon for Linux guests |
-| Windows | PowerShell installer | Windows 11 Pro or Enterprise, Hyper-V, and membership in `Hyper-V Administrators` |
+| Windows | PowerShell installer | Windows 11 Pro, Enterprise, or Server, Hyper-V, and membership in `Hyper-V Administrators` |
 
 ## Install on Linux
 
@@ -43,8 +43,8 @@ through Homebrew.
 
 ## Install on Windows
 
-Use Windows 11 Pro or Enterprise on x86-64 with Hyper-V enabled. Your user
-needs to be in the `Hyper-V Administrators` group to start guests.
+Use Windows 11 Pro, Enterprise, or Server on x86-64 with Hyper-V enabled. Your
+user needs to be in the `Hyper-V Administrators` group to start guests.
 
 ```powershell
 powershell -c "irm https://rodent.software/paca/channels/stable/install.ps1 | iex"

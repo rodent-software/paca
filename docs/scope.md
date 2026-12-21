@@ -141,9 +141,9 @@ a KVM host are dropped. QEMU had the widest coverage; Cloud Hypervisor was the
 closest microVM-sized engine that still covers the required guests and
 virtio-fs, and it won on boot cost. The spike chose Cloud Hypervisor and kept
 QEMU as the compatibility fallback; both were later removed from the product,
-QEMU with the dropped Windows-on-Linux cell. The licensing audit is in
-[licensing.md](licensing.md): CH is Apache-2.0 AND BSD-3-Clause, with an
-MPL-2.0 `epoll` dependency that needs a source-availability notice.
+QEMU with the dropped Windows-on-Linux cell. The historical licensing audit is
+in [licensing.md](licensing.md): CH is Apache-2.0 AND BSD-3-Clause, with an
+MPL-2.0 `epoll` dependency that applied only while CH was shipped.
 
 ## Two guest models
 
@@ -199,7 +199,7 @@ platform or architecture mismatches are refused before boot.
 
 - `internal/hypervisor` gets host backends `kvm`, `vz` and `hcs`. The existing
   `Machine` contract stays the same: boot, connect, state, stop, close.
-- `internal/guest/os` gets `linux`, `darwin` and `windows` process adapters.
+- `internal/agent` has `linux`, `darwin` and `windows` process adapters.
   `exec`, copy, users and signals stay in the agent, not the hypervisor.
 - Guest transports are native to the host: virtio-vsock on KVM and VZ, HvSocket
   on HCS (Linux guests use the in-tree `hv_sock` driver). No SSH or DHCP on the
@@ -219,8 +219,8 @@ platform or architecture mismatches are refused before boot.
   first customer, but it must use Paca-native base images; [tart-parity.md](tart-parity.md)
   records the historical target only.
 - **The OCI image contract is removed.** Paca artifacts are the image contract.
-  The runc-compatible verbs remain a macOS compatibility extra and are not the
-  microVM product surface.
+  The earlier runc-compatible verb mapping was retired with the Swift runtime
+  and is not part of the current CLI.
 - **Performance measurement** is recorded with each spike today; the Go
   benchmark harness is a later milestone.
 

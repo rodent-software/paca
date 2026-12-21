@@ -69,7 +69,10 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
 - not restrict recipients' MPL rights in Paca's EULA; and
 - publish any modifications Paca makes to those crates.
 
-## What a CH release bundle needs
+## What a historical CH release bundle needed
+
+These requirements apply only if Cloud Hypervisor is ever reintroduced; no CH
+bundle is part of a current release.
 
 - `LICENSES/Apache-2.0.txt` and `LICENSES/BSD-3-Clause.txt` from CH.
 - A generated `THIRD-PARTY-NOTICES` covering the production graph, including
@@ -102,20 +105,17 @@ open-sourced, but a release that contains `epoll`/`fdt` must:
 - **Historical spike initramfs:** the removed S0 harness used a static
   busybox (GPL-2.0). The product initramfs (`scripts/build-linux-initramfs.sh`)
   contains `paca-init`, the agent and, in the network variant, `paca-net`;
-  neither contains busybox. OCI rootfs images are pulled by the user and are
-  not Paca's distribution.
+  neither contains busybox. User-supplied base rootfs images are not Paca's
+  distribution.
 - **QEMU:** removed from the product; do not reintroduce a QEMU invocation or
   bundle without the corresponding GPL-2.0 distribution obligations.
 - **Paca itself:** source code is licensed under Apache-2.0; see `LICENSE` and
-  `NOTICE`. CH's permissive licenses remain compatible with that choice.
+  `NOTICE`.
 
 ## Release checklist
 
-- [ ] Pin the CH version and verify the release checksum.
-- [ ] Generate notices from the production `cargo tree`, not from every
-      vendored crate.
-- [ ] Include the Apache-2.0, BSD-3-Clause, and MPL-2.0 texts.
-- [ ] Publish MPL source availability for `epoll` (and `fdt` on aarch64).
+- [ ] Do not ship or invoke Cloud Hypervisor, `virtiofsd`, or QEMU; the Linux
+      backends use the in-process direct KVM VMM and virtio-9p server.
 - [ ] Do not reintroduce QEMU unless GPL-2.0 distribution compliance is in place.
 - [ ] Review the guest kernel/initramfs distribution separately.
 - [ ] Generate Go module notices for the host binary, including

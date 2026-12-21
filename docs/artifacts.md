@@ -140,6 +140,8 @@ Blob annotations currently used:
 
 Cache snapshot manifests additionally use:
 
+- `org.paca.cache.kind` (`rootfs-full` for Linux HCS streamed snapshots)
+- `org.paca.cache.snapshot` (`true` for directory snapshots)
 - `org.paca.snapshot.kind`
 - `org.paca.snapshot.parent`
 - `org.paca.snapshot.snar`

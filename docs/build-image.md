@@ -86,10 +86,10 @@ for build options and the rules for caching individual steps.
 Save a [prepared macOS image](macos-image.md) with
 `paca image save tahoe-base --to paca://local/tahoe-base:latest`. Use that
 reference as `from` and set `platform.os: macos` and
-`platform.arch: arm64`. Build and pull the result as in the Linux example,
-then use [a named VM](runs.md#keep-a-vm-for-several-commands) to run a command
-in it. See the [Pacafile reference](pacafile.md) for copy steps, secrets,
-and caches.
+`platform.arch: arm64`. Build the result as in the Linux example; the local
+target is materialized, so it is immediately runnable with `paca run` or from
+[a named VM](runs.md#keep-a-vm-for-several-commands). See the
+[Pacafile reference](pacafile.md) for copy steps, secrets, and caches.
 
 When the image is ready for another host or for CI,
 [share it through a remote store](share-images.md).

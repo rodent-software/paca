@@ -139,7 +139,7 @@ paca run paca-quickstart --network nat \
 ```
 
 The effective policy is written to `network-policy.json` in the run directory
-with a SHA-256 digest. A named run's daemon reloads that snapshot, so later
+with a SHA-256 digest. A named run loads that snapshot when it starts, so later
 edits to the source files do not change a running run.
 
 ## Image default policies
@@ -175,10 +175,10 @@ with no extra flags. Use `--policy` to add site-specific rules and
 
 ## Host loopback, publish, and shares
 
-Non-policy `--network nat` runs on KVM and macOS VZ expose the virtual address
-`192.168.127.254` as host loopback (`127.0.0.1`). Policy runs do not provide
-that host-loopback forward: the L3/L4 policy gateway only forwards destinations
-matched directly by policy rules, and guest access to host loopback is not an
+Non-policy `--network nat` runs of Linux guests on KVM and macOS VZ expose the
+virtual address `192.168.127.254` as host loopback (`127.0.0.1`). Policy runs do
+not provide that host-loopback forward: the L3/L4 policy gateway only forwards
+destinations matched directly by policy rules, and guest access to host loopback is not an
 L3/L4 policy feature. Policy runs on Windows HCS cells likewise do not forward
 host loopback. The internal gateway and DNS resolver remain reachable for boot
 and policy enforcement; they are not arbitrary host services.
@@ -202,9 +202,9 @@ For a named run, read it with:
 paca network log job-1
 ```
 
-A one-shot `paca run` prints the path of its preserved log under
-`$PACA_HOME/audit/network/` when the run finishes. Use `--keep` if you want the
-copy in the run directory as well.
+A one-shot `paca run` preserves its policy log under
+`$PACA_HOME/audit/network/` and prints the path when it removes the run. Pass
+`--keep` to retain the run directory instead; the log remains in it.
 
 Useful fields:
 

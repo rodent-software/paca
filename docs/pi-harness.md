@@ -99,6 +99,7 @@ use `paca network log pi-vm` to inspect blocked connections.
 
 The recipes and pinned digests are in
 [`images/`](https://rodent.software/paca/blob/main/images/README.md). Build a
-matching-architecture recipe with `paca build -f <Pacafile> --push`; the
-Pacafiles require the published Debian base in the local artifact store and
-network access for the Node.js and npm downloads.
+matching-architecture recipe with a remote target, for example
+`paca build -f images/pi-harness-1.10.0-node24-bookworm-amd64.Pacafile -t paca://rodent.software/paca/images/pi-harness:1.10.0-node24-bookworm-amd64 --push`;
+`--push` needs a remote `-t`. The Pacafiles require the published Debian base in
+the local artifact store and network access for the Node.js and npm downloads.

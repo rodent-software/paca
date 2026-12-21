@@ -8,8 +8,9 @@ with an existing macOS guest disk and its NVRAM file.
 
 The guest needs Remote Login enabled and an
 administrator account named `admin`. Set `PACA_GUEST_PASSWORD` to the
-guest account's password before running `paca image prepare`. Paca boots
-the imported image and installs its agent in the guest.
+guest account's password, or pass `--password <password>`, before running
+`paca image prepare`. Paca boots the imported image and installs its agent in
+the guest.
 
 ```sh
 paca image import tahoe-base --os macos --arch arm64 --disk disk.img --nvram nvram.bin

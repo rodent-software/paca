@@ -82,8 +82,8 @@ takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
   architecture. Guest boot mode is derived from the OS, so there is no `boot`
   field. Set `platform` to fail early on the wrong host; on Windows, a Linux
   build must set `platform: {os: linux, arch: amd64}` explicitly because the
-  host default is Windows. `darwin`, `mac`, `osx`, `x86_64`, `x86-64`, `x64`,
-  `aarch64` and `arm64v8` are accepted and canonicalized. The JSON Schema
+  host default is Windows. `darwin`, `mac`, `osx`, `win`, `x86_64`, `x86-64`,
+  `x64`, `aarch64` and `arm64v8` are accepted and canonicalized. The JSON Schema
   printed by `paca build --schema` includes these aliases.
 - `run` uses the step `shell`, then `build.shell`, then `/bin/sh -ec`.
 - `copy` copies from the build context into the guest. `mode` is octal and

@@ -35,9 +35,10 @@ disk.
 
 [Build with a Pacafile](build-image.md) to record the steps that turn a base
 into a new image. To save changes made in a named VM, use
-`paca image commit <run> <image>`. Commit a Linux guest while it is running
-on KVM or Hyper-V. For Linux guests on macOS, build the changes
-into an image with a Pacafile. You can then
+`paca image commit <run> <image>`. This works for macOS and Windows disk
+guests on their hosts, and for Linux guests while they are running on KVM or
+Hyper-V. Linux guests on macOS cannot be committed; build the changes into an
+image with a Pacafile instead. You can then
 [store and share the result](share-images.md).
 
 ## Reclaim local space
