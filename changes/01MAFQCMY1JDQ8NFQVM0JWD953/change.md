@@ -3,7 +3,7 @@ title: "Publish prebuilt Linux guest assets and install them via the CLI"
 state: open
 author: keenan
 base: main
-head: 9558d9e3e3bada0e29e6d61e391dbe820e62ab3f
+head: 6e4fe627c470df75e264b763218398622670cf58
 head_ref: runner-guest-assets
 closes:
   - 01MAFQ3S3DFAB192K0XB1HGAVK
