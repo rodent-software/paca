@@ -1,6 +1,7 @@
 package run
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,5 +131,66 @@ func TestValidName(t *testing.T) {
 		if ValidName(name) {
 			t.Errorf("ValidName(%q) = true", name)
 		}
+	}
+}
+
+// TestSaveAtIsAtomic guards the create path where the parent rewrites run.json
+// with the VM host PID while the host daemon is loading it. A reader must never
+// observe a truncated or missing state file.
+func TestSaveAtIsAtomic(t *testing.T) {
+	dir := t.TempDir()
+	state := NewState("job", "image", "/image", dir, 8080)
+	payload := strings.Repeat("x", 2<<20)
+	state.Annotations = map[string]string{"payload": payload}
+	if err := state.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	errs := make(chan error, 4)
+	done := make(chan struct{}, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				got, err := Load(dir)
+				if err != nil {
+					select {
+					case errs <- err:
+					default:
+					}
+					return
+				}
+				if got.Name != "job" || got.Annotations["payload"] != payload {
+					select {
+					case errs <- fmt.Errorf("read partial state: name=%q payload=%d", got.Name, len(got.Annotations["payload"])):
+					default:
+					}
+					return
+				}
+			}
+		}()
+	}
+	for i := 0; i < 30; i++ {
+		state.PID = int32(i + 1)
+		err := state.Save()
+		if err != nil {
+			close(stop)
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	for i := 0; i < 4; i++ {
+		<-done
+	}
+	select {
+	case err := <-errs:
+		t.Fatalf("concurrent Load failed during Save: %v", err)
+	default:
 	}
 }
