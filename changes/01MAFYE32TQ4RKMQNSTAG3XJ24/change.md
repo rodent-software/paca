@@ -1,11 +1,15 @@
 ---
 title: "run: write run.json atomically"
-state: open
+state: merged
 author: keenan
 base: main
 head: 45f98e6fa376b88bbfe49cdd1a509430431f68db
 head_ref: fix/run-state-atomic-write
 created: 2026-12-22T22:37:29Z
+merged_base: e0760d429d9aab57b36085524752c8d975aeca37
+merged_head: d544fdeb23ce2bb7602ac4d5b205f4ccac27f92d
+merged_by: keenan
+merged_at: 2026-12-22T22:38:04Z
 ---
 Fixes the Windows runner failure where `paca create` fails with `VM host exited during boot` and `paca: decode ...\\run.json: unexpected end of JSON input`.
 
