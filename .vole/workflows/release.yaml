@@ -107,6 +107,7 @@ jobs:
       - name: package repositories
         run: |
           set -eu
+          ln -sf /proc/self/fd /dev/fd
           VERSION="$(git describe --tags --exact-match 2>/dev/null || true)"
           VERSION="${VERSION#v}"
           if [ -z "$VERSION" ]; then

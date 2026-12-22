@@ -49,7 +49,7 @@ step installs the pinned Go toolchain into that guest.
 Reproduce the Linux half from a tagged checkout:
 
 ```sh
-git switch --detach v0.1.0
+git switch --detach v0.2.0
 vole workflow run release -j release
 ```
 
@@ -67,7 +67,7 @@ the binaries and packages:
 ```sh
 epoch="$(git log -1 --format=%ct)"
 python3 scripts/sign-release.py packages --dist dist --epoch "$epoch"
-python3 scripts/build-package-repos.py --dist dist --version 0.1.0 --epoch "$epoch"
+python3 scripts/build-package-repos.py --dist dist --version 0.2.0 --epoch "$epoch"
 python3 scripts/sign-release.py repositories --dist dist --epoch "$epoch"
 ( cd dist && find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.asc \
     -printf '%P\0' | sort -z | xargs -0 sha256sum > SHA256SUMS )
@@ -210,7 +210,7 @@ that keeps working across upgrades. Paca follows the `stable` channel. After the
 release workflow finishes, move it to the new tag:
 
 ```sh
-vole release channel set stable v0.1.0 -m "Recommended for production"
+vole release channel set stable v0.2.0 -m "Recommended for production"
 ```
 
 While the channel names a release, that release cannot be edited. Pointing the
@@ -233,16 +233,13 @@ Dnf verifies `repomd.xml.asc` and, with `gpgcheck=1`, each RPM. Pacman verifies
 
 The tap at [`rodent-software/homebrew-vole`](https://github.com/rodent-software/homebrew-vole)
 is installed with `brew tap rodent-software/vole`. It contains `Formula/paca.rb`, which installs
-the Darwin release binary from `https://rodent.software/paca` and verifies it
-against a pinned SHA-256 checksum. The formula currently ships only the Apple
-silicon binary (`paca-darwin-arm64`) because the `v0.1.0-rc1` release does not
-publish an Intel artifact.
+the Darwin release binary for Apple silicon or Intel from
+`https://rodent.software/paca` and verifies it against a pinned SHA-256 checksum.
 
 To bump the formula for a new release, run `scripts/autobump.sh paca` (or pass
 the tag) in the tap repository, review the diff, and commit it. The script
 verifies every asset it names against `SHA256SUMS` or `SHA256SUMS.darwin` and
-refuses to write a checksum that does not match. Add an Intel `on_intel` block
-and remove the `arch: :arm64` dependency when `paca-darwin-amd64` is published.
+refuses to write a checksum that does not match.
 
 ## Package verification
 
@@ -256,7 +253,7 @@ To exercise the release path without publishing anything, run the Linux job
 against a tagged checkout:
 
 ```sh
-git switch --detach v0.1.0
+git switch --detach v0.2.0
 vole workflow run release -j release
 ```
 

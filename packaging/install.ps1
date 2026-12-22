@@ -46,7 +46,7 @@ Install Paca for Windows.
 Usage: powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 [options]
 
 Options:
-  -Version <tag>       install a pinned release, for example v0.1.0
+  -Version <tag>       install a pinned release, for example v0.2.0
   -Channel <name>      follow this release channel (default: stable)
   -BaseUrl <url>       release base URL (default: https://rodent.software/paca)
   -InstallDir <dir>    install directory (default: %LOCALAPPDATA%\Paca\bin)

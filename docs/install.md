@@ -6,7 +6,7 @@ guests, also [install the Linux guest assets](#linux-guest-assets).
 | Host | Installation method | VM requirement |
 | --- | --- | --- |
 | Linux | Package repository installer | Access to `/dev/kvm` |
-| macOS | [Homebrew](#install-with-homebrew) on Apple silicon, or the [user-level installer script](#install-with-the-installer-script) | Apple silicon for macOS guests; Intel or Apple silicon for Linux guests |
+| macOS | [Homebrew](#install-with-homebrew) or the [user-level installer script](#install-with-the-installer-script) | Apple silicon for macOS guests; Intel or Apple silicon for Linux guests |
 | Windows | PowerShell installer | Windows 11 Pro, Enterprise, or Server, Hyper-V, and membership in `Hyper-V Administrators` |
 
 ## Install on Linux
@@ -31,7 +31,7 @@ virtualization and KVM are available and that your user can open the device.
 
 ### Install with Homebrew
 
-On Apple silicon, add the tap at
+On Apple silicon or an Intel Mac, add the tap at
 [`rodent-software/homebrew-vole`](https://github.com/rodent-software/homebrew-vole)
 and install Paca:
 
@@ -167,7 +167,7 @@ second job, so they have their own `SHA256SUMS.darwin` instead; it is not
 covered by `SHA256SUMS`.
 
 ```sh
-base=https://rodent.software/paca/releases/v0.1.0/artifacts
+base=https://rodent.software/paca/releases/v0.2.0/artifacts
 curl -fsSLO "$base/SHA256SUMS"
 curl -fsSLO "$base/SHA256SUMS.asc"
 curl -fsSLO "$base/paca-release-key.asc"

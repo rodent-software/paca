@@ -1,8 +1,8 @@
 #!/bin/sh
 # Build the binaries a release attaches, with the guest agents embedded.
 #
-#   scripts/build-release.sh 0.1.0
-#   VERSION=0.1.0 OUT=dist scripts/build-release.sh
+#   scripts/build-release.sh 0.2.0
+#   VERSION=0.2.0 OUT=dist scripts/build-release.sh
 #
 # The host binary embeds the guest agents (Darwin, Windows amd64, and both
 # Linux architectures) and Linux init, so they are built first into

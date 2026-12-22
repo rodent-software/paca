@@ -1,9 +1,9 @@
 # nfpm builds the .deb, .rpm, and Arch packages from this file. The release
 # workflow renders it once per architecture, with VERSION and ARCH supplied.
-# Arch's pkgver cannot carry a semver hyphen, so the workflow passes 0.1.0rc2
-# where Debian and RPM receive 0.1.0-rc2:
+# Arch's pkgver cannot carry a semver hyphen, so the workflow passes 0.2.0rc2
+# where Debian and RPM receive 0.2.0-rc2:
 #
-#   ARCH=amd64 VERSION=0.1.0 nfpm package -f packaging/nfpm.yaml -p deb -t dist
+#   ARCH=amd64 VERSION=0.2.0 nfpm package -f packaging/nfpm.yaml -p deb -t dist
 #
 # The package installs the host binary and its notices. The Linux guest kernel,
 # initramfs, and scratch disk are host-provided for now; Linux amd64 and arm64
