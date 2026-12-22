@@ -3,7 +3,7 @@ title: "Add a Docker image for running Paca and Vole runners in a container"
 state: open
 author: keenan
 base: main
-head: 0b8049e3b772d6dbe91753a257970dd81b7934cb
+head: f164fbbb5f305c7a9a0bd18f5acd7a46db4224db
 head_ref: feat/docker-image
 created: 2026-12-22T20:47:43Z
 ---
