@@ -56,6 +56,9 @@ func createLinux(homeDir, imageName string, options CreateOptions) (run.State, e
 	if err != nil {
 		return run.State{}, err
 	}
+	if err := ensureLinuxGuestAssets(context.Background(), homeDir, options.Kernel, options.Initramfs, nil); err != nil {
+		return run.State{}, err
+	}
 
 	name := options.Name
 	if name == "" {

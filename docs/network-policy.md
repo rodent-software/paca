@@ -56,10 +56,10 @@ NAT address.
 ### Windows HCS notes
 
 Linux guests on Windows HCS use the same netstack gateway as KVM/VZ over an
-HvSocket connection from `paca-net`. Reinstall the Linux guest assets with
-`paca assets install-linux --force` after upgrading so the initramfs contains
-`paca-net` and `tun`. They write full per-flow TCP/UDP decisions to
-`network.jsonl`.
+HvSocket connection from `paca-net`. Paca refreshes version-matched Linux guest
+assets automatically on upgrade; run `paca assets install-linux --force` if you
+need to replace assets installed by an older release or by the source scripts.
+They write full per-flow TCP/UDP decisions to `network.jsonl`.
 
 Windows guests on Windows HCS use a dedicated per-run HCN NAT network and a
 host-side endpoint ACL compiled from the policy. There is no proxy or

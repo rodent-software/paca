@@ -2,7 +2,10 @@
 
 package agentbin
 
-import _ "embed"
+import (
+	_ "embed"
+	"fmt"
+)
 
 //go:embed bin/paca-agent-darwin-arm64
 var darwinAgent []byte
@@ -22,6 +25,12 @@ var linuxInitAMD64 []byte
 //go:embed bin/paca-net-linux-amd64
 var linuxNetAMD64 []byte
 
+//go:embed bin/paca-init-linux-arm64
+var linuxInitARM64 []byte
+
+//go:embed bin/paca-net-linux-arm64
+var linuxNetARM64 []byte
+
 func binary(platform Platform) ([]byte, error) {
 	switch platform {
 	case Darwin:
@@ -40,5 +49,27 @@ func binary(platform Platform) ([]byte, error) {
 func linuxInitAMD64Binary() ([]byte, error) { return linuxInitAMD64, nil }
 
 func linuxNetAMD64Binary() ([]byte, error) { return linuxNetAMD64, nil }
+
+func linuxInitBinary(arch string) ([]byte, error) {
+	switch arch {
+	case "amd64":
+		return linuxInitAMD64, nil
+	case "arm64":
+		return linuxInitARM64, nil
+	default:
+		return nil, fmt.Errorf("unsupported Linux init architecture %q", arch)
+	}
+}
+
+func linuxNetBinary(arch string) ([]byte, error) {
+	switch arch {
+	case "amd64":
+		return linuxNetAMD64, nil
+	case "arm64":
+		return linuxNetARM64, nil
+	default:
+		return nil, fmt.Errorf("unsupported Linux net architecture %q", arch)
+	}
+}
 
 func available() bool { return true }

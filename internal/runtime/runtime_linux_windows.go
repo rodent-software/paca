@@ -573,6 +573,9 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	if options.RootfsMode == "" && rootfsMode == "disk" {
 		options.Log("rootfs layers exceed the memory tmpfs budget; using --rootfs disk")
 	}
+	if err := ensureLinuxGuestAssets(ctx, homeDir, options.Kernel, options.Initramfs, options.Log); err != nil {
+		return 0, err
+	}
 	assets, err := linuxhcs.Resolve(homeDir, options.Kernel, options.Initramfs)
 	if err != nil {
 		return 0, err
@@ -785,6 +788,9 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	}
 	rootfsMode, err := linuxWindowsRootfsMode(img, options.RootfsMode, memory)
 	if err != nil {
+		return run.State{}, err
+	}
+	if err := ensureLinuxGuestAssets(context.Background(), homeDir, options.Kernel, options.Initramfs, nil); err != nil {
 		return run.State{}, err
 	}
 	assets, err := linuxhcs.Resolve(homeDir, options.Kernel, options.Initramfs)

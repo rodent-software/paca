@@ -146,8 +146,10 @@ A Paca release includes:
   `install-agent.ps1`, `uninstall-agent.ps1`, `README.txt`, `LICENSE`, and
   `NOTICE`, built reproducibly by `scripts/windows-package`;
 - `paca-linux-assets-amd64.tar.gz` and `paca-linux-assets-arm64.tar.gz` — the
-  prebuilt Linux guest kernel, initramfs images, and scratch template under
-  `assets/linux/`, consumed by `paca assets install-linux` on Linux and macOS;
+  prebuilt Linux guest kernel, initramfs images, Windows HCS initramfs, and
+  sparse scratch template under `assets/linux/`, installed by
+  `paca assets install-linux` and fetched lazily by Linux guest runtimes on
+  Linux, macOS, and Windows;
 - `install.sh` and `install.ps1`, the one-command Unix and Windows installers;
 - Debian, RPM, and Arch packages for both architectures, at the release root;
 - `apt/` — a flat Debian repository: the packages, `Packages`,

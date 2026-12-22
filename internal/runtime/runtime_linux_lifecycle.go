@@ -63,6 +63,9 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if !img.IsRootfs() {
 		return run.State{}, fmt.Errorf("%s is %s/%s, not a Linux rootfs image", img.Name, img.Config.OS, img.Config.Arch)
 	}
+	if err := ensureLinuxGuestAssets(context.Background(), homeDir, options.Kernel, options.Initramfs, nil); err != nil {
+		return run.State{}, err
+	}
 	name := options.Name
 	if name == "" {
 		name = img.Name + "-" + randomSuffix()

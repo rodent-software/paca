@@ -12,7 +12,7 @@ when you need a new distribution or a starting point that is not in the
 
 ## Prerequisites
 
-- [Paca with the Linux guest assets installed](install.md#linux-guest-assets).
+- [Paca installed](install.md#linux-guest-assets); the first Linux guest fetches the matching assets automatically.
 - A Linux root filesystem tree or archive for your host architecture. Paca
   does not emulate another architecture; see
   [supported hosts and guests](index.md#choose-a-host).

@@ -91,6 +91,9 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 			return 0, fmt.Errorf("%s rootfs has neither /bin/sh nor /usr/bin/env", img.Name)
 		}
 	}
+	if err := ensureLinuxGuestAssets(ctx, homeDir, options.Kernel, options.Initramfs, options.Log); err != nil {
+		return 0, err
+	}
 
 	name := options.Name
 	if name == "" {
@@ -383,7 +386,7 @@ func cloneScratch(homeDir, destination string) error {
 		template = filepath.Join(homeDir, "assets", "linux", "scratch.ext4")
 	}
 	if _, err := os.Stat(template); err != nil {
-		return fmt.Errorf("scratch template %s: %w (run Scripts/install-linux-assets.sh)", template, err)
+		return fmt.Errorf("scratch template %s: %w (run `paca assets install-linux --force`)", template, err)
 	}
 	attempts := [][]string{
 		{"--reflink=auto", "--sparse=always", template, destination},
@@ -428,7 +431,7 @@ func resolveLinuxKernel(flagValue, homeDir string) (string, error) {
 			return filepath.Abs(candidate)
 		}
 	}
-	return "", fmt.Errorf("Linux kernel missing under %s (tried %s); run Scripts/install-linux-assets.sh or set PACA_LINUX_KERNEL",
+	return "", fmt.Errorf("Linux kernel missing under %s (tried %s); run `paca assets install-linux` or set PACA_LINUX_KERNEL",
 		filepath.Join(homeDir, "assets", "linux"), strings.Join(names, ", "))
 }
 

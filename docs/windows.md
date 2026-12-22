@@ -38,8 +38,9 @@ outside `C:\Program Files\Paca`, pass its full guest path with `--agent`.
 
 Windows guests and Linux guests on Windows HCS accept `--policy <preset|file>`
 with `--network nat`. Linux policy runs use `paca-net` over HvSocket with the
-same host netstack gateway as KVM/VZ; reinstall the Linux assets with
-`paca assets install-linux --force` so the initramfs includes `paca-net` and
+same host netstack gateway as KVM/VZ. Paca fetches the matching asset archive
+automatically on first use; run `paca assets install-linux --force` to refresh
+assets installed by an older release so the initramfs includes `paca-net` and
 `tun`. Windows policy runs use a dedicated per-run HCN NAT network and compile
 the L3/L4 policy into host-side endpoint ACLs, so TCP and UDP clients work
 without proxy configuration. See [Egress network policy](network-policy.md) for

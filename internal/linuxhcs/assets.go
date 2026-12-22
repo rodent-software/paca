@@ -56,6 +56,42 @@ var hcsModules = []string{
 	"tun",
 }
 
+// Unix KVM/VZ guests mount the rootfs over virtio-9p or virtio-fs and use a
+// host-side scratch template, so their initramfs carries only the modules the
+// microVM needs.
+func unixBaseModules(arch string) []string {
+	modules := []string{
+		"vsock",
+		"vmw_vsock_virtio_transport_common",
+		"vmw_vsock_virtio_transport",
+		"fuse",
+		"virtiofs",
+		"overlay",
+		"crc16",
+		"crc32c_generic",
+		"libcrc32c",
+		"mbcache",
+		"jbd2",
+		"ext4",
+		"virtio_blk",
+		"netfs",
+		"9pnet",
+		"9p",
+		"9pnet_virtio",
+	}
+	switch arch {
+	case "arm64":
+		modules = append(modules, "virtio_mmio")
+	case "amd64":
+		modules = append(modules, "hv_sock", "9pnet_fd")
+	}
+	return modules
+}
+
+func unixNetModules(arch string) []string {
+	return append(append([]string(nil), unixBaseModules(arch)...), "tun")
+}
+
 // mkfsPackages supplies the e2fsprogs userland used to format a fresh scratch
 // disk inside the guest. The initramfs has no libc, so the musl loader and the
 // shared libraries mke2fs links against are bundled too. Each package lists the
@@ -524,7 +560,11 @@ type cpioEntry struct {
 }
 
 func buildInitramfs(initBinary, agentBinary, netBinary []byte, kernelVersion string, modules []moduleFile, tools map[string]apkFile) ([]byte, error) {
-	if len(initBinary) == 0 || len(agentBinary) == 0 || len(netBinary) == 0 {
+	return buildProductInitramfs(initBinary, agentBinary, netBinary, kernelVersion, modules, tools, true)
+}
+
+func buildProductInitramfs(initBinary, agentBinary, netBinary []byte, kernelVersion string, modules []moduleFile, tools map[string]apkFile, includeNet bool) ([]byte, error) {
+	if len(initBinary) == 0 || len(agentBinary) == 0 || (includeNet && len(netBinary) == 0) {
 		return nil, errors.New("initramfs needs paca-init, paca-agent and paca-net binaries")
 	}
 	entries := map[string]cpioEntry{}
@@ -542,7 +582,9 @@ func buildInitramfs(initBinary, agentBinary, netBinary []byte, kernelVersion str
 	}
 	addFile("init", 0100755, initBinary)
 	addFile("paca-agent", 0100755, agentBinary)
-	addFile("paca-net", 0100755, netBinary)
+	if includeNet {
+		addFile("paca-net", 0100755, netBinary)
+	}
 	var moduleManifest strings.Builder
 	guestPaths := make([]string, 0, len(modules))
 	for _, module := range modules {

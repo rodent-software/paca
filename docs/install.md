@@ -1,7 +1,8 @@
 # Install Paca
 
-Install the host CLI for your operating system. If you plan to run Linux
-guests, also [install the Linux guest assets](#linux-guest-assets).
+Install the host CLI for your operating system. Linux guests work out of the
+box: Paca fetches the version-matched [Linux guest assets](#linux-guest-assets)
+automatically, or you can install them ahead of time.
 
 | Host | Installation method | VM requirement |
 | --- | --- | --- |
@@ -82,27 +83,35 @@ Use `-Version` to pin a release, `-InstallDir` to choose a directory, or
 
 ## Linux guest assets
 
-Every Linux guest needs a kernel and initramfs. Set up the assets once on the
-host before starting a Linux VM.
+Every Linux guest needs a matching kernel, initramfs, and scratch template.
+Paca fetches the release archive for the host architecture the first time a
+Linux guest starts, so `paca run` works without a separate setup step on Linux,
+macOS, and Windows. The archive is verified against the release's
+`SHA256SUMS` and unpacked under `$PACA_HOME/assets/linux` (normally
+`~/.paca/assets/linux`).
 
-On Linux and macOS, install Paca first and run:
+You can also install or replace the assets explicitly on any host:
 
 ```sh
 paca assets install-linux
+paca assets install-linux --force
 ```
 
-The command downloads the release archive for your host architecture, checks it
-against the release's `SHA256SUMS`, and installs the kernel, initramfs, network
-initramfs, and scratch template under `$PACA_HOME/assets/linux` (normally
-`~/.paca/assets/linux`). Use `--force` to replace existing assets, `--version
-v0.2.0` to pin a release, or `--channel` to follow another channel. This needs
-no source checkout or build toolchain.
+The command downloads the release archive for your host architecture,
+including the kernel, initramfs, network initramfs, scratch template, and the
+Windows HCS initramfs, then installs it under `$PACA_HOME/assets/linux`. Use
+`--force` to replace existing assets, `--version v0.2.0` to pin a release, or
+`--channel` to follow another channel. This needs no source checkout or build
+toolchain.
 
-On Windows, run `paca assets install-linux` to build and install the Linux HCS
-assets from Paca's embedded agents; `--repo` overrides the Alpine repository.
-Then follow the [quickstart](quickstart.md).
+To disable automatic downloads on an air-gapped or reproducible host:
 
-For a custom build or an offline host, the source-checkout scripts still work.
+```sh
+export PACA_LINUX_ASSETS=offline
+paca assets install-linux
+```
+
+For a custom build or offline host, the source-checkout scripts still work.
 They use Go, curl, tar, cpio, and gzip; on arm64 they also use Perl. For the
 scratch disk template, have `mkfs.ext4` and `truncate` on your PATH or a Docker
 daemon available.

@@ -9,7 +9,7 @@ import (
 const (
 	defaultAssetsBaseURL = "https://rodent.software/paca"
 	defaultAssetsChannel = "stable"
-	assetsUsage          = "usage: paca assets install-linux [--home <path>] [--force] [--channel <name>] [--version <tag>] [--repo <url>]"
+	assetsUsage          = "usage: paca assets install-linux [--home <path>] [--force] [--channel <name>] [--version <tag>] [--base-url <url>]"
 )
 
 type assetsOptions struct {
@@ -18,7 +18,6 @@ type assetsOptions struct {
 	Channel string
 	Version string
 	BaseURL string
-	Repo    string
 }
 
 func assetsCommand(args []string) error {
@@ -70,13 +69,6 @@ func assetsInstallLinux(args []string) error {
 			opts.BaseURL = args[i]
 		case strings.HasPrefix(args[i], "--base-url="):
 			opts.BaseURL = strings.TrimPrefix(args[i], "--base-url=")
-		case args[i] == "--repo":
-			if err := nextValue(args, &i, "--repo"); err != nil {
-				return err
-			}
-			opts.Repo = args[i]
-		case strings.HasPrefix(args[i], "--repo="):
-			opts.Repo = strings.TrimPrefix(args[i], "--repo=")
 		case strings.HasPrefix(args[i], "-"):
 			return fmt.Errorf("unknown option %q", args[i])
 		default:

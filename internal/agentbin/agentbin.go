@@ -113,5 +113,11 @@ func LinuxNetAMD64Binary() ([]byte, error) {
 	return linuxNetAMD64Binary()
 }
 
+// LinuxInitBinary returns the embedded paca-init for a Linux architecture.
+func LinuxInitBinary(arch string) ([]byte, error) { return linuxInitBinary(arch) }
+
+// LinuxNetBinary returns the embedded paca-net for a Linux architecture.
+func LinuxNetBinary(arch string) ([]byte, error) { return linuxNetBinary(arch) }
+
 // Available reports whether this build carries the agents.
 func Available() bool { return available() }

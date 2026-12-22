@@ -57,10 +57,10 @@ published ports are forwarded through the guest agent to guest loopback.
 For guests on Hyper-V, the host firewall controls access to services on
 the host. For Linux guests on Windows HCS, policy runs (`--policy`) use
 `paca-net` over HvSocket and the host netstack gateway instead of the legacy
-HCN NAT adapter; reinstall the Linux assets with
-`paca assets install-linux --force` so the initramfs includes `paca-net` and
-`tun`. Windows guest policy runs keep an HCN NAT adapter and enforce the policy
-with host-side endpoint ACLs.
+HCN NAT adapter. The version-matched asset archive includes `paca-net` and
+`tun`; `paca assets install-linux --force` refreshes an older manual install.
+Windows guest policy runs keep an HCN NAT adapter and enforce the policy with
+host-side endpoint ACLs.
 
 ## Restrict outbound access
 

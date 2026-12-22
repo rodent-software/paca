@@ -26,6 +26,7 @@ import (
 	"rodent.software/paca/internal/build"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
+	"rodent.software/paca/internal/linuxassets"
 	"rodent.software/paca/pacafile"
 )
 
@@ -75,6 +76,7 @@ func versionFromBuildInfo(info *debug.BuildInfo) string {
 func withoutV(value string) string { return strings.TrimPrefix(strings.TrimSpace(value), "v") }
 
 func main() {
+	linuxassets.SetHostVersion(buildVersion(), version != "")
 	if len(os.Args) < 2 {
 		usage()
 		return
@@ -134,7 +136,7 @@ Usage:
   paca init [path]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
-  paca assets install-linux [--home <path>] [--force] [--channel <name>] [--version <tag>] [--repo <url>]
+  paca assets install-linux [--home <path>] [--force] [--channel <name>] [--version <tag>] [--base-url <url>]
   paca run <image> [--name <name>] [--agent <path>] [--kernel <path>] [--initramfs <path>]
              [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--policy <preset|file>]... [--no-image-policy] [--user <user>] [--snapshot <name>]

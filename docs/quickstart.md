@@ -3,7 +3,7 @@
 Run a command in Alpine Linux. Paca boots a VM from an image, runs the
 command, returns its output, and removes the VM when the command exits.
 
-Start with [Paca and the Linux guest assets installed](install.md#linux-guest-assets) (on Linux and macOS, `paca assets install-linux`).
+Start with [Paca installed](install.md#linux-guest-assets). The first Linux guest downloads the matching guest assets automatically, or pre-install them with `paca assets install-linux`.
 You also need Git and SSH access to the Paca repository on Vole.
 
 <figure class="doc-figure">

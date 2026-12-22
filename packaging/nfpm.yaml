@@ -7,7 +7,8 @@
 #
 # The package installs the host binary and its notices. The Linux guest kernel,
 # initramfs, and scratch disk are published as release assets and installed on
-# Linux/macOS with `paca assets install-linux`; Linux amd64 and arm64 use the
+# Linux, macOS, and Windows with `paca assets install-linux` (or fetched lazily);
+# Linux amd64 and arm64 use the
 # built-in direct KVM VMM with its in-process virtio-9p server. Bundling guest
 # assets in the package is a licensing and asset-release decision recorded in
 # docs/licensing.md.
