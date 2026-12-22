@@ -1,6 +1,6 @@
 ---
 title: "Document Homebrew install and the Paca formula"
-state: open
+state: closed
 author: keenan
 created: 2026-12-22T18:33:50Z
 assignees:
