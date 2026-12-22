@@ -219,18 +219,18 @@ Dnf verifies `repomd.xml.asc` and, with `gpgcheck=1`, each RPM. Pacman verifies
 
 ## Homebrew
 
-The tap at `https://rodent.software/homebrew-tap.git` holds formulae that install
-the same release binaries and verify them against pinned SHA-256 checksums. A
-`paca` formula does not exist yet. To add one:
+The tap at `https://github.com/rodent-software/homebrew-vole` is installed with
+`brew tap rodent-software/vole`. It contains `Formula/paca.rb`, which installs
+the Darwin release binary from `https://rodent.software/paca` and verifies it
+against a pinned SHA-256 checksum. The formula currently ships only the Apple
+silicon binary (`paca-darwin-arm64`) because the `v0.1.0-rc1` release does not
+publish an Intel artifact.
 
-1. add `Formula/paca.rb` for `paca-darwin-arm64` (Apple silicon) and
-   `paca-darwin-amd64` (Intel) with a `livecheck` block against
-   `https://rodent.software/paca`;
-2. publish a release so the artifact and `SHA256SUMS.darwin` exist;
-3. run `scripts/autobump.sh paca v0.1.0` in the tap, review the diff, and commit.
-
-The bump script verifies every asset it names against the release's checksum
-list and refuses to write a checksum that does not match.
+To bump the formula for a new release, run `scripts/autobump.sh paca` (or pass
+the tag) in the tap repository, review the diff, and commit it. The script
+verifies every asset it names against `SHA256SUMS` or `SHA256SUMS.darwin` and
+refuses to write a checksum that does not match. Add an Intel `on_intel` block
+and remove the `arch: :arm64` dependency when `paca-darwin-amd64` is published.
 
 ## Package verification
 

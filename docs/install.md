@@ -6,7 +6,7 @@ guests, also [install the Linux guest assets](#linux-guest-assets).
 | Host | Installation method | VM requirement |
 | --- | --- | --- |
 | Linux | Package repository installer | Access to `/dev/kvm` |
-| macOS | User-level installer script | Apple silicon for macOS guests; Intel or Apple silicon for Linux guests |
+| macOS | [Homebrew](#install-with-homebrew) on Apple silicon, or the [user-level installer script](#install-with-the-installer-script) | Apple silicon for macOS guests; Intel or Apple silicon for Linux guests |
 | Windows | PowerShell installer | Windows 11 Pro, Enterprise, or Server, Hyper-V, and membership in `Hyper-V Administrators` |
 
 ## Install on Linux
@@ -28,6 +28,21 @@ Running a VM on Linux requires access to `/dev/kvm`. Check that hardware
 virtualization and KVM are available and that your user can open the device.
 
 ## Install on macOS
+
+### Install with Homebrew
+
+On Apple silicon, add the tap and install Paca:
+
+```sh
+brew tap rodent-software/vole
+brew install paca
+paca version
+```
+
+The formula downloads the Darwin binary from `https://rodent.software/paca`
+and verifies it against its pinned checksum.
+
+### Install with the installer script
 
 Run the installer on an Apple silicon or Intel Mac.
 
