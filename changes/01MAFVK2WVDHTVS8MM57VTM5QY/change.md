@@ -1,11 +1,15 @@
 ---
 title: "assets: lazily fetch Linux guest assets on every platform"
-state: open
+state: merged
 author: keenan
 base: main
 head: 3f592c348e63c98e25ddc8cf6f4685bc2c7d5c2b
 head_ref: linux-assets-fetch
 created: 2026-12-22T21:47:46Z
+merged_base: 0e618862fc1ffccf2394ff2120159954b8732f55
+merged_head: 3f592c348e63c98e25ddc8cf6f4685bc2c7d5c2b
+merged_by: keenan
+merged_at: 2026-12-22T22:00:28Z
 ---
 ## Summary
 
