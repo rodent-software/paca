@@ -1,11 +1,15 @@
 ---
 title: "Add a Docker image for running Paca and Vole runners in a container"
-state: open
+state: merged
 author: keenan
 base: main
 head: f164fbbb5f305c7a9a0bd18f5acd7a46db4224db
 head_ref: feat/docker-image
 created: 2026-12-22T20:47:43Z
+merged_base: 3f592c348e63c98e25ddc8cf6f4685bc2c7d5c2b
+merged_head: e0760d429d9aab57b36085524752c8d975aeca37
+merged_by: keenan
+merged_at: 2026-12-22T22:21:24Z
 ---
 Adds a Dockerfile, an entrypoint, and documentation for running Paca inside a Linux container. The image packages the paca binary with embedded guest agents, the Linux kernel and initramfs built from the pinned Alpine release, and the host tools Paca uses (git, ssh, coreutils, tar, e2fsprogs).
 
