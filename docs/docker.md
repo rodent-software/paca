@@ -24,10 +24,14 @@ No `--privileged`, TUN/TAP, `CAP_NET_ADMIN`, user namespace, or external VMM is
 needed. Paca's guest networking is a user-mode netstack over virtio-vsock, and
 the direct KVM VMM and virtio-9p server are in the `paca` process.
 
-Docker Desktop on macOS and Windows does not normally expose `/dev/kvm` to
-containers, so use a Linux host for this image. Paca still installs natively on
-macOS through Virtualization.framework. Linux/arm64 KVM is experimental in this
-release, as it is on the host; `linux/amd64` is the production path.
+Docker Desktop on macOS does not expose `/dev/kvm` to containers, so use a
+Linux host for this image. On Windows, Docker Desktop's WSL 2 backend exposes
+`/dev/kvm` when WSL 2 nested virtualization is enabled; verify it is present
+in the `docker-desktop` WSL distribution and passed through with
+`--device /dev/kvm`. The Docker VMM and Hyper-V backends do not provide KVM
+passthrough. Paca still installs natively on macOS through
+Virtualization.framework. Linux/arm64 KVM is experimental in this release, as
+it is on the host; `linux/amd64` is the production path.
 
 ## Build the image
 

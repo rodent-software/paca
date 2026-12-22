@@ -39,6 +39,10 @@ RUN apt-get update \
 WORKDIR /src
 COPY . .
 
+# Windows checkouts can carry CRLF line endings; the POSIX host build scripts
+# run under /bin/sh and must be LF.
+RUN find scripts -name '*.sh' -exec sed -i 's/\r$//' {} +
+
 RUN set -eu; \
     arch="${TARGETARCH:-}"; \
     case "$arch" in \
@@ -100,7 +104,8 @@ COPY --from=build /out/assets/linux /usr/share/paca/linux
 COPY packaging/docker-entrypoint.sh /usr/local/bin/paca-entrypoint
 COPY LICENSE NOTICE /usr/share/doc/paca/
 
-RUN chmod 0755 /usr/local/bin/paca /usr/local/bin/paca-entrypoint \
+RUN sed -i 's/\r$//' /usr/local/bin/paca-entrypoint \
+ && chmod 0755 /usr/local/bin/paca /usr/local/bin/paca-entrypoint \
  && mkdir -p /var/lib/paca
 
 # Guest assets live outside PACA_HOME so a volume mounted over PACA_HOME cannot
