@@ -1,5 +1,5 @@
 ---
-title: "assets: publish and lazily fetch version-matched Linux guest assets"
+title: "assets: lazily fetch Linux guest assets on every platform"
 state: open
 author: keenan
 base: main
