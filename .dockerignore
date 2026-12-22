@@ -1,0 +1,12 @@
+.git
+.build
+dist
+data
+.vole
+bench
+spike
+testdata
+docs
+docs-theme
+__pycache__
+*.exe
