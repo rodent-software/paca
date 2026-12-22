@@ -1,6 +1,6 @@
 ---
 title: "Publish prebuilt Linux guest assets and install them from the CLI"
-state: open
+state: closed
 author: keenan
 created: 2026-12-22T20:29:31Z
 assignees:
