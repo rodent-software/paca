@@ -124,6 +124,10 @@ scripts/install-linux-assets.sh
 If you set `PACA_HOME`, use the same value for the installer and the CLI.
 You're ready to [run your first VM](quickstart.md).
 
+To try Paca, including a Vole runner, inside a container instead, see
+[Running Paca in Docker](docker.md). The container needs a Linux host with
+`/dev/kvm` passed through with `--device /dev/kvm`.
+
 ## Add a Linux repository manually {#add-the-repository-by-hand}
 
 Use the stable channel URL to follow the current release.

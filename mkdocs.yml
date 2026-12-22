@@ -53,6 +53,7 @@ nav:
   - Overview: index.md
   - Get started:
       - Install Paca: install.md
+      - Run Paca in Docker: docker.md
       - Run your first VM: quickstart.md
       - Try the Pi coding agent: pi-harness.md
   - Work with VMs:

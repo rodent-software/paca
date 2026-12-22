@@ -103,6 +103,7 @@ performance notes.
 | Write a Pacafile | [Pacafile reference](https://paca.rodent.software/pacafile/) |
 | Prepare a macOS or Windows base | [macOS](https://paca.rodent.software/macos-image/) or [Windows](https://paca.rodent.software/windows/) |
 | Look up commands and options | [CLI reference](https://paca.rodent.software/cli/) |
+| Run Paca and a Vole runner inside Docker | [Running Paca in Docker](https://paca.rodent.software/docker/) |
 | Run macOS jobs from Vole | [Vole integration](docs/vole-macos.md) |
 
 ## Project resources
