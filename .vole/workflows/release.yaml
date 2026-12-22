@@ -1,8 +1,9 @@
 # Builds the release binaries, packages them as .deb, .rpm, and Arch packages,
 # signs the RPM and Arch packages, writes the apt, yum, and pacman repositories
 # their clients read, signs that metadata, writes a bill of materials, attaches
-# the Unix and Windows installers, and publishes everything to the tag's
-# release. The Linux job also builds and attaches paca-windows-amd64.zip.
+# the Unix and Windows installers, builds the prebuilt Linux guest asset
+# archives, and publishes everything to the tag's release. The Linux job also
+# builds and attaches paca-windows-amd64.zip.
 #
 # A tag push is the trigger, so the release must be an annotated tag with notes
 # (git tag -a v0.2.0 -F notes.md). Every file below lands on that release page
@@ -56,6 +57,18 @@ jobs:
           fi
           echo "building paca $VERSION"
           ./scripts/build-release.sh "$VERSION"
+        timeout: 30m
+      - name: build Linux guest assets
+        run: |
+          set -eu
+          VERSION="$(git describe --tags --exact-match 2>/dev/null || true)"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then
+            echo "HEAD is not a tag; a release workflow runs on a tag" >&2
+            exit 1
+          fi
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          ./scripts/package-linux-assets.sh dist
         timeout: 30m
       - name: build .deb, .rpm, and Arch packages
         run: |

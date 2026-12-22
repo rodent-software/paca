@@ -130,4 +130,4 @@ Combining `--check` and `--print-plan` runs full validation and then prints the 
 | `paca capabilities [--json]` | Report host resources, backend, and supported runtime features. |
 | `paca agent list` | List guest-agent targets and show which are embedded. |
 | `paca agent extract <os>/<arch> <path>` | Write an embedded guest agent to a local path. Use a target reported by `paca agent list`. |
-| `paca assets install-linux [--force] [--repo <url>]` | On Windows, install the Linux guest boot assets. |
+| `paca assets install-linux [--home <path>] [--force] [--channel <name>] [--version <tag>]` | Install the Linux guest boot assets. On Linux and macOS, downloads and verifies the release archive for the host architecture; on Windows, builds the HCS assets (with `--repo <url>` to override Alpine). |

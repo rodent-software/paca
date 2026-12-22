@@ -11,7 +11,7 @@
 # librpm reads and rpmsign; gnupg signs the packages, the repository metadata,
 # and SHA256SUMS. python3 runs the license gate, which reads the bill of
 # materials the release builds: a tag can point at a commit that never passed a
-# push.
+# push. cpio, e2fsprogs, and perl build the prebuilt Linux guest assets.
 #
 # This is a Pacafile; see verify.yaml for where the format and the policy come
 # from.
@@ -24,7 +24,7 @@ from: paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64@sha256:fa0
 build:
   shell: /bin/sh -c
   steps:
-    - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl python3 dpkg-dev createrepo-c pacman-package-manager makepkg libarchive-tools zstd rpm-common rpm gnupg && rm -rf /var/lib/apt/lists/*
+    - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl python3 dpkg-dev createrepo-c pacman-package-manager makepkg libarchive-tools zstd rpm-common rpm gnupg cpio e2fsprogs perl && rm -rf /var/lib/apt/lists/*
     # The tests spawn git, which is happy without a passwd entry; the ci user is
     # here for the same reason Vole's image has one: tools that call getpwuid()
     # find a name.

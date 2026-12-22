@@ -13,11 +13,12 @@ Paca has two build environments:
 - **Linux** (`release`) builds the Linux host binaries with the four guest agents
   embedded, cross-builds the versioned Windows host binary and packages it with
   the Windows guest agent and PowerShell scripts as `paca-windows-amd64.zip`,
-  builds `.deb`, `.rpm`, and Arch packages for amd64 and arm64, signs the RPM
-  and Arch packages, writes the apt, yum, and pacman repository trees, signs
-  that metadata, attaches `install.sh` and `install.ps1`, generates a CycloneDX
-  SBOM, and writes and signs `SHA256SUMS`. Windows is built here, reproducibly,
-  and does not need a separate Windows job.
+  builds `.deb`, `.rpm`, and Arch packages for amd64 and arm64, builds the
+  prebuilt Linux guest asset archives, signs the RPM and Arch packages, writes
+  the apt, yum, and pacman repository trees, signs that metadata, attaches
+  `install.sh` and `install.ps1`, generates a CycloneDX SBOM, and writes and
+  signs `SHA256SUMS`. Windows is built here, reproducibly, and does not need a
+  separate Windows job.
 - **macOS** (`macos`) runs on an Apple silicon runner in a prepared guest. The
   Darwin host is a cgo bridge to Virtualization.framework, so it needs the macOS
   SDK and cannot be cross-compiled on Linux. This job builds
@@ -66,6 +67,7 @@ the binaries and packages:
 
 ```sh
 epoch="$(git log -1 --format=%ct)"
+SOURCE_DATE_EPOCH="$epoch" scripts/package-linux-assets.sh dist
 python3 scripts/sign-release.py packages --dist dist --epoch "$epoch"
 python3 scripts/build-package-repos.py --dist dist --version 0.2.0 --epoch "$epoch"
 python3 scripts/sign-release.py repositories --dist dist --epoch "$epoch"
@@ -143,6 +145,9 @@ A Paca release includes:
 - `paca-windows-amd64.zip` — the Windows host `paca.exe`, `paca-agent.exe`,
   `install-agent.ps1`, `uninstall-agent.ps1`, `README.txt`, `LICENSE`, and
   `NOTICE`, built reproducibly by `scripts/windows-package`;
+- `paca-linux-assets-amd64.tar.gz` and `paca-linux-assets-arm64.tar.gz` — the
+  prebuilt Linux guest kernel, initramfs images, and scratch template under
+  `assets/linux/`, consumed by `paca assets install-linux` on Linux and macOS;
 - `install.sh` and `install.ps1`, the one-command Unix and Windows installers;
 - Debian, RPM, and Arch packages for both architectures, at the release root;
 - `apt/` — a flat Debian repository: the packages, `Packages`,

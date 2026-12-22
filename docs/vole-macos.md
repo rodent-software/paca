@@ -8,26 +8,29 @@ Start with a [prepared macOS image](macos-image.md) on the runner. The
 examples use `tahoe-base`. If you keep the image in a remote store,
 [pull it onto the runner](share-images.md) before using it in a job.
 
-## Build and install the runner
+## Install the runner
 
-Install a Vole CLI that supports `vole runner --executor paca` and
-[install Paca](install.md#install-on-macos). The SSH account used by the
-runner needs runner access to each repository you allow. The install script
-uses the current user's SSH key and known-hosts file.
-
-From the Paca checkout, run the installer with the repository allowlist you
-want the runner to serve. This example serves the Paca repository.
+On an Apple silicon Mac, install Vole, Paca, the Linux guest assets, and a
+per-user runner LaunchAgent with Vole's runner bootstrap:
 
 ```sh
-VOLE_REPOS=paca scripts/install-vole-runner.sh
-launchctl print "gui/$(id -u)/software.rodent.vole-runner"
+curl -fsSL https://rodent.software/vole/channels/stable/runner-install.sh \
+  | sh -s -- \
+      --remote ssh://git@rodent.software \
+      --repo paca
 ```
 
-The installer starts a per-user launchd service with the `macos` and
-`arm64` labels on Apple silicon. It uses the installed Paca binary or the
-one built by `scripts/build-agents.sh`. Set `PACA_BIN` and `PACA_HOME` if
-your binary and images live elsewhere. Logs are in
-`~/Library/Logs/vole-runner/runner.log` and `runner.err`.
+The script installs Vole and Paca from their release channels, downloads Paca's
+Linux guest assets with `paca assets install-linux`, uses the current user's SSH
+key, pins the forge's host key, and starts the per-user LaunchAgent. It prints
+the public key and the `vole admin` commands that give the account the `runner`
+role on each repository. Use `--version v0.2.0` to pin the release, `--label`
+or `--jobs` to configure the runner, and `--check` afterwards to verify it.
+
+The LaunchAgent runs under the login account and logs to
+`~/Library/Logs/vole-runner/runner.log` and `runner.err`. Set `PACA_BIN` or
+`PACA_HOME` if your Paca binary or image store lives elsewhere. A prepared macOS
+image such as `tahoe-base` is still required for `macos/arm64` jobs.
 
 ## Job contract
 

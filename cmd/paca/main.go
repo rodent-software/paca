@@ -134,7 +134,7 @@ Usage:
   paca init [path]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
-  paca assets install-linux [--home <path>] [--force] [--repo <url>]
+  paca assets install-linux [--home <path>] [--force] [--channel <name>] [--version <tag>] [--repo <url>]
   paca run <image> [--name <name>] [--agent <path>] [--kernel <path>] [--initramfs <path>]
              [--rootfs memory|disk|copy] [--cpu <n>]
              [--memory <MiB>] [--network none|nat] [--policy <preset|file>]... [--no-image-policy] [--user <user>] [--snapshot <name>]

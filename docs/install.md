@@ -85,25 +85,35 @@ Use `-Version` to pin a release, `-InstallDir` to choose a directory, or
 Every Linux guest needs a kernel and initramfs. Set up the assets once on the
 host before starting a Linux VM.
 
-On Windows, run `paca assets install-linux`. Then follow the
-[quickstart](quickstart.md).
+On Linux and macOS, install Paca first and run:
 
-On Linux or macOS, use a Paca source checkout matching your release. The
-scripts use Go, curl, tar, cpio, and gzip. On arm64 they also use Perl. For
-the scratch disk template, have `mkfs.ext4` and `truncate` on your PATH or
-a Docker daemon available.
+```sh
+paca assets install-linux
+```
 
-From the root of the checkout, build and install the assets for your host
-architecture.
+The command downloads the release archive for your host architecture, checks it
+against the release's `SHA256SUMS`, and installs the kernel, initramfs, network
+initramfs, and scratch template under `$PACA_HOME/assets/linux` (normally
+`~/.paca/assets/linux`). Use `--force` to replace existing assets, `--version
+v0.2.0` to pin a release, or `--channel` to follow another channel. This needs
+no source checkout or build toolchain.
+
+On Windows, run `paca assets install-linux` to build and install the Linux HCS
+assets from Paca's embedded agents; `--repo` overrides the Alpine repository.
+Then follow the [quickstart](quickstart.md).
+
+For a custom build or an offline host, the source-checkout scripts still work.
+They use Go, curl, tar, cpio, and gzip; on arm64 they also use Perl. For the
+scratch disk template, have `mkfs.ext4` and `truncate` on your PATH or a Docker
+daemon available.
 
 ```sh
 scripts/build-linux-guest.sh
 scripts/install-linux-assets.sh
 ```
 
-The installer prints the destination, normally `~/.paca/assets/linux`. If you
-set `PACA_HOME`, use the same value for the installer and the CLI. You're
-ready to [run your first VM](quickstart.md).
+If you set `PACA_HOME`, use the same value for the installer and the CLI.
+You're ready to [run your first VM](quickstart.md).
 
 ## Add a Linux repository manually {#add-the-repository-by-hand}
 
