@@ -3,7 +3,7 @@ title: "Document the Paca Homebrew formula"
 state: open
 author: keenan
 base: main
-head: 0886d798656b87f005d5549d92b36706747bbfb5
+head: f00405b33aa10205c3b26730702233c8bf4b3e47
 head_ref: docs/homebrew-formula
 closes:
   - 01MAFGFZ2TW4E2Y214QYT9G5GX
