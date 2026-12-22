@@ -1,0 +1,10 @@
+# Git for Windows defaults to core.autocrlf=true, which turns checked-out Go
+# sources and POSIX scripts into CRLF. CI runs gofmt and the shell scripts from
+# the checkout, so keep text files LF on every platform.
+* text=auto eol=lf
+
+# Binary assets are stored and checked out unchanged.
+*.png binary
+*.webp binary
+*.woff2 binary
+*.svg text eol=lf
