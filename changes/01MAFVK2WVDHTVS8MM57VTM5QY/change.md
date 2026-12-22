@@ -3,7 +3,7 @@ title: "assets: publish and lazily fetch version-matched Linux guest assets"
 state: open
 author: keenan
 base: main
-head: 09c3aa85b19b34cbcc00714cdac2ba25cb4cd7fe
+head: 3f592c348e63c98e25ddc8cf6f4685bc2c7d5c2b
 head_ref: linux-assets-fetch
 created: 2026-12-22T21:47:46Z
 ---
