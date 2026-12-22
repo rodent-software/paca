@@ -31,7 +31,9 @@ virtualization and KVM are available and that your user can open the device.
 
 ### Install with Homebrew
 
-On Apple silicon, add the tap and install Paca:
+On Apple silicon, add the tap at
+[`rodent-software/homebrew-vole`](https://github.com/rodent-software/homebrew-vole)
+and install Paca:
 
 ```sh
 brew tap rodent-software/vole
