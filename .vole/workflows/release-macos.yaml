@@ -1,0 +1,71 @@
+# Builds the Darwin host binaries on an Apple silicon runner in the prepared
+# tahoe-base guest. The Darwin host links Virtualization.framework through cgo,
+# so it needs the macOS SDK and cannot be cross-compiled on Linux.
+#
+# Vole has no job graph and no shared artifacts, so the Linux release job cannot
+# fold the Darwin binaries into its SHA256SUMS. This workflow writes its own
+# SHA256SUMS.darwin and attaches both binaries beside the Linux release files.
+#
+# A tag push triggers it alongside the Linux job. When no Apple silicon runner
+# is available, build the same two binaries on any Mac with
+# `scripts/build-release.sh <version>`, write SHA256SUMS.darwin, and attach the
+# directory with `vole release attach <tag> <dir>`; the queued macOS job can
+# then be canceled. It can also be dispatched by hand against a tag.
+#
+# The Linux job in release.yaml already builds and attaches
+# paca-windows-amd64.zip; there is no separate Windows job.
+version: 1
+on:
+  push:
+    tags: ["v*"]
+  workflow-dispatch:
+jobs:
+  macos:
+    # The Darwin host links Virtualization.framework through cgo. It is built
+    # where the SDK is: an Apple silicon runner, in the prepared tahoe-base
+    # guest, which has the Command Line Tools but not Go.
+    guest: macos-arm64
+    image: tahoe-base
+    network: bridge
+    env:
+      PATH: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - name: Go toolchain
+        run: |
+          set -eu
+          sudo=
+          [ "$(id -u)" -eq 0 ] || sudo=sudo
+          curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.4.darwin-arm64.tar.gz
+          $sudo rm -rf /usr/local/go
+          $sudo tar -C /usr/local -xzf /tmp/go.tar.gz
+          rm -f /tmp/go.tar.gz
+          $sudo ln -sf /usr/local/go/bin/go /usr/local/bin/go
+          $sudo ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+          go version
+        timeout: 10m
+      - name: build binaries
+        run: |
+          set -eu
+          VERSION="$(git describe --tags --exact-match 2>/dev/null || true)"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then
+            echo "HEAD is not a tag; a release workflow runs on a tag" >&2
+            exit 1
+          fi
+          echo "building paca $VERSION for darwin/arm64 and darwin/amd64"
+          ./scripts/build-release.sh "$VERSION"
+        timeout: 30m
+      # The Linux job cannot see this file: Vole has no job graph and no shared
+      # artifacts. The Darwin list therefore stands beside the Linux SHA256SUMS,
+      # and install.sh and the Homebrew formula read it by name. It is not
+      # GPG-signed because this job does not install gnupg; the Homebrew formula
+      # pins the checksum in Git.
+      - name: checksums
+        run: |
+          set -eu
+          ( cd dist && shasum -a 256 paca-darwin-arm64 paca-darwin-amd64 > SHA256SUMS.darwin )
+          cat dist/SHA256SUMS.darwin
+        timeout: 5m
+    artifacts:
+      - path: dist
+        release: true

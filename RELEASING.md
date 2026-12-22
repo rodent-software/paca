@@ -6,8 +6,9 @@ release, see [docs/install.md](docs/install.md).
 
 ## How a release is built
 
-The trigger is an annotated `v*` tag. `.vole/workflows/release.yaml` runs two
-jobs because Paca has two build environments:
+The trigger is an annotated `v*` tag. `.vole/workflows/release.yaml` runs the
+Linux job, and `.vole/workflows/release-macos.yaml` runs the macOS job, because
+Paca has two build environments:
 
 - **Linux** (`release`) builds the Linux host binaries with the four guest agents
   embedded, cross-builds the versioned Windows host binary and packages it with
@@ -15,24 +16,35 @@ jobs because Paca has two build environments:
   builds `.deb`, `.rpm`, and Arch packages for amd64 and arm64, signs the RPM
   and Arch packages, writes the apt, yum, and pacman repository trees, signs
   that metadata, attaches `install.sh` and `install.ps1`, generates a CycloneDX
-  SBOM, and writes and signs `SHA256SUMS`.
+  SBOM, and writes and signs `SHA256SUMS`. Windows is built here, reproducibly,
+  and does not need a separate Windows job.
 - **macOS** (`macos`) runs on an Apple silicon runner in a prepared guest. The
   Darwin host is a cgo bridge to Virtualization.framework, so it needs the macOS
   SDK and cannot be cross-compiled on Linux. This job builds
   `paca-darwin-arm64` and `paca-darwin-amd64`, ad-hoc signs both with
-  `packaging/macos.entitlements`, and writes `SHA256SUMS.darwin`. It skips the
-  Windows package so the two jobs do not publish the same asset.
+  `packaging/macos.entitlements`, and writes `SHA256SUMS.darwin`.
 
 Vole has no job graph and no shared artifacts between jobs, so the Linux job
-cannot fold the Darwin binary into its `SHA256SUMS`. The release therefore has
+cannot fold the Darwin binaries into its `SHA256SUMS`. The release therefore has
 two checksum lists: `SHA256SUMS` for everything built on Linux, and
 `SHA256SUMS.darwin` for the macOS binaries. `install.sh` reads the Darwin list
 on macOS, and the Homebrew formula pins the binary's checksum in Git.
 
+When no Apple silicon runner is available, the tag still triggers the macOS job
+but it waits in the queue. Build the same two binaries on any Mac from the tag,
+write the Darwin checksum list, attach the directory to the release, and cancel
+the queued job:
+
+```sh
+scripts/build-release.sh 0.2.0 dist-darwin
+( cd dist-darwin && shasum -a 256 paca-darwin-arm64 paca-darwin-amd64 > SHA256SUMS.darwin )
+vole release attach v0.2.0 dist-darwin
+```
+
 The release job requires bridge networking to download Go modules and pinned
-build tools, and the `RELEASE_GPG_KEY` repository secret. The macOS job needs a
-runner labelled `macos` with the prepared `tahoe-base` image available; its
-first step installs the pinned Go toolchain into that guest.
+build tools, and the `RELEASE_GPG_KEY` repository secret. The macOS job needs an
+Apple silicon runner with the prepared `tahoe-base` image available; its first
+step installs the pinned Go toolchain into that guest.
 
 Reproduce the Linux half from a tagged checkout:
 
@@ -252,7 +264,9 @@ It runs the build in the release image and uploads nothing. With
 `RELEASE_GPG_KEY` available it signs; without it, it leaves the tree unsigned and
 says so. That is the manual smoke test for package, repository, signature, and
 unit errors before a tag is pushed. The macOS job has no local equivalent; run it
-on a macOS runner before publishing a tag that carries the Darwin binary.
+on a macOS runner with the prepared `tahoe-base` guest before publishing a tag
+that carries the Darwin binaries, or build and attach the binaries from a Mac as
+described above.
 
 ## macOS sign-off
 
