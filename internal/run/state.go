@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -128,7 +129,7 @@ func (s State) UsesNetwork() bool {
 }
 
 func Load(dir string) (State, error) {
-	data, err := os.ReadFile(filepath.Join(dir, StateFile))
+	data, err := readStateFile(filepath.Join(dir, StateFile))
 	if err != nil {
 		return State{}, fmt.Errorf("no %s in %s: %w", StateFile, dir, err)
 	}
@@ -141,7 +142,9 @@ func Load(dir string) (State, error) {
 
 func (s State) Save() error { return SaveAt(s.RunDirectory, s) }
 
-// SaveAt writes a state file into dir.
+// SaveAt writes a state file into dir atomically. A VM host daemon may load
+// run.json while its parent rewrites it to record the daemon PID, so a reader
+// must see either the previous state or the new state, never a truncated file.
 func SaveAt(dir string, s State) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -150,7 +153,46 @@ func SaveAt(dir string, s State) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, StateFile), data, 0o644)
+	tmp, err := os.CreateTemp(dir, "."+StateFile+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return replaceStateFile(tmpName, filepath.Join(dir, StateFile))
+}
+
+// replaceStateFile swaps the completed temporary file into place. Windows
+// refuses to replace a file another process has open, and a reader that does
+// not request FILE_SHARE_DELETE blocks the rename, so retry briefly while a
+// reader such as a VM host daemon finishes with run.json.
+func replaceStateFile(tmp, target string) error {
+	err := os.Rename(tmp, target)
+	if err == nil || runtime.GOOS != "windows" {
+		return err
+	}
+	for attempt := 0; attempt < 50; attempt++ {
+		time.Sleep(10 * time.Millisecond)
+		if err = os.Rename(tmp, target); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 func List(root string) ([]State, error) {
