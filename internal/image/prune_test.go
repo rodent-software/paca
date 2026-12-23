@@ -47,6 +47,47 @@ func TestPruneOnlyMaterializedUnreferencedImages(t *testing.T) {
 	}
 }
 
+func TestPrunePreservesImportedLocalBase(t *testing.T) {
+	home := t.TempDir()
+	source := t.TempDir()
+	disk := filepath.Join(source, "disk.img")
+	nvram := filepath.Join(source, "nvram.bin")
+	write(t, disk, "disk")
+	write(t, nvram, "nvram")
+	img, err := Import(home, ImportOptions{
+		Name:  "tahoe-base",
+		OS:    "darwin",
+		Arch:  "arm64",
+		Disk:  disk,
+		NVRAM: nvram,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(img.Dir, "agent.json"), `{"protocolVersion":1,"port":8080,"guestOS":"darwin"}`)
+	old := time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339)
+	sourceData := `{"name":"tahoe-base","reference":"import","assembledAt":"` + old + `"}`
+	write(t, filepath.Join(img.Dir, "source.json"), sourceData)
+	if err := os.Chtimes(img.Dir, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := Prune(context.Background(), home, PruneOptions{Images: true, Age: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Images) != 0 {
+		t.Fatalf("removed imported local base: %v", result.Images)
+	}
+	loaded, err := Load(img.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Source == nil || loaded.Source.Reference != ImportReference {
+		t.Fatalf("import source = %+v", loaded.Source)
+	}
+}
+
 func TestPruneDryRunKeepsImages(t *testing.T) {
 	home := t.TempDir()
 	old := time.Now().Add(-48 * time.Hour)

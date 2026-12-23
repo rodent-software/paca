@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+// ImportReference is the source.json reference recorded by Import. Images with
+// this source are local bases rather than cached copies of a stored artifact,
+// so image pruning preserves them.
+const ImportReference = "import"
+
 // ImportOptions describe a local image import. It is the replacement for
 // pulling stock OCI images: the caller supplies a rootfs tree/tar or a disk
 // and NVRAM.
@@ -178,7 +183,7 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 	}
 	sourceData, err := json.MarshalIndent(Source{
 		Name:        options.Name,
-		Reference:   "import",
+		Reference:   ImportReference,
 		AssembledAt: time.Now().UTC().Format(time.RFC3339),
 	}, "", "  ")
 	if err != nil {

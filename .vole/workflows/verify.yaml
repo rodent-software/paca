@@ -108,6 +108,12 @@ jobs:
       - name: install script
         run: scripts/check-install.sh
         timeout: 5m
+      # The macOS release job fails during Set up runner when the runner lacks a
+      # prepared tahoe-base image. Check the preflight script's success and
+      # missing-image guidance without needing a Mac or a real image.
+      - name: macOS release preflight
+        run: scripts/check-macos-release-test.sh
+        timeout: 5m
       - name: markdown links
         run: python3 scripts/check-links.py
       # The docs are a MkDocs site with a local theme, so a broken nav entry,

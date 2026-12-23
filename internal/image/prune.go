@@ -15,8 +15,9 @@ import (
 // PruneOptions bound what Prune removes.
 type PruneOptions struct {
 	// Images removes materialized or pulled image directories that no run
-	// references and that are older than Age. A hand-built local base without
-	// source.json is never removed by image pruning.
+	// references and that are older than Age. A local base that was imported
+	// from disk or a rootfs (source.json reference "import") and an older
+	// hand-built base without source.json are never removed by image pruning.
 	Images bool
 	// Age is the minimum age of an image or blob. Zero means any age.
 	Age time.Duration
@@ -39,9 +40,10 @@ type PruneResult struct {
 func (r PruneResult) Reclaimed() int64 { return r.BlobBytes + r.ImageBytes }
 
 // Prune removes unreferenced artifact blobs and, with Images set, old pulled
-// or materialized VM images that no run references. Hand-built base images are
-// left alone because they have no source.json and cannot be reproduced from a
-// store.
+// or materialized VM images that no run references. Local base images imported
+// with `paca image import` (source.json reference "import") and older
+// hand-built bases without source.json are left alone because they cannot be
+// reproduced from a store.
 func Prune(ctx context.Context, homeDir string, options PruneOptions) (PruneResult, error) {
 	if err := ctx.Err(); err != nil {
 		return PruneResult{}, err
@@ -72,7 +74,7 @@ func Prune(ctx context.Context, homeDir string, options PruneOptions) (PruneResu
 			inUse[state.ImageDirectory] = true
 		}
 		for _, img := range images {
-			if img.Source == nil || inUse[img.Name] || inUse[img.Dir] {
+			if !materialized(img) || inUse[img.Name] || inUse[img.Dir] {
 				continue
 			}
 			created := materializedAt(img)
@@ -113,6 +115,13 @@ func Prune(ctx context.Context, homeDir string, options PruneOptions) (PruneResu
 	}
 	result.BlobBytes = reclaimed
 	return result, nil
+}
+
+// materialized reports whether an image can be reproduced from a Paca store.
+// Imported local bases cannot be, even though import records provenance in
+// source.json with the reference "import".
+func materialized(img Image) bool {
+	return img.Source != nil && img.Source.Reference != ImportReference
 }
 
 func materializedAt(img Image) time.Time {

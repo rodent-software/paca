@@ -87,7 +87,7 @@ digest. See [Find and manage images](images.md) and [Share images](share-images.
 | `paca image save <image> [--to <reference>]` | Save an artifact in the local store. The default reference is `paca://local/<image>:latest`. |
 | `paca image push <image> [--to <reference>] [--prefix <prefix>]` | Publish an artifact to a remote store. |
 | `paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>]` | Materialize a stored artifact as a local image. The default name is the last segment of the reference's image path. |
-| `paca image prune [--images] [--age <seconds-or-duration>] [--dry-run]` | Remove unreferenced artifact blobs. With `--images`, also consider old pulled images. |
+| `paca image prune [--images] [--age <seconds-or-duration>] [--dry-run]` | Remove unreferenced artifact blobs. With `--images`, also consider old pulled images; imported local bases are preserved. |
 
 For `image push --to`, `image pull`, and `build -t`, a reference can be a
 logical `paca://...` name or a self-contained Git+LFS locator whose `.git/`

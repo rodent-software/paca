@@ -44,7 +44,8 @@ host. You can then [store and share the result](share-images.md).
 
 Run `paca image prune --images --dry-run` to preview how much space Paca can
 recover from unreferenced artifacts and old pulled images. Omit
-`--dry-run` to reclaim that space.
+`--dry-run` to reclaim that space. Local bases created with `paca image import`
+are not removed, because they cannot be reproduced from a store.
 
 Next, [build an image with a Pacafile](build-image.md) or
 [share an image through a remote store](share-images.md).

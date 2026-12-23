@@ -30,6 +30,12 @@ paca rm macos-check
 
 Paca prepares `/workspace` and `/cache` as writable paths in the guest.
 
+An image created with `paca image import` is a local base: `paca image prune
+--images` preserves it even when it is older than the age limit. Images pulled
+from a store are cached copies and can be reclaimed after the age limit. On a
+macOS runner used for releases, verify `tahoe-base` with
+`scripts/check-macos-release.sh` before pushing a tag.
+
 ## Add Xcode
 
 To add Xcode to a prepared image, start on a Mac with Xcode installed.

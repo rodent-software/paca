@@ -32,6 +32,32 @@ The LaunchAgent runs under the login account and logs to
 `PACA_HOME` if your Paca binary or image store lives elsewhere. A prepared macOS
 image such as `tahoe-base` is still required for `macos/arm64` jobs.
 
+## Prepare the macOS image
+
+Vole resolves a job's local image name, such as `tahoe-base`, from Paca's local
+store before the job's steps run. If it is missing, the job fails during Set up
+runner. Import and prepare a macOS disk and NVRAM on the runner:
+
+```sh
+paca image import tahoe-base --os macos --arch arm64 --disk disk.img --nvram nvram.bin
+PACA_GUEST_PASSWORD=<admin-password> paca image prepare tahoe-base
+```
+
+The runner's periodic `paca image prune --images` preserves imported local bases,
+so `tahoe-base` is not reclaimed when it goes unused between releases. A pulled
+image (`paca image pull <reference> --name tahoe-base`) is an artifact cache and
+can be reclaimed by the runner's `--image-max-age`; re-pull or re-run the check
+before relying on it.
+
+Before running a release job, check the runner with the repository's preflight:
+
+```sh
+scripts/check-macos-release.sh
+```
+
+It fails early with provisioning commands and the manual Darwin build fallback
+if the image is missing, unprepared, for the wrong guest, or incomplete.
+
 ## Job contract
 
 Set the job's `guest` to `macos-arm64` and its `image` to the prepared
