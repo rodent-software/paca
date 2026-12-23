@@ -1,6 +1,6 @@
 ---
 title: "Document the published Paca container image"
-state: open
+state: closed
 author: keenan
 created: 2026-12-23T03:54:06Z
 labels:
