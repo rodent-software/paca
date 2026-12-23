@@ -1,11 +1,15 @@
 ---
 title: "runtime: commit Linux rootfs runs on macOS"
-state: open
+state: merged
 author: keenan
 base: main
 head: a8941aab319d87fb5a675b85d4593b710b2441c8
 head_ref: fix/linux-rootfs-commit-darwin
 created: 2026-12-23T18:18:30Z
+merged_base: 7f99f946b3332c3baacab00b81c7ee66255d9bfc
+merged_head: aea81249ad383df26b77d3fc0b16036d1d8b55ea
+merged_by: keenan
+merged_at: 2026-12-23T18:18:55Z
 ---
 Linux rootfs runs on macOS VZ previously refused `paca image commit` because memory and disk runs keep their merged rootfs in a guest-side overlay that disappears when the VM stops.
 
