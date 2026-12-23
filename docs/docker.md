@@ -33,7 +33,19 @@ passthrough. Paca still installs natively on macOS through
 Virtualization.framework. Linux/arm64 KVM is experimental in this release, as
 it is on the host; `linux/amd64` is the production path.
 
-## Build the image
+## Pull the published image
+
+Release images are published on GitHub Container Registry for `linux/amd64`
+and `linux/arm64`:
+
+```sh
+docker pull ghcr.io/rodent-software/paca:v0.3.0
+```
+
+Release tags are published as both `vX.Y.Z` and `X.Y.Z`; `latest` and
+`sha-<short>` follow `main`. Pin a release tag for a deployed runner.
+
+## Build from source
 
 From a Paca checkout:
 
@@ -49,7 +61,7 @@ remote stores, and `openssh-client` for SSH remotes.
 Pin a version and build another host architecture with BuildKit:
 
 ```sh
-docker build --build-arg VERSION=0.2.0 -t paca .
+docker build --build-arg VERSION=0.3.0 -t paca .
 docker buildx build --platform linux/amd64,linux/arm64 -t paca .
 ```
 
@@ -61,16 +73,20 @@ first.
 
 ## Run Paca
 
+The examples use the release image
+`ghcr.io/rodent-software/paca:v0.3.0`; substitute another tag from above, or
+`paca` if you built the image locally.
+
 ```sh
 docker run --rm \
   --device /dev/kvm \
   -v paca-home:/var/lib/paca \
-  paca version
+  ghcr.io/rodent-software/paca:v0.3.0 version
 
 docker run --rm \
   --device /dev/kvm \
   -v paca-home:/var/lib/paca \
-  paca capabilities
+  ghcr.io/rodent-software/paca:v0.3.0 capabilities
 ```
 
 The `PACA_HOME` directory is `/var/lib/paca`; mount a volume there so images,
@@ -92,14 +108,14 @@ docker run --rm \
   --device /dev/kvm \
   -v paca-home:/var/lib/paca \
   -v "$HOME/.ssh:/root/.ssh:ro" \
-  paca image pull \
+  ghcr.io/rodent-software/paca:v0.3.0 image pull \
     ssh://git@rodent.software/paca.git/images/alpine:3.22.8-amd64 \
     --name paca-quickstart
 
 docker run --rm \
   --device /dev/kvm \
   -v paca-home:/var/lib/paca \
-  paca run paca-quickstart -- /bin/busybox uname -s
+  ghcr.io/rodent-software/paca:v0.3.0 run paca-quickstart -- /bin/busybox uname -s
 ```
 
 To import a rootfs from the host instead:
@@ -109,7 +125,7 @@ docker run --rm \
   --device /dev/kvm \
   -v paca-home:/var/lib/paca \
   -v "$PWD/rootfs:/rootfs:ro" \
-  paca image import alpine --rootfs /rootfs
+  ghcr.io/rodent-software/paca:v0.3.0 image import alpine --rootfs /rootfs
 ```
 
 For a `paca://` reference, also give the container the remote:
@@ -120,7 +136,7 @@ docker run --rm \
   -v paca-home:/var/lib/paca \
   -v "$HOME/.ssh:/root/.ssh:ro" \
   -e PACA_REMOTE=ssh://git@forge.example.com:2222/paca.git \
-  paca image pull paca://forge.example.com/paca/images/alpine:3.22.8-amd64
+  ghcr.io/rodent-software/paca:v0.3.0 image pull paca://forge.example.com/paca/images/alpine:3.22.8-amd64
 ```
 
 ## Run a Vole runner in the image
@@ -137,7 +153,7 @@ docker run --rm --init \
   -v "$HOME/.ssh:/root/.ssh:ro" \
   -v "$PWD/vole-linux-amd64:/usr/local/bin/vole:ro" \
   -e PACA_REMOTE=ssh://git@forge.example.com:2222/paca.git \
-  paca vole runner \
+  ghcr.io/rodent-software/paca:v0.3.0 vole runner \
     --remote ssh://git@forge.example.com:2222 \
     --dir /var/lib/vole-runner \
     --known-hosts /root/.ssh/known_hosts \
