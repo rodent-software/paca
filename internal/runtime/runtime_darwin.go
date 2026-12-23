@@ -1002,14 +1002,16 @@ func Shutdown(homeDir, name string) error {
 	return Stop(homeDir, name, false)
 }
 
-// Commit copies a run's disk, NVRAM and agent marker into a new image.
+// Commit creates a new image from a run. Linux rootfs runs export their merged
+// rootfs through the agent or copy a host-visible rootfs; macOS runs copy their
+// disk, NVRAM and agent marker.
 func Commit(homeDir, runName, imageName string, force bool) error {
 	state, err := Find(homeDir, runName)
 	if err != nil {
 		return err
 	}
-	if img, err := image.Load(state.ImageDirectory); err == nil && img.Config.OS == "linux" {
-		return fmt.Errorf("image commit is not supported for Linux rootfs runs on macOS; the overlay is discarded with the VM")
+	if img, err := image.Load(state.RunDirectory); err == nil && img.Config.OS == "linux" {
+		return commitRootfs(homeDir, runName, imageName, force)
 	}
 	if state.IsAlive() {
 		if err := Shutdown(homeDir, runName); err != nil {
