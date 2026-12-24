@@ -23,6 +23,10 @@ typedef struct PacaVZ {
     dispatch_semaphore_t pendingSockets;
     unsigned int socketPort;
     int socketClosed;
+
+    // Startup provisioning objects retained for the lifetime of the VM.
+    NSObject *startOptions;
+    NSObject *provisioningOptions;
 } PacaVZ;
 
 @interface PacaVZSocketDelegate : NSObject <VZVirtioSocketListenerDelegate>
@@ -69,6 +73,7 @@ static PacaVZ *paca_vz_create(const char *disk_path,
                               int network_fd,
                               const char *mac_address,
                               const char *shares_json,
+                              int enable_graphics,
                               char **error) {
     @autoreleasepool {
         VZMacHardwareModel *hardware = nil;
@@ -233,10 +238,22 @@ static PacaVZ *paca_vz_create(const char *disk_path,
             configuration.directorySharingDevices = devices;
         }
 
-        configuration.graphicsDevices = @[];
-        configuration.audioDevices = @[];
+        if (enable_graphics) {
+            VZMacGraphicsDeviceConfiguration *graphics =
+                [[[VZMacGraphicsDeviceConfiguration alloc] init] autorelease];
+            VZMacGraphicsDisplayConfiguration *display =
+                [[[VZMacGraphicsDisplayConfiguration alloc]
+                    initWithWidthInPixels:1920
+                           heightInPixels:1080
+                           pixelsPerInch:80] autorelease];
+            graphics.displays = @[display];
+            configuration.graphicsDevices = @[graphics];
+        } else {
+            configuration.graphicsDevices = @[];
+        }
         configuration.keyboards = @[];
         configuration.pointingDevices = @[];
+        configuration.audioDevices = @[];
 
         nativeError = nil;
         if (![configuration validateWithError:&nativeError]) {
@@ -280,7 +297,9 @@ static PacaVZ *paca_vz_create(const char *disk_path,
                               int network_fd,
                               const char *mac_address,
                               const char *shares_json,
+                              int enable_graphics,
                               char **error) {
+    (void)enable_graphics;
     (void)disk_path;
     (void)nvram_path;
     (void)hardware_base64;
@@ -589,6 +608,8 @@ static void paca_vz_free(PacaVZ *vz) {
     if (vz->configuration != nil) [vz->configuration release];
     if (vz->socketListener != nil) [vz->socketListener release];
     if (vz->socketDelegate != nil) [(id)vz->socketDelegate release];
+    if (vz->startOptions != nil) [vz->startOptions release];
+    if (vz->provisioningOptions != nil) [vz->provisioningOptions release];
     if (vz->queue != NULL) dispatch_release(vz->queue);
     free(vz);
 }
@@ -615,6 +636,77 @@ static int paca_vz_start(PacaVZ *vz, char **error) {
         return 1;
     }
     return 0;
+}
+
+static int paca_vz_start_with_provisioning(PacaVZ *vz,
+                                             const char *full_name,
+                                             const char *username,
+                                             const char *password,
+                                             char **error) {
+    if (vz == NULL || vz->vm == nil) {
+        paca_vz_set_error(error, @"virtual machine is not initialized");
+        return 1;
+    }
+#if defined(__arm64__)
+    if (@available(macOS 27.0, *)) {
+        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+        __block char *failure = NULL;
+        dispatch_async(vz->queue, ^{
+            @autoreleasepool {
+                VZMacGuestProvisioningOptions *provisioning =
+                    [[VZMacGuestProvisioningOptions alloc] init];
+                provisioning.fullName = [NSString stringWithUTF8String:full_name != NULL ? full_name : "Paca Admin"];
+                provisioning.username = [NSString stringWithUTF8String:username != NULL ? username : "admin"];
+                provisioning.password = [NSString stringWithUTF8String:password != NULL ? password : "admin"];
+                provisioning.enablesRemoteLogin = YES;
+                provisioning.logsInAutomatically = NO;
+
+                NSError *validationError = nil;
+                if (![provisioning validateWithError:&validationError]) {
+                    failure = strdup(validationError != nil
+                        ? [[validationError localizedDescription] UTF8String]
+                        : "invalid macOS guest provisioning options");
+                    [provisioning release];
+                    dispatch_semaphore_signal(semaphore);
+                    return;
+                }
+                VZMacOSVirtualMachineStartOptions *options =
+                    [[VZMacOSVirtualMachineStartOptions alloc] init];
+                NSError *setError = nil;
+                if (![options setGuestProvisioningOptions:provisioning error:&setError]) {
+                    failure = strdup(setError != nil
+                        ? [[setError localizedDescription] UTF8String]
+                        : "could not set macOS guest provisioning options");
+                    [options release];
+                    [provisioning release];
+                    dispatch_semaphore_signal(semaphore);
+                    return;
+                }
+                if (vz->startOptions != nil) [vz->startOptions release];
+                if (vz->provisioningOptions != nil) [vz->provisioningOptions release];
+                vz->startOptions = options;
+                vz->provisioningOptions = provisioning;
+                [vz->vm startWithOptions:options completionHandler:^(NSError *nativeError) {
+                    @autoreleasepool {
+                        if (nativeError != nil) {
+                            failure = strdup([[nativeError localizedDescription] UTF8String]);
+                        }
+                    }
+                    dispatch_semaphore_signal(semaphore);
+                }];
+            }
+        });
+        dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+        dispatch_release(semaphore);
+        if (failure != NULL) {
+            if (error != NULL) *error = failure; else free(failure);
+            return 1;
+        }
+        return 0;
+    }
+#endif
+    paca_vz_set_error(error, @"macOS guest provisioning is not supported by this host (requires macOS 27 or newer on Apple silicon)");
+    return 1;
 }
 
 static int paca_vz_stop(PacaVZ *vz, char **error) {
@@ -823,6 +915,247 @@ static int paca_vz_connect(PacaVZ *vz, unsigned int port, int *out_fd, char **er
 static int paca_vz_state(PacaVZ *vz) {
     if (vz == NULL || vz->vm == nil) return 0;
     return (int)vz->vm.state;
+}
+
+
+#if defined(__arm64__)
+static VZMacOSInstaller *paca_vz_active_installer = nil;
+
+static int paca_vz_install_macos(const char *restore_image_path,
+                                 const char *disk_path,
+                                 const char *nvram_path,
+                                 unsigned int cpu_count,
+                                 unsigned long long memory_size,
+                                 char **hardware_out,
+                                 char **ecid_out,
+                                 unsigned int *cpu_out,
+                                 unsigned long long *memory_out,
+                                 char **error) {
+    @autoreleasepool {
+        if (restore_image_path == NULL || restore_image_path[0] == '\0' ||
+            disk_path == NULL || disk_path[0] == '\0' ||
+            nvram_path == NULL || nvram_path[0] == '\0') {
+            paca_vz_set_error(error, @"restore image, disk and NVRAM paths are required");
+            return 1;
+        }
+
+        NSURL *restoreURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:restore_image_path]];
+        NSURL *diskURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:disk_path]];
+        NSURL *nvramURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:nvram_path]];
+
+        dispatch_semaphore_t loadSemaphore = dispatch_semaphore_create(0);
+        __block VZMacOSConfigurationRequirements *requirements = nil;
+        __block char *loadFailure = NULL;
+        [VZMacOSRestoreImage loadFileURL:restoreURL
+                      completionHandler:^(VZMacOSRestoreImage *restoreImage, NSError *nativeError) {
+            @autoreleasepool {
+                if (restoreImage == nil) {
+                    NSString *message = nativeError != nil
+                        ? [nativeError localizedDescription]
+                        : @"could not load macOS restore image";
+                    loadFailure = strdup([message UTF8String]);
+                } else if (!restoreImage.isSupported) {
+                    loadFailure = strdup("macOS restore image is not supported by this host");
+                } else {
+                    VZMacOSConfigurationRequirements *supported = restoreImage.mostFeaturefulSupportedConfiguration;
+                    if (supported == nil) {
+                        loadFailure = strdup("macOS restore image has no supported configuration on this host");
+                    } else {
+                        requirements = [supported retain];
+                    }
+                }
+            }
+            dispatch_semaphore_signal(loadSemaphore);
+        }];
+        dispatch_semaphore_wait(loadSemaphore, DISPATCH_TIME_FOREVER);
+        dispatch_release(loadSemaphore);
+        if (loadFailure != NULL) {
+            if (requirements != nil) [requirements release];
+            if (error != NULL) *error = loadFailure; else free(loadFailure);
+            return 1;
+        }
+        if (requirements == nil) {
+            paca_vz_set_error(error, @"macOS restore image has no supported configuration on this host");
+            return 1;
+        }
+
+        VZMacHardwareModel *hardware = requirements.hardwareModel;
+        if (hardware == nil || !hardware.isSupported) {
+            [requirements release];
+            paca_vz_set_error(error, @"macOS hardware model is not supported by this host");
+            return 1;
+        }
+
+        NSUInteger minimumCPU = requirements.minimumSupportedCPUCount;
+        uint64_t minimumMemory = requirements.minimumSupportedMemorySize;
+        unsigned int cpu = cpu_count;
+        if ((NSUInteger)cpu < minimumCPU) cpu = (unsigned int)minimumCPU;
+        if (cpu == 0) cpu = 4;
+        unsigned long long memory = memory_size;
+        if (memory < minimumMemory) memory = minimumMemory;
+        if (memory == 0) memory = (8ULL << 30);
+
+        VZMacMachineIdentifier *identifier = [[[VZMacMachineIdentifier alloc] init] autorelease];
+        if (identifier == nil) {
+            [requirements release];
+            paca_vz_set_error(error, @"could not create a Mac machine identifier");
+            return 1;
+        }
+
+        NSError *nativeError = nil;
+        VZMacAuxiliaryStorage *auxiliary =
+            [[[VZMacAuxiliaryStorage alloc] initCreatingStorageAtURL:nvramURL
+                                                         hardwareModel:hardware
+                                                               options:VZMacAuxiliaryStorageInitializationOptionAllowOverwrite
+                                                                 error:&nativeError] autorelease];
+        if (auxiliary == nil) {
+            [requirements release];
+            paca_vz_set_error(error, nativeError != nil
+                ? [nativeError localizedDescription]
+                : @"could not create the Mac auxiliary storage");
+            return 1;
+        }
+
+        VZMacPlatformConfiguration *platform = [[[VZMacPlatformConfiguration alloc] init] autorelease];
+        platform.hardwareModel = hardware;
+        platform.machineIdentifier = identifier;
+        platform.auxiliaryStorage = auxiliary;
+
+        VZMacOSBootLoader *bootLoader = [[[VZMacOSBootLoader alloc] init] autorelease];
+        VZVirtualMachineConfiguration *configuration = [[[VZVirtualMachineConfiguration alloc] init] autorelease];
+        configuration.bootLoader = bootLoader;
+        configuration.platform = platform;
+        configuration.CPUCount = cpu;
+        configuration.memorySize = memory;
+
+        nativeError = nil;
+        VZDiskImageStorageDeviceAttachment *attachment =
+            [[[VZDiskImageStorageDeviceAttachment alloc]
+                initWithURL:diskURL
+                   readOnly:NO
+                cachingMode:VZDiskImageCachingModeCached
+          synchronizationMode:VZDiskImageSynchronizationModeFsync
+                      error:&nativeError] autorelease];
+        if (attachment == nil) {
+            [requirements release];
+            paca_vz_set_error(error, nativeError != nil
+                ? [nativeError localizedDescription]
+                : @"could not attach the macOS disk");
+            return 1;
+        }
+        VZVirtioBlockDeviceConfiguration *block =
+            [[[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:attachment] autorelease];
+        configuration.storageDevices = @[block];
+        VZVirtioEntropyDeviceConfiguration *entropy =
+            [[[VZVirtioEntropyDeviceConfiguration alloc] init] autorelease];
+        configuration.entropyDevices = @[entropy];
+        configuration.graphicsDevices = @[];
+        configuration.audioDevices = @[];
+        configuration.keyboards = @[];
+        configuration.pointingDevices = @[];
+
+        nativeError = nil;
+        if (![configuration validateWithError:&nativeError]) {
+            [requirements release];
+            paca_vz_set_error(error, nativeError != nil
+                ? [nativeError localizedDescription]
+                : @"invalid macOS installer virtual machine configuration");
+            return 1;
+        }
+
+        dispatch_queue_t queue = dispatch_queue_create("dev.paca.vz.install", DISPATCH_QUEUE_SERIAL);
+        VZVirtualMachine *vm = [[[VZVirtualMachine alloc] initWithConfiguration:configuration queue:queue] autorelease];
+        if (vm == nil) {
+            dispatch_release(queue);
+            [requirements release];
+            paca_vz_set_error(error, @"could not create the macOS installer virtual machine");
+            return 1;
+        }
+
+        dispatch_semaphore_t installSemaphore = dispatch_semaphore_create(0);
+        __block char *installFailure = NULL;
+        dispatch_async(queue, ^{
+            @autoreleasepool {
+                VZMacOSInstaller *installer =
+                    [[VZMacOSInstaller alloc] initWithVirtualMachine:vm restoreImageURL:restoreURL];
+                @synchronized([VZMacOSInstaller class]) {
+                    paca_vz_active_installer = installer;
+                }
+                [installer installWithCompletionHandler:^(NSError *installError) {
+                    @autoreleasepool {
+                        if (installError != nil) {
+                            installFailure = strdup([[installError localizedDescription] UTF8String]);
+                        }
+                    }
+                    @synchronized([VZMacOSInstaller class]) {
+                        if (paca_vz_active_installer == installer) {
+                            paca_vz_active_installer = nil;
+                        }
+                    }
+                    [installer release];
+                    dispatch_semaphore_signal(installSemaphore);
+                }];
+            }
+        });
+        dispatch_semaphore_wait(installSemaphore, DISPATCH_TIME_FOREVER);
+        dispatch_release(installSemaphore);
+        dispatch_release(queue);
+        if (installFailure != NULL) {
+            [requirements release];
+            if (error != NULL) *error = installFailure; else free(installFailure);
+            return 1;
+        }
+
+        NSString *hardwareText = [hardware.dataRepresentation base64EncodedStringWithOptions:0];
+        NSString *ecidText = [identifier.dataRepresentation base64EncodedStringWithOptions:0];
+        if (hardwareText == nil || ecidText == nil) {
+            [requirements release];
+            paca_vz_set_error(error, @"could not encode the Mac hardware model or machine identifier");
+            return 1;
+        }
+        if (hardware_out != NULL) *hardware_out = strdup([hardwareText UTF8String]);
+        if (ecid_out != NULL) *ecid_out = strdup([ecidText UTF8String]);
+        if (cpu_out != NULL) *cpu_out = cpu;
+        if (memory_out != NULL) *memory_out = memory;
+        [requirements release];
+        return 0;
+    }
+}
+#else
+static int paca_vz_install_macos(const char *restore_image_path,
+                                 const char *disk_path,
+                                 const char *nvram_path,
+                                 unsigned int cpu_count,
+                                 unsigned long long memory_size,
+                                 char **hardware_out,
+                                 char **ecid_out,
+                                 unsigned int *cpu_out,
+                                 unsigned long long *memory_out,
+                                 char **error) {
+    (void)restore_image_path;
+    (void)disk_path;
+    (void)nvram_path;
+    (void)cpu_count;
+    (void)memory_size;
+    (void)hardware_out;
+    (void)ecid_out;
+    (void)cpu_out;
+    (void)memory_out;
+    paca_vz_set_error(error, @"macOS restore image installation requires Apple silicon");
+    return 1;
+}
+#endif
+
+static void paca_vz_cancel_macos_install(void) {
+#if defined(__arm64__)
+    @autoreleasepool {
+        @synchronized([VZMacOSInstaller class]) {
+            if (paca_vz_active_installer != nil) {
+                [paca_vz_active_installer.progress cancel];
+            }
+        }
+    }
+#endif
 }
 
 #endif

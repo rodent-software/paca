@@ -88,6 +88,35 @@ type Config struct {
 	InitramfsPath string
 	KernelCmdline string
 	SerialLog     string
+
+	// Provisioning configures the first boot of a freshly installed macOS
+	// guest. It requires a host with the macOS 27 guest provisioning API.
+	Provisioning *Provisioning
+}
+
+// Provisioning configures first-boot macOS guest setup.
+type Provisioning struct {
+	FullName string
+	Username string
+	Password string
+}
+
+// InstallMacOSOptions describe an IPSW installation into a raw disk.
+type InstallMacOSOptions struct {
+	RestoreImagePath string
+	DiskPath         string
+	NVRAMPath        string
+	CPUCount         uint
+	MemoryBytes      uint64
+}
+
+// InstallMacOSResult reports the identity and sizing chosen for the installed
+// macOS guest.
+type InstallMacOSResult struct {
+	HardwareModel string
+	ECID          string
+	CPUCount      uint
+	MemoryBytes   uint64
 }
 
 // Share is one host directory exported over virtiofs.
@@ -99,8 +128,9 @@ type Share struct {
 
 // VM is one VZ virtual machine.
 type VM struct {
-	mu  sync.Mutex
-	ptr *C.PacaVZ
+	mu        sync.Mutex
+	ptr       *C.PacaVZ
+	provision *Provisioning
 }
 
 // New builds and validates a disk VM configuration.
@@ -142,14 +172,25 @@ func New(config Config) (*VM, error) {
 	defer C.free(unsafe.Pointer(mac))
 	defer C.free(unsafe.Pointer(sharesJSON))
 
+	enableGraphics := C.int(0)
+	if config.Provisioning != nil {
+		// First-boot macOS provisioning completes Setup Assistant; it needs a
+		// display even though later boots and normal runs stay headless.
+		enableGraphics = 1
+	}
 	var cErr *C.char
 	ptr := C.paca_vz_create(disk, nvram, hardware, ecid,
 		C.uint(config.CPUCount), C.ulonglong(config.MemoryBytes),
-		network, C.int(config.NetworkFD), mac, sharesJSON, &cErr)
+		network, C.int(config.NetworkFD), mac, sharesJSON, enableGraphics, &cErr)
 	if ptr == nil {
 		return nil, takeError(cErr)
 	}
-	return &VM{ptr: ptr}, nil
+	vm := &VM{ptr: ptr}
+	if config.Provisioning != nil {
+		provisioning := *config.Provisioning
+		vm.provision = &provisioning
+	}
+	return vm, nil
 }
 
 // NewLinux builds a Virtualization.framework VM booting a Linux kernel. It is
@@ -205,6 +246,74 @@ func NewLinux(config Config) (*VM, error) {
 	return &VM{ptr: ptr}, nil
 }
 
+// InstallMacOS loads a local Apple restore image, creates the Mac platform
+// identity and auxiliary storage, and installs macOS into diskPath synchronously.
+// Context cancellation asks Virtualization.framework to cancel the install and
+// waits for it to unwind before returning.
+func InstallMacOS(ctx context.Context, options InstallMacOSOptions) (InstallMacOSResult, error) {
+	if err := ctx.Err(); err != nil {
+		return InstallMacOSResult{}, err
+	}
+	if options.RestoreImagePath == "" || options.DiskPath == "" || options.NVRAMPath == "" {
+		return InstallMacOSResult{}, errors.New("restore image, disk and NVRAM paths are required")
+	}
+	restore := C.CString(options.RestoreImagePath)
+	disk := C.CString(options.DiskPath)
+	nvram := C.CString(options.NVRAMPath)
+	defer C.free(unsafe.Pointer(restore))
+	defer C.free(unsafe.Pointer(disk))
+	defer C.free(unsafe.Pointer(nvram))
+
+	type installOutcome struct {
+		result InstallMacOSResult
+		err    error
+	}
+	done := make(chan installOutcome, 1)
+	go func() {
+		var hardware, ecid *C.char
+		var cpu C.uint
+		var memory C.ulonglong
+		var cErr *C.char
+		if C.paca_vz_install_macos(restore, disk, nvram,
+			C.uint(options.CPUCount), C.ulonglong(options.MemoryBytes),
+			&hardware, &ecid, &cpu, &memory, &cErr) != 0 {
+			done <- installOutcome{err: takeError(cErr)}
+			return
+		}
+		result := InstallMacOSResult{
+			CPUCount:    uint(cpu),
+			MemoryBytes: uint64(memory),
+		}
+		if hardware != nil {
+			result.HardwareModel = C.GoString(hardware)
+			C.free(unsafe.Pointer(hardware))
+		}
+		if ecid != nil {
+			result.ECID = C.GoString(ecid)
+			C.free(unsafe.Pointer(ecid))
+		}
+		done <- installOutcome{result: result}
+	}()
+
+	select {
+	case outcome := <-done:
+		if outcome.err != nil {
+			return InstallMacOSResult{}, outcome.err
+		}
+		if err := ctx.Err(); err != nil {
+			return InstallMacOSResult{}, err
+		}
+		return outcome.result, nil
+	case <-ctx.Done():
+		C.paca_vz_cancel_macos_install()
+		outcome := <-done
+		if outcome.err != nil {
+			return InstallMacOSResult{}, fmt.Errorf("%w (install: %v)", ctx.Err(), outcome.err)
+		}
+		return InstallMacOSResult{}, ctx.Err()
+	}
+}
+
 // Start boots the VM. The underlying VZ operation is synchronous on the VZ
 // queue; context cancellation only prevents starting a new call.
 func (v *VM) Start(ctx context.Context) error {
@@ -218,6 +327,18 @@ func (v *VM) Start(ctx context.Context) error {
 		return errors.New("virtual machine is closed")
 	}
 	var cErr *C.char
+	if v.provision != nil {
+		fullName := C.CString(v.provision.FullName)
+		username := C.CString(v.provision.Username)
+		password := C.CString(v.provision.Password)
+		defer C.free(unsafe.Pointer(fullName))
+		defer C.free(unsafe.Pointer(username))
+		defer C.free(unsafe.Pointer(password))
+		if C.paca_vz_start_with_provisioning(ptr, fullName, username, password, &cErr) != 0 {
+			return takeError(cErr)
+		}
+		return nil
+	}
 	if C.paca_vz_start(ptr, &cErr) != 0 {
 		return takeError(cErr)
 	}

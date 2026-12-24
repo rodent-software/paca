@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,12 @@ type PrepareOptions struct {
 	Timeout  time.Duration
 	Force    bool
 	Keep     bool
+	// Fresh marks an image that was just installed from an IPSW. Its first boot
+	// uses Virtualization.framework guest provisioning to create the admin
+	// account and enable Remote Login before the normal SSH agent install.
+	Fresh    bool
+	FullName string
+	Context  context.Context
 }
 
 // Prepare installs the guest agent into an image that has no agent yet.
@@ -122,24 +129,32 @@ func Prepare(homeDir, imageName string, options PrepareOptions) error {
 	}
 	cpu := config.CPUCount
 	memory := config.MemorySize
+	vzConfig := &hypervisor.VZConfig{
+		DiskPath:      filepath.Join(runDir, "disk.img"),
+		NVRAMPath:     filepath.Join(runDir, "nvram.bin"),
+		HardwareModel: config.HardwareModel,
+		ECID:          config.ECID,
+		MACAddress:    mac,
+	}
+	vzConfig.Provisioning = prepareProvisioning(options)
 	machine, err := vz.NewMachine(hypervisor.Spec{
 		Directory:   runDir,
 		CPUCount:    cpu,
 		MemoryBytes: memory,
 		Network:     "nat",
-		VZ: &hypervisor.VZConfig{
-			DiskPath:      filepath.Join(runDir, "disk.img"),
-			NVRAMPath:     filepath.Join(runDir, "nvram.bin"),
-			HardwareModel: config.HardwareModel,
-			ECID:          config.ECID,
-			MACAddress:    mac,
-		},
+		VZ:          vzConfig,
 	})
 	if err != nil {
 		return err
 	}
 	defer machine.Close()
-	ctx := context.Background()
+	ctx := options.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := machine.Start(ctx); err != nil {
 		return err
 	}
@@ -150,7 +165,7 @@ func Prepare(homeDir, imageName string, options PrepareOptions) error {
 		}
 	}()
 
-	hostAddress, err := waitForSSH(mac, options.Timeout)
+	hostAddress, err := waitForSSH(ctx, mac, options.Timeout)
 	if err != nil {
 		return err
 	}
@@ -178,7 +193,7 @@ func Prepare(homeDir, imageName string, options PrepareOptions) error {
 	if err != nil || status != 0 || strings.TrimSpace(uid.String()) != "0" {
 		return fmt.Errorf("agent self-test failed (status %d, uid %q): %v", status, uid.String(), err)
 	}
-	_, _ = runner.run([]string{"/bin/sh", "-c", "sudo -n /sbin/shutdown -h now"}, nil, 30*time.Second)
+	_, _ = runner.sudo("/sbin/shutdown -h now", 30*time.Second)
 	deadline := time.Now().Add(180 * time.Second)
 	for machine.State() != "stopped" && time.Now().Before(deadline) {
 		time.Sleep(500 * time.Millisecond)
@@ -211,6 +226,21 @@ func Prepare(homeDir, imageName string, options PrepareOptions) error {
 	}
 	cleanup = false
 	return nil
+}
+
+func prepareProvisioning(options PrepareOptions) *hypervisor.GuestProvisioning {
+	if !options.Fresh {
+		return nil
+	}
+	fullName := strings.TrimSpace(options.FullName)
+	if fullName == "" {
+		fullName = "Paca Admin"
+	}
+	return &hypervisor.GuestProvisioning{
+		FullName: fullName,
+		Username: "admin",
+		Password: options.Password,
+	}
 }
 
 type sshResult struct {
@@ -292,18 +322,33 @@ func (r sshRunner) run(command []string, stdin []byte, timeout time.Duration) (s
 	}
 }
 
-func waitForSSH(mac string, timeout time.Duration) (string, error) {
+func (r sshRunner) sudo(command string, timeout time.Duration) (sshResult, error) {
+	return r.run([]string{"/usr/bin/sudo", "-S", "-p", "", "/bin/sh", "-c", command},
+		[]byte(r.password+"\n"), timeout)
+}
+
+func waitForSSH(ctx context.Context, mac string, timeout time.Duration) (string, error) {
 	deadline := time.Now().Add(timeout)
 	var last string
 	for time.Now().Before(deadline) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if address := leaseForMAC(mac); address != "" {
 			last = address
 			cmd := exec.Command("/usr/bin/nc", "-z", "-G", "1", address, "22")
 			if err := cmd.Run(); err == nil {
 				return address, nil
 			}
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
 	if last != "" {
 		return "", fmt.Errorf("guest did not accept SSH within %s (last address %s)", timeout, last)
@@ -316,24 +361,59 @@ func leaseForMAC(mac string) string {
 	if err != nil {
 		return ""
 	}
-	wanted := strings.ToLower(strings.ReplaceAll(mac, ":", ""))
+	return leaseAddressForMAC(string(data), mac)
+}
+
+// leaseAddressForMAC finds the most recent DHCP lease for mac in the
+// /var/db/dhcpd_leases format. Virtualization.framework records hardware
+// addresses like "1,2:e:52:b:10:a2" with unpadded octets, so both sides are
+// normalized before comparing.
+func leaseAddressForMAC(data, mac string) string {
+	wanted := normalizeMAC(mac)
+	if wanted == "" {
+		return ""
+	}
 	var found string
-	for _, block := range strings.Split(string(data), "}") {
+	for _, block := range strings.Split(data, "}") {
 		var hardware, address string
 		for _, line := range strings.Split(block, "\n") {
-			if strings.Contains(line, "hw_address=") {
-				hardware = strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.Split(line, "=")[len(strings.Split(line, "="))-1], ":", ""), " ", ""))
-			}
-			if strings.Contains(line, "ip_address=") {
-				parts := strings.Split(line, "=")
-				address = strings.TrimSpace(parts[len(parts)-1])
+			line = strings.TrimSpace(line)
+			switch {
+			case strings.HasPrefix(line, "hw_address="):
+				hardware = normalizeMAC(strings.TrimPrefix(line, "hw_address="))
+			case strings.HasPrefix(line, "ip_address="):
+				address = strings.TrimSpace(strings.TrimPrefix(line, "ip_address="))
 			}
 		}
-		if strings.Contains(hardware, wanted) && address != "" {
+		if hardware == wanted && address != "" {
 			found = address
 		}
 	}
 	return found
+}
+
+func normalizeMAC(value string) string {
+	value = strings.TrimSpace(value)
+	if index := strings.LastIndex(value, ","); index >= 0 {
+		value = strings.TrimSpace(value[index+1:])
+	}
+	parts := strings.Split(value, ":")
+	if len(parts) != 6 {
+		compact := strings.ToLower(strings.ReplaceAll(value, ":", ""))
+		if len(compact) != 12 {
+			return ""
+		}
+		return compact
+	}
+	var normalized strings.Builder
+	for _, part := range parts {
+		parsed, err := strconv.ParseUint(strings.TrimSpace(part), 16, 8)
+		if err != nil {
+			return ""
+		}
+		fmt.Fprintf(&normalized, "%02x", parsed)
+	}
+	return normalized.String()
 }
 
 func installAgent(runner sshRunner, agent []byte, port uint32) error {
@@ -341,11 +421,14 @@ func installAgent(runner sshRunner, agent []byte, port uint32) error {
 		return fmt.Errorf("upload agent: %v %s", err, result.stderr)
 	}
 	sudo := func(command string) error {
-		result, err := runner.run([]string{"/bin/sh", "-c", "sudo -n " + command}, nil, 120*time.Second)
+		result, err := runner.sudo(command, 120*time.Second)
 		if err != nil || result.status != 0 {
 			return fmt.Errorf("sudo %s: %v %s", command, err, result.stderr)
 		}
 		return nil
+	}
+	if err := sudo("/bin/mkdir -p /usr/local/bin"); err != nil {
+		return err
 	}
 	if err := sudo("/usr/bin/install -m 0755 -o root -g wheel /tmp/paca-agent /usr/local/bin/paca-agent"); err != nil {
 		return err
@@ -354,37 +437,32 @@ func installAgent(runner sshRunner, agent []byte, port uint32) error {
 	if result, err := runner.run([]string{"/bin/sh", "-c", "cat > /tmp/dev.paca.agent.plist"}, []byte(plist), 30*time.Second); err != nil || result.status != 0 {
 		return fmt.Errorf("upload launchd plist: %v %s", err, result.stderr)
 	}
-	// launchd scans /Library/Apple/System/Library/LaunchDaemons with the
-	// system daemons early in boot. Jobs in /Library/LaunchDaemons wait for
-	// the ServiceManagement auxiliary bootstrapper (smd), which adds seconds
-	// to agent readiness on a cold boot.
-	if err := sudo("/bin/mkdir -p /Library/Apple/System/Library/LaunchDaemons"); err != nil {
+	// Recent macOS protects /Library/Apple with SIP, so install the daemon in
+	// the standard /Library/LaunchDaemons directory.
+	if err := sudo("/bin/mkdir -p /Library/LaunchDaemons"); err != nil {
 		return err
 	}
-	if err := sudo("/usr/bin/install -m 0644 -o root -g wheel /tmp/dev.paca.agent.plist /Library/Apple/System/Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
+	if err := sudo("/usr/bin/install -m 0644 -o root -g wheel /tmp/dev.paca.agent.plist /Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
 		return err
 	}
-	if err := sudo("/bin/rm -f /Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
-		return err
-	}
-	_, _ = runner.run([]string{"/bin/sh", "-c", "sudo -n /bin/launchctl bootout system/dev.paca.agent 2>/dev/null || true"}, nil, 30*time.Second)
-	if err := sudo("/bin/launchctl bootstrap system /Library/Apple/System/Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
+	_, _ = runner.sudo("/bin/launchctl bootout system/dev.paca.agent 2>/dev/null || true", 30*time.Second)
+	if err := sudo("/bin/launchctl bootstrap system /Library/LaunchDaemons/dev.paca.agent.plist"); err != nil {
 		return err
 	}
 	synthetic := `set -eu
 conf=/etc/synthetic.conf
 for name in workspace cache; do
   if ! /usr/bin/grep -Eq "^${name}([[:space:]]|$)" "$conf" 2>/dev/null; then
-    printf '%s\n' "$name" | sudo -n /usr/bin/tee -a "$conf" >/dev/null
+    printf '%s\n' "$name" | /usr/bin/tee -a "$conf" >/dev/null
   fi
 done
 if /usr/bin/grep -qx run "$conf" 2>/dev/null; then
-  sudo -n /usr/bin/sed -i '' '/^run$/d' "$conf"
+  /usr/bin/sed -i '' '/^run$/d' "$conf"
 fi
 if ! /usr/bin/grep -Eq "^run[[:space:]]+/private/var/run$" "$conf" 2>/dev/null; then
-  printf 'run\t/private/var/run\n' | sudo -n /usr/bin/tee -a "$conf" >/dev/null
+  printf 'run\t/private/var/run\n' | /usr/bin/tee -a "$conf" >/dev/null
 fi`
-	if result, err := runner.run([]string{"/bin/sh", "-c", synthetic}, nil, 60*time.Second); err != nil || result.status != 0 {
+	if result, err := runner.sudo(synthetic, 60*time.Second); err != nil || result.status != 0 {
 		return fmt.Errorf("configure synthetic directories: %v %s", err, result.stderr)
 	}
 	return nil

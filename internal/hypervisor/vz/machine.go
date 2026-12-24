@@ -43,6 +43,13 @@ func NewMachine(spec hypervisor.Spec) (hypervisor.Machine, error) {
 		config.ECID = spec.VZ.ECID
 		config.MACAddress = spec.VZ.MACAddress
 		config.NetworkFD = spec.VZ.NetworkFD
+		if spec.VZ.Provisioning != nil {
+			config.Provisioning = &Provisioning{
+				FullName: spec.VZ.Provisioning.FullName,
+				Username: spec.VZ.Provisioning.Username,
+				Password: spec.VZ.Provisioning.Password,
+			}
+		}
 	}
 	machine, err := New(config)
 	if err != nil {
