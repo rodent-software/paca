@@ -1,6 +1,6 @@
 ---
 title: "Windows HCS Linux guest: TestIncrementalRootfsSnapshotter fails"
-state: open
+state: closed
 author: keenan
 created: 2026-12-23T19:01:09Z
 labels:
