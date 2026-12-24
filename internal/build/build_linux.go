@@ -38,7 +38,12 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	defer stopSignals()
 	log := options.logWriter()
 	if plan.File.IsScratch() && cacheEnabled {
-		fmt.Fprintln(log, "paca: step caching is disabled for from: scratch Linux builds")
+		for _, step := range plan.File.Build.Steps {
+			if step.Cache {
+				fmt.Fprintln(log, "paca: step caching is disabled for from: scratch Linux builds")
+				break
+			}
+		}
 		cacheEnabled = false
 	}
 	buildStart := time.Now()
