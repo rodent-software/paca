@@ -1,11 +1,15 @@
 ---
 title: "Build the macOS release image from scratch"
-state: open
+state: merged
 author: keenan
 base: main
 head: 191518f6b8ebaf851211b084f974078a799d4681
 head_ref: feat/macos-scratch-release
 created: 2026-12-24T16:23:55Z
+merged_base: 299779c8ad7517c38709ac073e84d9581d627d3b
+merged_head: 191518f6b8ebaf851211b084f974078a799d4681
+merged_by: keenan
+merged_at: 2026-12-24T16:32:46Z
 ---
 ## Summary
 
