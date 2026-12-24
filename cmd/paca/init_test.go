@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	baseimages "rodent.software/paca/images"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/pacafile"
 )
@@ -41,6 +42,34 @@ func TestInitTemplateParsesAndRuns(t *testing.T) {
 		t.Fatalf("parsed template = %+v", file)
 	}
 	if _, err := pacafile.Resolve(file, "darwin", "arm64"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScratchInitTemplateParses(t *testing.T) {
+	entry := baseimages.CatalogEntry{
+		Name: "macos-27.3.1-arm64", OS: "macos", Arch: "arm64", Kind: "macos",
+		DiskSize: "64GiB", Run: "sw_vers",
+	}
+	text := scratchInitTemplate("Pacafile", entry)
+	file, err := pacafile.Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !file.IsScratch() || file.Name != entry.Name || file.Bootstrap == nil || file.Bootstrap.MacOS == nil {
+		t.Fatalf("parsed scratch template = %+v", file)
+	}
+	if file.Bootstrap.MacOS.RestoreImage.Catalog != entry.Name {
+		t.Fatalf("restore image = %+v", file.Bootstrap.MacOS.RestoreImage)
+	}
+	if _, err := pacafile.Resolve(file, "darwin", "arm64"); err != nil {
+		t.Fatal(err)
+	}
+	entry = baseimages.CatalogEntry{
+		Name: "windows-11-enterprise-eval-amd64", OS: "windows", Arch: "amd64", Kind: "windows",
+		DiskSize: "64GiB", ImageIndex: 1, Shell: "powershell.exe -NoProfile -Command", Run: "ver",
+	}
+	if _, err := pacafile.Parse([]byte(scratchInitTemplate("Pacafile", entry))); err != nil {
 		t.Fatal(err)
 	}
 }

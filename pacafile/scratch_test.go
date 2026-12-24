@@ -99,3 +99,67 @@ func TestParseSizeBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestScratchCatalogAlias(t *testing.T) {
+	alias := `name: macos-base
+from: scratch
+platform: {os: macos, arch: arm64}
+bootstrap:
+  macos:
+    restoreImage: macos-27.3.1-arm64
+build:
+  steps:
+    - run: sw_vers
+`
+	explicit := strings.Replace(alias, "restoreImage: macos-27.3.1-arm64", `restoreImage:
+      url: https://updates.cdn-apple.com/2026FallFCS/b4fd2908-58c9-4027-b19b-0a631089ba22/UniversalMac_27.3.1_26C91_Restore.ipsw
+      sha256: 92b0957141a4685d6beed7c9b8c58b2384ca18c28c3bac627b0aa9e0c45845e8`, 1)
+	aliasFile, err := Parse([]byte(alias))
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicitFile, err := Parse([]byte(explicit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasPlan, err := Resolve(aliasFile, "darwin", "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicitPlan, err := Resolve(explicitFile, "darwin", "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aliasPlan.ScratchDigest != explicitPlan.ScratchDigest {
+		t.Fatalf("catalog digest %s != explicit digest %s", aliasPlan.ScratchDigest, explicitPlan.ScratchDigest)
+	}
+	resolved, err := aliasFile.ResolvedBootstrap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.MacOS == nil || resolved.MacOS.RestoreImage.URL == "" || resolved.MacOS.DiskSize != "64GiB" {
+		t.Fatalf("resolved bootstrap = %+v", resolved.MacOS)
+	}
+
+	unknown := strings.Replace(alias, "macos-27.3.1-arm64", "no-such-source", 1)
+	if _, err := Parse([]byte(unknown)); err == nil || !strings.Contains(err.Error(), "unknown catalog source") {
+		t.Fatalf("unknown catalog error = %v", err)
+	}
+	wrongKind := `name: x
+from: scratch
+platform: {os: linux, arch: amd64}
+bootstrap:
+  linux:
+    rootfs: macos-27.3.1-arm64
+build:
+  steps:
+    - run: true
+`
+	if _, err := Parse([]byte(wrongKind)); err == nil || !strings.Contains(err.Error(), "not linux") {
+		t.Fatalf("wrong kind error = %v", err)
+	}
+	wrongPlatform := strings.Replace(alias, "os: macos, arch: arm64", "os: macos, arch: amd64", 1)
+	if _, err := Parse([]byte(wrongPlatform)); err == nil || !strings.Contains(err.Error(), "not macos/amd64") {
+		t.Fatalf("wrong platform error = %v", err)
+	}
+}

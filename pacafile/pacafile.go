@@ -20,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"rodent.software/paca/artifact"
+	baseimages "rodent.software/paca/images"
 	"rodent.software/paca/internal/netpolicy"
 )
 
@@ -71,10 +72,41 @@ type Bootstrap struct {
 
 // Source is an installation image fetched by URL and verified by SHA-256.
 // https:// and http:// are downloaded into Paca's source cache; file://
-// references a host-local path and is verified in place.
+// references a host-local path and is verified in place. A scalar (or catalog:)
+// names a built-in official-media catalog entry instead of spelling out a URL
+// and digest in every Pacafile.
 type Source struct {
-	URL    string `yaml:"url"`
-	SHA256 string `yaml:"sha256"`
+	URL     string `yaml:"url,omitempty"`
+	SHA256  string `yaml:"sha256,omitempty"`
+	Catalog string `yaml:"catalog,omitempty"`
+}
+
+func (s *Source) UnmarshalYAML(node *yaml.Node) error {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag == "!!null" {
+			*s = Source{}
+			return nil
+		}
+		*s = Source{Catalog: strings.TrimSpace(node.Value)}
+		return nil
+	case yaml.MappingNode:
+		if err := checkKeys(node, keySet("url", "sha256", "catalog"), "source"); err != nil {
+			return err
+		}
+		var fields struct {
+			URL     string `yaml:"url"`
+			SHA256  string `yaml:"sha256"`
+			Catalog string `yaml:"catalog"`
+		}
+		if err := node.Decode(&fields); err != nil {
+			return err
+		}
+		*s = Source{URL: fields.URL, SHA256: fields.SHA256, Catalog: fields.Catalog}
+		return nil
+	default:
+		return errors.New("source must be a catalog name or a mapping with url and sha256")
+	}
 }
 
 // LinuxBootstrap creates a Linux rootfs image from a rootfs tar archive.
@@ -623,13 +655,13 @@ func validateBootstrap(file File) error {
 	count := 0
 	if file.Bootstrap.Linux != nil {
 		count++
-		if err := validateSource("bootstrap.linux.rootfs", file.Bootstrap.Linux.Rootfs); err != nil {
+		if err := validateSource("bootstrap.linux.rootfs", "linux", file.Bootstrap.Linux.Rootfs); err != nil {
 			return err
 		}
 	}
 	if file.Bootstrap.MacOS != nil {
 		count++
-		if err := validateSource("bootstrap.macos.restoreImage", file.Bootstrap.MacOS.RestoreImage); err != nil {
+		if err := validateSource("bootstrap.macos.restoreImage", "macos", file.Bootstrap.MacOS.RestoreImage); err != nil {
 			return err
 		}
 		if err := validateDiskSize("bootstrap.macos.diskSize", file.Bootstrap.MacOS.DiskSize); err != nil {
@@ -638,7 +670,7 @@ func validateBootstrap(file File) error {
 	}
 	if file.Bootstrap.Windows != nil {
 		count++
-		if err := validateSource("bootstrap.windows.iso", file.Bootstrap.Windows.ISO); err != nil {
+		if err := validateSource("bootstrap.windows.iso", "windows", file.Bootstrap.Windows.ISO); err != nil {
 			return err
 		}
 		if err := validateDiskSize("bootstrap.windows.diskSize", file.Bootstrap.Windows.DiskSize); err != nil {
@@ -666,26 +698,50 @@ func validateBootstrapPlatform(file File, platform Platform) error {
 	if !file.IsScratch() {
 		return nil
 	}
+	var source Source
 	switch platform.OS {
 	case "linux":
 		if file.Bootstrap == nil || file.Bootstrap.Linux == nil {
 			return errors.New("bootstrap.linux is required for a linux scratch build")
 		}
+		source = file.Bootstrap.Linux.Rootfs
 	case "macos":
 		if file.Bootstrap == nil || file.Bootstrap.MacOS == nil {
 			return errors.New("bootstrap.macos is required for a macos scratch build")
 		}
+		source = file.Bootstrap.MacOS.RestoreImage
 	case "windows":
 		if file.Bootstrap == nil || file.Bootstrap.Windows == nil {
 			return errors.New("bootstrap.windows is required for a windows scratch build")
 		}
+		source = file.Bootstrap.Windows.ISO
 	default:
 		return fmt.Errorf("scratch bootstrap is not supported for platform %s", platform.OS)
+	}
+	if catalog := strings.TrimSpace(source.Catalog); catalog != "" {
+		entry, _ := baseimages.Lookup(catalog)
+		if entry.OS != platform.OS || entry.Arch != platform.Arch {
+			return fmt.Errorf("catalog source %q is for %s/%s, not %s/%s", catalog, entry.OS, entry.Arch, platform.OS, platform.Arch)
+		}
 	}
 	return nil
 }
 
-func validateSource(prefix string, source Source) error {
+func validateSource(prefix, kind string, source Source) error {
+	catalog := strings.TrimSpace(source.Catalog)
+	if catalog != "" {
+		if strings.TrimSpace(source.URL) != "" || strings.TrimSpace(source.SHA256) != "" {
+			return fmt.Errorf("%s: catalog and url/sha256 are mutually exclusive", prefix)
+		}
+		entry, ok := baseimages.Lookup(catalog)
+		if !ok {
+			return fmt.Errorf("%s: unknown catalog source %q; run `paca image bootstrap --list` to see available sources", prefix, catalog)
+		}
+		if entry.Kind != kind {
+			return fmt.Errorf("%s: catalog source %q is for %s, not %s", prefix, catalog, entry.Kind, kind)
+		}
+		return nil
+	}
 	if strings.TrimSpace(source.URL) == "" {
 		return fmt.Errorf("%s.url is required", prefix)
 	}
@@ -1013,17 +1069,89 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 }
 
 func scratchBootstrapDigest(file File, platform Platform) (artifact.Digest, error) {
+	bootstrap, err := resolvedBootstrap(file.Bootstrap)
+	if err != nil {
+		return "", err
+	}
 	data, err := json.Marshal(struct {
 		Platform  string     `json:"platform"`
 		Bootstrap *Bootstrap `json:"bootstrap"`
 	}{
 		Platform:  platform.OS + "/" + platform.Arch,
-		Bootstrap: file.Bootstrap,
+		Bootstrap: bootstrap,
 	})
 	if err != nil {
 		return "", fmt.Errorf("bootstrap: %w", err)
 	}
 	return artifact.FromBytes(data), nil
+}
+
+// ResolvedBootstrap returns a copy of the Pacafile bootstrap with any catalog
+// aliases replaced by their pinned media URL and SHA-256. It is used for
+// provenance/cache identity and by platform bootstrappers.
+func (f File) ResolvedBootstrap() (*Bootstrap, error) {
+	return resolvedBootstrap(f.Bootstrap)
+}
+
+func resolvedBootstrap(in *Bootstrap) (*Bootstrap, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := &Bootstrap{}
+	if in.Linux != nil {
+		source, err := resolveSource(in.Linux.Rootfs, "linux")
+		if err != nil {
+			return nil, err
+		}
+		out.Linux = &LinuxBootstrap{Rootfs: source}
+	}
+	if in.MacOS != nil {
+		source, err := resolveSource(in.MacOS.RestoreImage, "macos")
+		if err != nil {
+			return nil, err
+		}
+		diskSize := in.MacOS.DiskSize
+		if strings.TrimSpace(diskSize) == "" && strings.TrimSpace(in.MacOS.RestoreImage.Catalog) != "" {
+			if entry, ok := baseimages.Lookup(in.MacOS.RestoreImage.Catalog); ok {
+				diskSize = entry.DiskSize
+			}
+		}
+		out.MacOS = &MacOSBootstrap{RestoreImage: source, DiskSize: diskSize}
+	}
+	if in.Windows != nil {
+		source, err := resolveSource(in.Windows.ISO, "windows")
+		if err != nil {
+			return nil, err
+		}
+		diskSize := in.Windows.DiskSize
+		imageIndex := in.Windows.ImageIndex
+		if strings.TrimSpace(in.Windows.ISO.Catalog) != "" {
+			if entry, ok := baseimages.Lookup(in.Windows.ISO.Catalog); ok {
+				if strings.TrimSpace(diskSize) == "" {
+					diskSize = entry.DiskSize
+				}
+				if imageIndex == 0 {
+					imageIndex = entry.ImageIndex
+				}
+			}
+		}
+		out.Windows = &WindowsBootstrap{ISO: source, DiskSize: diskSize, ImageIndex: imageIndex, ProductKey: in.Windows.ProductKey}
+	}
+	return out, nil
+}
+
+func resolveSource(source Source, kind string) (Source, error) {
+	if catalog := strings.TrimSpace(source.Catalog); catalog != "" {
+		entry, ok := baseimages.Lookup(catalog)
+		if !ok {
+			return Source{}, fmt.Errorf("bootstrap: unknown catalog source %q", catalog)
+		}
+		if entry.Kind != kind {
+			return Source{}, fmt.Errorf("bootstrap: catalog source %q is for %s, not %s", catalog, entry.Kind, kind)
+		}
+		return Source{URL: entry.URL, SHA256: entry.SHA256}, nil
+	}
+	return Source{URL: strings.TrimSpace(source.URL), SHA256: strings.TrimSpace(source.SHA256)}, nil
 }
 
 func normalize(file File) File {

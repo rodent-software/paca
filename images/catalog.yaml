@@ -1,0 +1,47 @@
+entries:
+  - name: alpine-3.22.8-amd64
+    os: linux
+    arch: amd64
+    kind: linux
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.8-x86_64.tar.gz
+    sha256: 2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5
+    run: cat /etc/alpine-release
+  - name: alpine-3.22.8-arm64
+    os: linux
+    arch: arm64
+    kind: linux
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/alpine-minirootfs-3.22.8-aarch64.tar.gz
+    sha256: 36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4
+    run: cat /etc/alpine-release
+  - name: ubuntu-24.04.5-amd64
+    os: linux
+    arch: amd64
+    kind: linux
+    url: https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz
+    sha256: e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86
+    run: cat /etc/os-release
+  - name: ubuntu-24.04.5-arm64
+    os: linux
+    arch: arm64
+    kind: linux
+    url: https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz
+    sha256: a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2
+    run: cat /etc/os-release
+  - name: macos-27.3.1-arm64
+    os: macos
+    arch: arm64
+    kind: macos
+    url: https://updates.cdn-apple.com/2026FallFCS/b4fd2908-58c9-4027-b19b-0a631089ba22/UniversalMac_27.3.1_26C91_Restore.ipsw
+    sha256: 92b0957141a4685d6beed7c9b8c58b2384ca18c28c3bac627b0aa9e0c45845e8
+    diskSize: 64GiB
+    run: sw_vers && uname -m
+  - name: windows-11-enterprise-eval-amd64
+    os: windows
+    arch: amd64
+    kind: windows
+    url: https://go.microsoft.com/fwlink/p/?linkid=2289031
+    sha256: 755a90d43e826a74b9e1932a34788b898e028272439b777e5593dee8d53622ae
+    diskSize: 64GiB
+    imageIndex: 1
+    shell: powershell.exe -NoProfile -Command
+    run: (Get-CimInstance Win32_OperatingSystem).Caption

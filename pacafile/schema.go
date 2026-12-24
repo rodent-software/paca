@@ -84,13 +84,26 @@ const pacafileSchema = `{
   },
   "$defs": {
     "source": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["url", "sha256"],
-      "properties": {
-        "url": {"type": "string", "description": "https://, http:// or file:// installation media URL."},
-        "sha256": {"type": "string", "pattern": "^(sha256:)?[0-9a-fA-F]{64}$"}
-      }
+      "oneOf": [
+        {"type": "string", "description": "Built-in catalog source name, for example macos-27.3.1-arm64."},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url", "sha256"],
+          "properties": {
+            "url": {"type": "string", "description": "https://, http:// or file:// installation media URL."},
+            "sha256": {"type": "string", "pattern": "^(sha256:)?[0-9a-fA-F]{64}$"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["catalog"],
+          "properties": {
+            "catalog": {"type": "string", "description": "Built-in catalog source name."}
+          }
+        }
+      ]
     },
     "bootstrap": {
       "type": "object",

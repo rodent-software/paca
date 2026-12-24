@@ -5,9 +5,7 @@ platform:
   arch: amd64
 bootstrap:
   windows:
-    iso:
-      url: https://go.microsoft.com/fwlink/p/?linkid=2289031
-      sha256: 755a90d43e826a74b9e1932a34788b898e028272439b777e5593dee8d53622ae
+    iso: windows-11-enterprise-eval-amd64
     diskSize: 64GiB
     imageIndex: 1
 build:

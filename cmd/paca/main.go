@@ -22,6 +22,7 @@ import (
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/artifact/gitlfs"
+	baseimages "rodent.software/paca/images"
 	"rodent.software/paca/internal/agentbin"
 	"rodent.software/paca/internal/build"
 	"rodent.software/paca/internal/home"
@@ -90,6 +91,10 @@ func main() {
 		buildCommand(os.Args[2:])
 	case "init":
 		initCommand(os.Args[2:])
+	case "source":
+		if err := sourceCommand(os.Args[2:]); err != nil {
+			fail(err)
+		}
 	case "agent":
 		agentCommand(os.Args[2:])
 	case "assets":
@@ -130,10 +135,13 @@ Usage:
   paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>] [--home <path>]
   paca image prune [--images] [--age <seconds|duration>] [--dry-run] [--home <path>]
   paca image import <name> (--rootfs <dir> | --rootfs-tar <file> | --disk <file>) [--os <os>] [--arch <arch>] [--nvram <file>] [--vtpm]
+  paca image bootstrap <catalog-name> [--source <local-media>] [--push] [-t <reference>] [--home <path>]
+  paca image bootstrap --list
   paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--keep] [--locked] [--require-pinned] [--push] [-t <reference>] [--home <path>] [--secret id=env:VAR]... [--secret-file <path|->]...
   paca build --schema
   paca build -f Pacafile --pin [--home <path>]
-  paca init [path]
+  paca init [path] [--from <reference>] [--scratch <catalog-name>] [--home <path>]
+  paca source list | paca source verify <catalog-name> | paca source prune [--home <path>]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
   paca assets install-linux [--home <path>] [--force] [--channel <name>] [--version <tag>] [--base-url <url>]
@@ -500,7 +508,7 @@ func pinBase(file, flagHome string, definition pacafile.File) {
 
 // initCommand writes a starter Pacafile.
 func initCommand(args []string) {
-	var path, from, flagHome string
+	var path, from, flagHome, scratch string
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--from":
@@ -511,6 +519,14 @@ func initCommand(args []string) {
 			from = args[i]
 		case strings.HasPrefix(args[i], "--from="):
 			from = strings.TrimPrefix(args[i], "--from=")
+		case args[i] == "--scratch":
+			if i+1 >= len(args) {
+				fail(fmt.Errorf("--scratch needs a catalog name"))
+			}
+			i++
+			scratch = args[i]
+		case strings.HasPrefix(args[i], "--scratch="):
+			scratch = strings.TrimPrefix(args[i], "--scratch=")
 		case args[i] == "--home":
 			if i+1 >= len(args) {
 				fail(fmt.Errorf("--home needs a path"))
@@ -523,7 +539,7 @@ func initCommand(args []string) {
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
 			if path != "" {
-				fail(errors.New("usage: paca init [--from <reference>] [--home <path>] [path]"))
+				fail(errors.New("usage: paca init [--from <reference>] [--scratch <catalog-name>] [--home <path>] [path]"))
 			}
 			path = args[i]
 		}
@@ -533,6 +549,24 @@ func initCommand(args []string) {
 	}
 	if _, err := os.Stat(path); err == nil {
 		fail(fmt.Errorf("%s already exists", path))
+	}
+	if scratch != "" {
+		if from != "" {
+			fail(errors.New("--scratch and --from are mutually exclusive"))
+		}
+		entry, err := resolveCatalogEntry(scratch)
+		if err != nil {
+			fail(err)
+		}
+		template := scratchInitTemplate(path, entry)
+		if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
+			fail(err)
+		}
+		fmt.Printf("wrote %s\n", path)
+		fmt.Printf("next: paca build -f %s --check\n", path)
+		fmt.Printf("      paca build -f %s\n", path)
+		fmt.Printf("      paca image bootstrap %s\n", entry.Name)
+		return
 	}
 	dir, err := homeDir(flagHome)
 	if err != nil {
@@ -630,6 +664,58 @@ from: %s
 `, path, path, name, path, name, name, from, platform)
 }
 
+func scratchInitTemplate(path string, entry baseimages.CatalogEntry) string {
+	field := "rootfs"
+	switch entry.Kind {
+	case "macos":
+		field = "restoreImage"
+	case "windows":
+		field = "iso"
+	}
+	sourceLine := fmt.Sprintf("    %s: %s\n", field, entry.Name)
+	if entry.Kind == "macos" && entry.DiskSize != "" {
+		sourceLine += fmt.Sprintf("    diskSize: %s\n", entry.DiskSize)
+	}
+	if entry.Kind == "windows" {
+		if entry.DiskSize != "" {
+			sourceLine += fmt.Sprintf("    diskSize: %s\n", entry.DiskSize)
+		}
+		index := entry.ImageIndex
+		if index == 0 {
+			index = 1
+		}
+		sourceLine += fmt.Sprintf("    imageIndex: %d\n", index)
+	}
+	run := strings.TrimSpace(entry.Run)
+	if run == "" {
+		run = "echo ready"
+	}
+	shell := ""
+	if strings.TrimSpace(entry.Shell) != "" {
+		shell = fmt.Sprintf("  shell: %q\n", entry.Shell)
+	}
+	return fmt.Sprintf(`# Scratch Pacafile generated from the built-in catalog.
+# The catalog holds the vendor URL and pinned SHA-256; replace %s with
+# an explicit url/sha256 mapping only to use a private mirror.
+# Validate without downloading:
+#   paca build -f %s --check
+# Build and run:
+#   paca build -f %s
+# Or build the catalog image directly:
+#   paca image bootstrap %s
+name: %s
+from: scratch
+platform:
+  os: %s
+  arch: %s
+bootstrap:
+  %s:
+%sbuild:
+%s  steps:
+    - run: %q
+`, entry.Name, path, path, entry.Name, entry.Name, entry.OS, entry.Arch, entry.Kind, sourceLine, shell, run)
+}
+
 // sanitizeName turns a directory name into a valid image name.
 func sanitizeName(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
@@ -692,7 +778,7 @@ func agentCommand(args []string) {
 
 func imageCommand(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store|save|push|pull|prune|commit|prepare>")
+		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|store|save|push|pull|prune|import|bootstrap|commit|prepare>")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -712,6 +798,8 @@ func imageCommand(args []string) {
 		imagePrune(args[1:])
 	case "import":
 		imageImport(args[1:])
+	case "bootstrap":
+		imageBootstrapCommand(args[1:])
 	case "commit":
 		imageCommitCommand(args[1:])
 	case "prepare":
