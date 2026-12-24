@@ -227,7 +227,10 @@ scratch:<bootstrap-digest>`.
 Platform bootstraps:
 
 - **linux** installs the guest agent and imports the rootfs tar archive (plain,
-  gzip or xz). Steps then run in the normal Linux builder.
+  gzip or xz). Steps run with a disk-backed overlay so package managers can
+  change ownership, and the committed rootfs is exported as the output image.
+  Internal `cache: true` step snapshots are disabled for scratch Linux builds;
+  the resulting image is still content-addressed and cached by the caller.
 - **macos** installs the restore image with Virtualization.framework on an Apple
   silicon Mac, provisions an `admin` account with Remote Login enabled on first
   boot, installs the agent, and continues with the normal macOS build steps.

@@ -37,6 +37,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	log := options.logWriter()
+	if plan.File.IsScratch() && cacheEnabled {
+		fmt.Fprintln(log, "paca: step caching is disabled for from: scratch Linux builds")
+		cacheEnabled = false
+	}
 	buildStart := time.Now()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
 	if err != nil {
@@ -131,6 +135,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	succeeded := false
 	parent := baseDigest
 	dirty := false
+	rootfsMode := "copy"
+	if plan.File.IsScratch() {
+		rootfsMode = "disk"
+	}
 	startRun := func() error {
 		if runName != "" {
 			return nil
@@ -143,7 +151,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			Name:          "build-" + suffix,
 			Network:       plan.File.Build.Network,
 			NoImagePolicy: true,
-			RootfsMode:    "copy",
+			RootfsMode:    rootfsMode,
 			CPUCount:      plan.File.Resources.CPU,
 			MemoryMiB:     memory,
 			Shares:        cacheShares,
@@ -273,11 +281,29 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 
 	builtDir := baseDir
 	if runName != "" {
-		if err := runtime.Stop(homeDir, runName, false); err != nil {
-			return err
+		if plan.File.IsScratch() {
+			committedName := "build-committed-" + suffix
+			if err := runtime.Commit(homeDir, runName, committedName, true); err != nil {
+				return err
+			}
+			run := runName
+			if err := runtime.Stop(homeDir, run, false); err != nil {
+				return err
+			}
+			activeRun.Store("")
+			runName = ""
+			if err := runtime.Remove(homeDir, run, true); err != nil {
+				return err
+			}
+			builtDir = home.ImageDir(homeDir, committedName)
+			defer os.RemoveAll(builtDir)
+		} else {
+			if err := runtime.Stop(homeDir, runName, false); err != nil {
+				return err
+			}
+			activeRun.Store("")
+			builtDir = home.RunDir(homeDir, runName)
 		}
-		activeRun.Store("")
-		builtDir = home.RunDir(homeDir, runName)
 	}
 	built, err := image.Load(builtDir)
 	if err != nil {
