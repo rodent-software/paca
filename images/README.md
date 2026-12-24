@@ -62,6 +62,27 @@ built from its Pacafile; the arm64 Pi harness image was assembled on the amd64
 host from the arm64 Debian base with the same pinned versions, and its Pacafile
 is the matching recipe for an arm64 host.
 
+## Build from scratch
+
+The `alpine-*.Pacafile` and `ubuntu-*.Pacafile` recipes under this directory
+declare `from: scratch`. They download the distribution's own rootfs archive,
+verify its pinned SHA-256, install Paca's agent, and then run the listed build
+steps. A runner that lacks an image built from one of these recipes can build
+it without any prebuilt Paca base:
+
+```sh
+paca build -f images/alpine-3.22.8-amd64.Pacafile \
+  -t paca://rodent.software/paca/images/alpine:3.22.8-amd64 --push
+paca build -f images/ubuntu-24.04.5-amd64.Pacafile \
+  -t paca://rodent.software/paca/images/ubuntu:24.04.5-amd64 --push
+```
+
+The matching arm64 recipes use the arm64 rootfs archives. Build recipes for the
+host architecture or let a matching runner build and push them. The Linux
+scratch path uses a disk-backed overlay, so its build steps can install packages
+with `apt` or `apk`; it does not use Paca's internal `cache: true` step cache.
+See [Scratch builds](../docs/pacafile.md#scratch-builds).
+
 ## Rebuild
 
 Publish to this repository's `paca` branch:
