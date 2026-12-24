@@ -2,10 +2,10 @@
 # Build Paca's Linux base and starter images locally from their PacaFiles.
 #
 # Paca has no remote image store and no Git LFS image publication: every image
-# is defined by a PacaFile and built on the host that will run it. This script
-# builds the host-architecture set in dependency order:
+# is defined by a self-contained PacaFile and built on the host that will run it.
+# This script builds the host-architecture set:
 #
-#   alpine, debian, ubuntu -> golang, pi-harness
+#   alpine, debian, ubuntu, golang, pi-harness
 #
 #   scripts/build-base-images.sh            # host architecture
 #   scripts/build-base-images.sh amd64      # or name the host architecture

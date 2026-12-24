@@ -36,19 +36,10 @@ func checkLockPrebuild(plan pacafile.Plan, homeDir, lockPath string) error {
 	if err != nil {
 		return err
 	}
-	base := ""
-	if plan.File.IsScratch() {
-		if plan.ScratchDigest == "" {
-			return errors.New("scratch Pacafile has no bootstrap digest; resolve it with pacafile.Resolve")
-		}
-		base = lockBase(plan, plan.ScratchDigest)
-	} else {
-		_, _, baseDigest, err := loadLocalBase(plan, homeDir)
-		if err != nil {
-			return err
-		}
-		base = baseDigest.String()
+	if plan.ScratchDigest == "" {
+		return errors.New("Pacafile has no bootstrap digest; resolve it with pacafile.Resolve")
 	}
+	base := lockBase(plan.ScratchDigest)
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err

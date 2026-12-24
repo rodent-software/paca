@@ -22,9 +22,9 @@ import (
 	"rodent.software/paca/pacafile"
 )
 
-// Execute builds a Linux Paca image from a Pacafile. It uses a writable
-// rootfs run, executes the steps through the agent, and saves the resulting
-// directory as a new Paca artifact.
+// Execute builds a Linux Paca image from its bootstrap rootfs archive. It uses
+// a writable disk-backed rootfs run, executes the steps through the agent, and
+// publishes the committed rootfs as a local image.
 func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled bool, options Options) error {
 	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
 		return err
@@ -37,10 +37,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	log := options.logWriter()
-	if plan.File.IsScratch() && cacheEnabled {
+	if cacheEnabled {
 		for _, step := range plan.File.Build.Steps {
 			if step.Cache {
-				fmt.Fprintln(log, "paca: step caching is disabled for from: scratch Linux builds")
+				fmt.Fprintln(log, "paca: step caching is disabled for Linux builds")
 				break
 			}
 		}
@@ -52,22 +52,12 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	var baseName, baseDir string
-	var baseDigest artifact.Digest
-	if plan.File.IsScratch() {
-		base, err := scratchLinuxBase(ctx, plan, homeDir, suffix, log)
-		if err != nil {
-			return err
-		}
-		baseName, baseDir, baseDigest = base.Name, base.Dir, base.Digest
-		defer base.Cleanup()
-	} else {
-		name, baseImage, digest, err := loadLocalBase(plan, homeDir)
-		if err != nil {
-			return err
-		}
-		baseName, baseDir, baseDigest = name, baseImage.Dir, digest
+	base, err := scratchLinuxBase(ctx, plan, homeDir, suffix, log)
+	if err != nil {
+		return err
 	}
+	baseName, baseDir, baseDigest := base.Name, base.Dir, base.Digest
+	defer base.Cleanup()
 	currentImage := baseName
 	currentDir := baseDir
 	tempImages := []string{}
@@ -132,10 +122,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	succeeded := false
 	parent := baseDigest
 	dirty := false
-	rootfsMode := "copy"
-	if plan.File.IsScratch() {
-		rootfsMode = "disk"
-	}
+	rootfsMode := "disk"
 	startRun := func() error {
 		if runName != "" {
 			return nil
@@ -283,31 +270,21 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 
 	builtDir := currentDir
 	if runName != "" {
-		if plan.File.IsScratch() {
-			committedName := "build-committed-" + suffix
-			if err := runtime.Commit(homeDir, runName, committedName, true); err != nil {
-				return err
-			}
-			run := runName
-			if err := runtime.Stop(homeDir, run, false); err != nil {
-				return err
-			}
-			activeRun.Store("")
-			runName = ""
-			if err := runtime.Remove(homeDir, run, true); err != nil {
-				return err
-			}
-			builtDir = home.ImageDir(homeDir, committedName)
-			defer os.RemoveAll(builtDir)
-		} else {
-			if err := runtime.Stop(homeDir, runName, false); err != nil {
-				return err
-			}
-			activeRun.Store("")
-			builtDir = home.RunDir(homeDir, runName)
-			runName = ""
-			defer os.RemoveAll(builtDir)
+		committedName := "build-committed-" + suffix
+		if err := runtime.Commit(homeDir, runName, committedName, true); err != nil {
+			return err
 		}
+		run := runName
+		if err := runtime.Stop(homeDir, run, false); err != nil {
+			return err
+		}
+		activeRun.Store("")
+		runName = ""
+		if err := runtime.Remove(homeDir, run, true); err != nil {
+			return err
+		}
+		builtDir = home.ImageDir(homeDir, committedName)
+		defer os.RemoveAll(builtDir)
 	}
 	built, err := image.Load(builtDir)
 	if err != nil {
@@ -324,7 +301,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           lockBase(plan, baseDigest),
+		Base:           lockBase(baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,

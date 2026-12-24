@@ -1,13 +1,15 @@
 # Pacafile
 
-A Pacafile is a YAML file that defines one Paca image: its base or
-installation media, platform, and build steps. Paca builds the image directly
-into `<PACA_HOME>/vms/<name>` on the host.
+A Pacafile is a YAML file that defines one complete Paca image: its bootstrap
+installation media, optional platform and build steps, and runtime defaults.
+Paca builds the image directly into `<PACA_HOME>/vms/<name>` on the host.
 
 `name` is the default local output name. `-t <name>` overrides it for one
-build. `from` selects another locally built image by name, or `scratch` selects
-a platform bootstrap from installation media. `Pacafile.lock` records the base
-and output identities and the builder inputs.
+build. Every PacaFile starts from `bootstrap` media; a local image cannot be
+used as a base, so the file alone is enough to recreate the image on any
+capable host. `from` is optional and only accepts `scratch` for compatibility
+with older files. `Pacafile.lock` records the bootstrap digest, output identity,
+and builder inputs.
 
 ## Full shape
 
@@ -16,16 +18,23 @@ version: v1alpha2        # optional; this is the only accepted value
 
 name: ci-macos           # required; also the default local image name
 
-from: macos-base         # local image name, or scratch with bootstrap
+bootstrap: ubuntu-24.04.5-amd64  # required: catalog source name (short form)
+# Or spell out one platform and custom media:
+# bootstrap:
+#   linux:               # linux | macos | windows
+#     rootfs: ubuntu-24.04.5-amd64  # catalog name, or {url, sha256}
+#   macos:
+#     restoreImage: macos-27.3.1-arm64
+#     diskSize: 64GiB    # optional, default from catalog or 64GiB
+#   windows:
+#     iso: windows-11-enterprise-eval-amd64
+#     diskSize: 64GiB
 
-bootstrap:               # required only when from: scratch; pick the platform
-  macos:                 # linux | macos | windows
-    restoreImage: macos-27.3.1-arm64  # built-in catalog name, or {url, sha256}
-    diskSize: 64GiB      # macos/windows optional, default 64GiB
+# from: scratch is also accepted for older recipes; omit it. Local images are not allowed as bases.
 
-platform:                # optional; defaults to the host
-  os: macos              # linux | macos | windows (darwin, mac and osx are aliases)
-  arch: arm64            # amd64 | arm64 (x86_64, x86-64, x64, aarch64 and arm64v8 are aliases)
+platform:                # optional; inferred from a catalog bootstrap, else host
+  os: linux              # linux | macos | windows (darwin, mac and osx are aliases)
+  arch: amd64            # amd64 | arm64 (x86_64, x86-64, x64, aarch64 and arm64v8 are aliases)
 
 resources:               # optional
   cpu: 4
@@ -33,7 +42,7 @@ resources:               # optional
 
 context: .               # optional; relative to the Pacafile; shorthand for {dir: ...}
 
-build:
+build:                   # optional; a bootstrap-only image may omit it
   workdir: /workspace
   user: admin
   shell: /bin/sh -ec
@@ -75,23 +84,24 @@ takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
 
 ## Rules
 
-- `from` is either `scratch` with a matching `bootstrap` block, or the name of
-  another image built on this host from its own PacaFile. Remote references
-  (`paca://`, `file://`, OCI, Git URLs) are rejected: Paca has no remote image
-  store.
-- `name` and `from` names use letters, digits, `.`, `_` and `-`, and contain no
-  scheme, slash, tag, digest, or whitespace.
-- A normal base must already exist as `<PACA_HOME>/vms/<from>`. Build the base
-  PacaFile on that host first. `--check` reports a missing base before booting.
-- A scratch build creates the starting image from installation media instead;
-  see [Scratch builds](#scratch-builds).
-- `platform` is optional. When omitted, Paca uses the host OS and
-  architecture. Guest boot mode is derived from the OS, so there is no `boot`
-  field. Set `platform` to fail early on the wrong host; on Windows, a Linux
-  build must set `platform: {os: linux, arch: amd64}` explicitly because the
-  host default is Windows. `darwin`, `mac`, `osx`, `win`, `x86_64`, `x86-64`,
+- `bootstrap` is required. Use a catalog source name (for example
+  `bootstrap: ubuntu-24.04.5-amd64`) or an explicit mapping with exactly one of
+  `linux`, `macos` or `windows`. Catalog names carry the platform, media URL,
+  pinned SHA-256, and platform defaults.
+- `from` is optional and only accepts `scratch`, kept for older recipes. Using
+  `from` for a local image name, `paca://`, `file://`, an OCI reference, or any
+  other reference is rejected: every PacaFile is a complete image definition.
+- `name` uses letters, digits, `.`, `_` and `-`, and contains no scheme, slash,
+  tag, digest, or whitespace.
+- `platform` is optional. With a catalog bootstrap it is inferred from that
+  source; otherwise it defaults to the host OS and architecture. Guest boot mode
+  is derived from the OS, so there is no `boot` field. Set `platform` to fail
+  early on the wrong host. `darwin`, `mac`, `osx`, `win`, `x86_64`, `x86-64`,
   `x64`, `aarch64` and `arm64v8` are accepted and canonicalized. The JSON Schema
   printed by `paca build --schema` includes these aliases.
+- `build` and `build.steps` are optional. A pure bootstrap image can be just
+  `name` and `bootstrap`; steps are for small customizations rather than
+  installing an OS from a prebuilt base.
 - `run` uses the step `shell`, then `build.shell`, then `/bin/sh -ec`.
 - `copy` copies from the build context into the guest. `mode` is octal and
   `owner` is `user` or `user:group`. Relative `context`, `copy.from`, and policy
@@ -128,11 +138,11 @@ takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
 
 ## Example
 
-A small Linux rootfs image layered on a locally built Alpine image:
+A self-contained Linux image with a build context:
 
 ```yaml
 name: linux-example
-from: alpine-3.22.8-amd64
+bootstrap: alpine-3.22.8-amd64
 context: .
 build:
   steps:
@@ -141,30 +151,35 @@ build:
         to: /hello.txt
     - run: cat /hello.txt
     - run: echo built > /built
-      cache: true
 ```
 
 `paca build -f Pacafile --check` validates without booting: it checks the
-context, every `copy` source, declared secrets, and that the base image exists
-locally. `paca build -f Pacafile --print-plan` shows the backend, base identity,
-context, numbered steps, caches, secrets, warnings, effective network/CPU/memory,
-and the output local image name. Combining `--check` and `--print-plan` runs
-full validation and then prints the plan. `paca init` writes a commented starter
-file; pass `--from <image-name>` to choose its base, or let it use the only local
-image (or `paca-quickstart`), or pass `--scratch <catalog-name>`.
+schema, bootstrap declarations, context, every `copy` source, and declared
+secrets. `paca build -f Pacafile --print-plan` shows the backend, bootstrap
+source, scratch digest, context, numbered steps, caches, secrets, warnings,
+effective network/CPU/memory, and the output local image name. Combining
+`--check` and `--print-plan` runs full validation and then prints the plan.
+`paca init` writes a commented starter file from the catalog source matching the
+host; pass `--scratch <catalog-name>` to choose a different source and
+`--name <image-name>` to set the image name.
 
-## Scratch builds
+<a id="scratch-builds"></a>
+## Bootstrap sources
 
-Set `from: scratch` to build the starting image from installation media rather
-than an existing local image. Exactly one platform bootstrap must match
-`platform.os`:
+Every image starts from installation media declared under `bootstrap`. The
+short form names a built-in catalog entry and is the recommended syntax:
+
+```yaml
+name: alpine-base
+bootstrap: alpine-3.22.8-amd64
+```
+
+The catalog entry supplies the platform (`linux/amd64`), the media URL, its
+pinned SHA-256, and any default disk sizing. The equivalent explicit forms for
+custom media or private mirrors are:
 
 ```yaml
 name: macos-base
-from: scratch
-platform:
-  os: macos
-  arch: arm64
 bootstrap:
   macos:
     restoreImage: macos-27.3.1-arm64
@@ -176,10 +191,6 @@ build:
 
 ```yaml
 name: windows-base
-from: scratch
-platform:
-  os: windows
-  arch: amd64
 bootstrap:
   windows:
     iso: windows-11-enterprise-eval-amd64
@@ -193,38 +204,33 @@ build:
 
 ```yaml
 name: alpine-base
-from: scratch
-platform:
-  os: linux
-  arch: amd64
 bootstrap:
   linux:
     rootfs: alpine-3.22.8-amd64
-build:
-  steps:
-    - run: cat /etc/alpine-release
 ```
 
 `restoreImage`, `iso` and `rootfs` normally name a **built-in catalog source**
 such as `macos-27.3.1-arm64`, `windows-11-enterprise-eval-amd64`,
-`alpine-3.22.8-amd64`, `debian-bookworm-amd64`, or `ubuntu-24.04.5-amd64`. The
-catalog stores the official media URL and pinned SHA-256 in Paca; run
+`alpine-3.22.8-amd64`, `debian-bookworm-amd64`, or `ubuntu-24.04.5-amd64`. Run
 `paca image bootstrap --list` to see the available names, or
 `paca image bootstrap macos-27.3.1-arm64` to build one directly. For a private
 mirror or a version not in the catalog, write an explicit mapping instead:
 
 ```yaml
+name: private-linux
+platform: {os: linux, arch: amd64}
 bootstrap:
-  macos:
-    restoreImage:
-      url: https://mirror.example.com/Restore.ipsw
+  linux:
+    rootfs:
+      url: https://mirror.example.com/rootfs.tar.gz
       sha256: sha256:...
 ```
 
 Explicit source URLs accept `https://`, `http://` and `file://` and require a
-`sha256` checksum. Remote media is downloaded once to
-`<home>/cache/bootstrap/<sha256>/` and reused; interrupted downloads resume,
-and a local `file://` source is verified in place. `paca source list`,
+`sha256` checksum. Give `platform` for an explicit URL when it differs from the
+host. Remote media is downloaded once to `<home>/cache/bootstrap/<sha256>/` and
+reused (the build log says when cached media is used); interrupted downloads
+resume, and a local `file://` source is verified in place. `paca source list`,
 `paca source verify <catalog-name>` and `paca source prune` manage the cache.
 Paca does not download or verify media during `--check`; it validates the
 declarations.
@@ -234,8 +240,8 @@ Platform bootstraps:
 - **linux** installs the guest agent and imports the rootfs tar archive (plain,
   gzip or xz). Steps run with a disk-backed overlay so package managers can
   change ownership, and the committed rootfs is written as the output local
-  image. Internal `cache: true` step snapshots are disabled for scratch Linux
-  builds.
+  image. Internal `cache: true` step snapshots are currently disabled for Linux
+  builds and logged.
 - **macos** installs the restore image with Virtualization.framework on an Apple
   silicon Mac, provisions an `admin` account with Remote Login enabled on first
   boot, installs the agent, and continues with the normal macOS build steps.
@@ -250,8 +256,9 @@ Platform bootstraps:
 ## Commands
 
 ```sh
-paca init                                   # write a starter Pacafile
-paca init --scratch macos-27.3.1-arm64      # starter Pacafile from the catalog
+paca init [path]                            # starter from the host catalog source
+paca init my-app/Pacafile --name my-app     # choose the image name
+paca init --scratch macos-27.3.1-arm64      # starter from a specific catalog source
 paca image bootstrap macos-27.3.1-arm64     # download, install, and build by name
 paca image bootstrap --list                 # available catalog media
 paca source list | paca source prune        # inspect or clear cached media
@@ -263,9 +270,9 @@ paca build -f Pacafile --locked             # fail if Pacafile.lock is missing o
 paca build --schema                         # print the JSON Schema
 ```
 
-`--check` validates without starting a VM and checks the host filesystem.
-`--print-plan` validates host files and prints the host backend, local base
-identity (when the base exists), context, numbered steps with
+`--check` validates without starting a VM or downloading media and checks the
+host filesystem. `--print-plan` validates host files and prints the host
+backend, bootstrap source, scratch digest, context, numbered steps with
 actions/cache/secret/cache mounts, declared mounts, warnings, target, and the
 effective `shell`, `workdir`, `user`, `network`, `cpu` and `memory`. Combine
 `--check --print-plan` for full validation plus the plan.
@@ -296,7 +303,7 @@ Windows, copied into and out of the guest around steps through the agent).
 
 A successful build writes `<Pacafile>.lock` with:
 
-- the base image identity, or `scratch:<bootstrap-digest>` for a scratch build;
+- the bootstrap identity, `scratch:<bootstrap-digest>`;
 - the output image identity;
 - the default policy digest when `image.policy` is set;
 - the builder name and version;
@@ -316,6 +323,8 @@ time). `paca image inspect --json` reports it.
 ## Step cache
 
 `cache: true` is opt-in. Cache entries live under `<home>/cache/build/index`;
+on Linux builds step caching is currently disabled because the scratch rootfs
+is disk-backed. macOS and Windows builds support it.
 snapshot data stays on the host under `<home>/cache/build/snapshots/`.
 
 On Linux a snapshot uses GNU tar listed-incremental layers under
@@ -337,7 +346,7 @@ host/image fingerprint, CPU/memory profile and the ordered VHDX chain. A
 restore creates a fresh child VHDX parented to the saved snapshot disk and
 starts HCS with `RestoreState.SaveStateFilePath`. Windows cache snapshots
 require `build.network: none` and have no network adapters, shares or vTPM;
-vTPM builds (`build.vtpm: true` or a vTPM-default base image) disable step
+vTPM builds (`build.vtpm: true`) disable step
 caching and log `paca: step caching is disabled for vTPM builds`. Corrupt,
 missing or mismatched snapshot records/files/ancestors are treated as cache
 misses; `paca gc` cleans dead staging, stale index entries and unreferenced
@@ -347,7 +356,7 @@ a temporary local image for the next HCS Linux run.
 
 The key covers:
 
-- the parent state (base image identity or a previous snapshot ID);
+- the parent state (scratch bootstrap identity or a previous snapshot ID);
 - the normalized step, platform and builder version;
 - the copied context tree digest;
 - keyed secret fingerprints (per-host HMAC over the resolved value) and

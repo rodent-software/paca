@@ -50,26 +50,15 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	var baseName string
-	var baseDigest artifact.Digest
-	var base image.Image
-	if plan.File.IsScratch() {
-		scratch, err := scratchLinuxBase(ctx, plan, homeDir, suffix, log)
-		if err != nil {
-			return err
-		}
-		baseName, baseDigest = scratch.Name, scratch.Digest
-		defer scratch.Cleanup()
-		base, err = image.Load(scratch.Dir)
-		if err != nil {
-			return fmt.Errorf("load scratch base image: %w", err)
-		}
-	} else {
-		name, baseImage, digest, err := loadLocalBase(plan, homeDir)
-		if err != nil {
-			return err
-		}
-		baseName, baseDigest, base = name, digest, baseImage
+	scratch, err := scratchLinuxBase(ctx, plan, homeDir, suffix, log)
+	if err != nil {
+		return err
+	}
+	baseName, baseDigest := scratch.Name, scratch.Digest
+	defer scratch.Cleanup()
+	base, err := image.Load(scratch.Dir)
+	if err != nil {
+		return fmt.Errorf("load scratch base image: %w", err)
 	}
 	if base.Config.OS != "linux" {
 		return fmt.Errorf("base image %s is %s/%s, not linux", baseName, base.Config.OS, base.Config.Arch)
@@ -321,7 +310,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           lockBase(plan, baseDigest),
+		Base:           lockBase(baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,

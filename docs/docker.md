@@ -111,9 +111,10 @@ docker run --rm   --device /dev/kvm   -v paca-home:/var/lib/paca   ghcr.io/roden
 docker run --rm   --device /dev/kvm   -v paca-home:/var/lib/paca   ghcr.io/rodent-software/paca:v0.4.0 run paca-quickstart -- /bin/busybox uname -s
 ```
 
-Every image is built from a PacaFile on the host running it; Paca has no
-remote image store and no push/pull commands. For a layered recipe, mount or
-copy the PacaFile into the container and pass `-f`.
+Every image is built from a self-contained PacaFile on the host running it;
+Paca has no remote image store and no push/pull commands. For a custom recipe,
+mount or copy the PacaFile and its build context into the container and pass
+`-f`.
 
 ## Run a Vole runner in the image
 

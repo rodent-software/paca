@@ -114,6 +114,7 @@ func resolveBootstrapSource(ctx context.Context, homeDir string, source pacafile
 	}
 	dir := filepath.Join(homeDir, "cache", "bootstrap", expected.Hex())
 	if cached, ok := cachedBootstrapFile(dir); ok {
+		logf("using cached %s (%s)", label, filepath.Base(cached))
 		return cached, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {

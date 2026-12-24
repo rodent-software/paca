@@ -1,11 +1,18 @@
 name: golang-1.27.4-bookworm-amd64
-platform:
-  os: linux
-  arch: amd64
-from: debian-bookworm-amd64
+bootstrap: debian-bookworm-amd64
 build:
   network: nat
   steps:
+    - run: |
+        set -eu
+        rm -f /etc/resolv.conf
+        mkdir -p /etc
+        printf 'nameserver 192.168.127.1\n' > /etc/resolv.conf
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq
+        apt-get install -y --no-install-recommends ca-certificates curl python3
+        rm -rf /var/lib/apt/lists/*
+        cat /etc/debian_version
     - run: |
         set -eu
         cd /tmp

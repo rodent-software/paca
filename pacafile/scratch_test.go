@@ -68,7 +68,7 @@ func TestScratchBootstrapValidation(t *testing.T) {
 		yaml string
 		want string
 	}{
-		{"missing bootstrap", base, "requires a bootstrap"},
+		{"missing bootstrap", base, "bootstrap is required"},
 		{"wrong platform", base + "bootstrap:\n  macos:\n    restoreImage: {url: https://example.test/a.ipsw, sha256: " + testSHA + "}\n", "bootstrap.linux is required"},
 		{"both platforms", base + "bootstrap:\n  linux:\n    rootfs: {url: https://example.test/a.tar.gz, sha256: " + testSHA + "}\n  windows:\n    iso: {url: https://example.test/a.iso, sha256: " + testSHA + "}\n", "exactly one"},
 		{"bad source scheme", base + "bootstrap:\n  linux:\n    rootfs: {url: oci://example.test/a, sha256: " + testSHA + "}\n", "must use https"},
@@ -81,8 +81,22 @@ func TestScratchBootstrapValidation(t *testing.T) {
 	}
 	withBootstrap := base + "bootstrap:\n  linux:\n    rootfs: {url: https://example.test/a.tar.gz, sha256: " + testSHA + "}\n"
 	broken := strings.Replace(withBootstrap, "from: scratch", "from: base", 1)
-	if _, err := Parse([]byte(broken)); err == nil || !strings.Contains(err.Error(), "only valid when from is scratch") {
-		t.Fatalf("normal from with bootstrap error = %v", err)
+	if _, err := Parse([]byte(broken)); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("local from with bootstrap error = %v", err)
+	}
+	short := "name: short\nbootstrap: alpine-3.22.8-amd64\n"
+	shortFile, err := Parse([]byte(short))
+	if err != nil {
+		t.Fatalf("short form: %v", err)
+	}
+	if shortFile.Platform == nil || shortFile.Platform.OS != "linux" || shortFile.Platform.Arch != "amd64" {
+		t.Fatalf("short form platform = %+v", shortFile.Platform)
+	}
+	if _, err := Resolve(shortFile, "linux", "amd64"); err != nil {
+		t.Fatalf("short form resolve: %v", err)
+	}
+	if len(shortFile.Build.Steps) != 0 {
+		t.Fatalf("short form steps = %+v", shortFile.Build.Steps)
 	}
 }
 

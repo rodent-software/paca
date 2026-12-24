@@ -39,7 +39,7 @@ const APIVersion = "paca.dev/" + Version
 type File struct {
 	Version   string     `yaml:"version,omitempty"`
 	Name      string     `yaml:"name"`
-	From      string     `yaml:"from"`
+	From      string     `yaml:"from,omitempty"`
 	Bootstrap *Bootstrap `yaml:"bootstrap,omitempty"`
 	Platform  *Platform  `yaml:"platform,omitempty"`
 	Resources Resources  `yaml:"resources,omitempty"`
@@ -61,13 +61,62 @@ type Platform struct {
 	Boot string `yaml:"-"`
 }
 
-// Bootstrap describes how to create an image from installation media when
-// from is "scratch". Exactly one platform field must be set and it must match
-// the Pacafile's platform.
+// Bootstrap describes the installation media an image is built from. In the
+// short form it is a catalog source name such as `bootstrap: ubuntu-24.04.5-amd64`,
+// which also supplies the platform. The long form selects one platform
+// explicitly for custom media URLs.
 type Bootstrap struct {
 	Linux   *LinuxBootstrap   `yaml:"linux,omitempty"`
 	MacOS   *MacOSBootstrap   `yaml:"macos,omitempty"`
 	Windows *WindowsBootstrap `yaml:"windows,omitempty"`
+}
+
+// UnmarshalYAML accepts either a built-in catalog name or the explicit
+// linux/macos/windows mapping.
+func (b *Bootstrap) UnmarshalYAML(node *yaml.Node) error {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag == "!!null" {
+			return errors.New("bootstrap must name a catalog source or set linux, macos or windows")
+		}
+		name := strings.TrimSpace(node.Value)
+		if name == "" {
+			return errors.New("bootstrap must name a catalog source or set linux, macos or windows")
+		}
+		entry, ok := baseimages.Lookup(name)
+		if !ok {
+			return fmt.Errorf("bootstrap: unknown catalog source %q; run `paca image bootstrap --list` to see available sources", name)
+		}
+		source := Source{Catalog: entry.Name}
+		switch entry.Kind {
+		case "linux":
+			*b = Bootstrap{Linux: &LinuxBootstrap{Rootfs: source}}
+		case "macos":
+			*b = Bootstrap{MacOS: &MacOSBootstrap{RestoreImage: source, DiskSize: entry.DiskSize}}
+		case "windows":
+			index := entry.ImageIndex
+			if index == 0 {
+				index = 1
+			}
+			*b = Bootstrap{Windows: &WindowsBootstrap{ISO: source, DiskSize: entry.DiskSize, ImageIndex: index}}
+		default:
+			return fmt.Errorf("bootstrap: catalog source %q has unsupported kind %q", name, entry.Kind)
+		}
+		return nil
+	case yaml.MappingNode:
+		if err := checkKeys(node, keySet("linux", "macos", "windows"), "bootstrap"); err != nil {
+			return err
+		}
+		type plain Bootstrap
+		var decoded plain
+		if err := node.Decode(&decoded); err != nil {
+			return err
+		}
+		*b = Bootstrap(decoded)
+		return nil
+	default:
+		return errors.New("bootstrap must be a catalog source name or a mapping with linux, macos or windows")
+	}
 }
 
 // Source is an installation image fetched by URL and verified by SHA-256.
@@ -421,8 +470,8 @@ type Plan struct {
 	Backend  string
 	HostOS   string
 	HostArch string
-	// ScratchDigest is the canonical digest of the scratch bootstrap inputs
-	// (platform and source declarations). It is empty for a normal base image.
+	// ScratchDigest is the canonical digest of the bootstrap inputs
+	// (platform and source declarations).
 	ScratchDigest artifact.Digest
 }
 
@@ -431,10 +480,12 @@ func DefaultTarget(name string) string {
 	return name
 }
 
-// IsScratch reports whether the Pacafile builds its starting image from
-// installation media instead of an existing Paca base artifact.
+// IsScratch reports whether the Pacafile builds from installation media.
+// Every PacaFile is a complete image definition, so this is always true for a
+// valid file; it remains for callers that used the old layered form.
 func (f File) IsScratch() bool {
-	return strings.TrimSpace(f.From) == "scratch"
+	from := strings.TrimSpace(f.From)
+	return from == "" || from == "scratch"
 }
 
 // ResolveOptions control how a Pacafile is resolved.
@@ -546,7 +597,7 @@ func legacyShapeHint(data []byte) string {
 		return ""
 	}
 	return "parse Pacafile: this file uses the old apiVersion/kind/spec envelope; " +
-		"use the flat schema: top-level name, from and build (see `paca build --schema`)"
+		"use the flat schema: top-level name, bootstrap and build (see `paca build --schema`)"
 }
 
 // ValidateImageName reports whether name is a valid local image name.
@@ -580,19 +631,11 @@ func Validate(file File) error {
 			return err
 		}
 	}
-	if file.From == "" {
-		return errors.New("from is required")
+	if from := strings.TrimSpace(file.From); from != "" && from != "scratch" {
+		return fmt.Errorf("from %q is not supported: consider removing from (or setting from: scratch); every PacaFile is a complete image definition built from its bootstrap media, not another local image", file.From)
 	}
 	if err := validateBootstrap(file); err != nil {
 		return err
-	}
-	if !file.IsScratch() {
-		if strings.Contains(file.From, "://") || strings.ContainsAny(file.From, ":@/ \t\n") {
-			return fmt.Errorf("from %q must name a local base image built from its Pacafile on this host, or be scratch", file.From)
-		}
-		if err := artifact.ValidateName(file.From); err != nil {
-			return fmt.Errorf("from: %w", err)
-		}
 	}
 	if file.Build.Network != "" && file.Build.Network != "none" && file.Build.Network != "nat" {
 		return fmt.Errorf("build.network must be none or nat, got %q", file.Build.Network)
@@ -602,9 +645,6 @@ func Validate(file File) error {
 	}
 	if err := validateEnvMap("image.env", file.Image.Env); err != nil {
 		return err
-	}
-	if len(file.Build.Steps) == 0 {
-		return errors.New("build.steps must not be empty")
 	}
 	secretIDs := map[string]string{}
 	for _, secret := range file.Build.Secrets {
@@ -641,14 +681,8 @@ func Validate(file File) error {
 }
 
 func validateBootstrap(file File) error {
-	if !file.IsScratch() {
-		if file.Bootstrap != nil {
-			return errors.New("bootstrap is only valid when from is scratch")
-		}
-		return nil
-	}
 	if file.Bootstrap == nil {
-		return errors.New("from: scratch requires a bootstrap section for the platform")
+		return errors.New("bootstrap is required: add `bootstrap: <catalog-source>` or an explicit linux/macos/windows bootstrap for this image")
 	}
 	count := 0
 	if file.Bootstrap.Linux != nil {
@@ -693,9 +727,6 @@ func validateBootstrap(file File) error {
 }
 
 func validateBootstrapPlatform(file File, platform Platform) error {
-	if !file.IsScratch() {
-		return nil
-	}
 	var source Source
 	switch platform.OS {
 	case "linux":
@@ -974,8 +1005,7 @@ func validateStep(index int, step Step, secretIDs, cacheIDs map[string]string) e
 }
 
 // Resolve validates that the host can build this definition and returns a plan.
-// A mutable base reference is allowed; its resolved digest is recorded in the
-// lockfile. Use ResolveWithOptions to require a pinned base.
+// The bootstrap digest is recorded in the lockfile.
 func Resolve(file File, hostOS, hostArch string) (Plan, error) {
 	return ResolveWithOptions(file, hostOS, hostArch, ResolveOptions{})
 }
@@ -1002,14 +1032,11 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 	if err := validateBootstrapPlatform(file, platform); err != nil {
 		return Plan{}, err
 	}
-	var scratchDigest artifact.Digest
-	if file.IsScratch() {
-		digest, err := scratchBootstrapDigest(file, platform)
-		if err != nil {
-			return Plan{}, err
-		}
-		scratchDigest = digest
+	digest, err := scratchBootstrapDigest(file, platform)
+	if err != nil {
+		return Plan{}, err
 	}
+	scratchDigest := digest
 	target := options.Target
 	if target == "" {
 		target = DefaultTarget(file.Name)
@@ -1152,7 +1179,47 @@ func normalize(file File) File {
 		platform.Arch = canonicalArch(platform.Arch)
 		file.Platform = &platform
 	}
+	inferPlatformFromBootstrap(&file)
 	return file
+}
+
+// inferPlatformFromBootstrap fills an omitted platform from a catalog
+// bootstrap source. A short `bootstrap: ubuntu-24.04.5-amd64` therefore names
+// the guest without repeating platform or from.
+func inferPlatformFromBootstrap(file *File) {
+	if file.Bootstrap == nil {
+		return
+	}
+	var source Source
+	switch {
+	case file.Bootstrap.Linux != nil:
+		source = file.Bootstrap.Linux.Rootfs
+	case file.Bootstrap.MacOS != nil:
+		source = file.Bootstrap.MacOS.RestoreImage
+	case file.Bootstrap.Windows != nil:
+		source = file.Bootstrap.Windows.ISO
+	default:
+		return
+	}
+	catalog := strings.TrimSpace(source.Catalog)
+	if catalog == "" {
+		return
+	}
+	entry, ok := baseimages.Lookup(catalog)
+	if !ok {
+		return
+	}
+	if file.Platform == nil {
+		file.Platform = &Platform{}
+	}
+	platform := *file.Platform
+	if platform.OS == "" {
+		platform.OS = entry.OS
+	}
+	if platform.Arch == "" {
+		platform.Arch = entry.Arch
+	}
+	file.Platform = &platform
 }
 
 // canonicalOS accepts the names people type for a guest OS.

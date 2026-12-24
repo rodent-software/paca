@@ -3,27 +3,28 @@
 These are the Linux base images Vole workflows run in and the Pi harness
 recipes for experiments. Every image in this directory is defined by a
 Pacafile and built on the host that runs it. Paca has no remote image store and
-does not publish prebuilt image artifacts to Git or LFS.
+does not publish prebuilt image artifacts to Git or LFS. Every recipe is
+self-contained: it declares its own bootstrap media and never names another
+local image as its base.
 
 | Image | Platform | Definition |
 |---|---|---|
-| `alpine-3.22.8-amd64` | linux/amd64 | `alpine-3.22.8-amd64.Pacafile` (from scratch) |
-| `alpine-3.22.8-arm64` | linux/arm64 | `alpine-3.22.8-arm64.Pacafile` (from scratch) |
-| `debian-bookworm-amd64` | linux/amd64 | `debian-bookworm-amd64.Pacafile` (from scratch) |
-| `debian-bookworm-arm64` | linux/arm64 | `debian-bookworm-arm64.Pacafile` (from scratch) |
-| `ubuntu-24.04.5-amd64` | linux/amd64 | `ubuntu-24.04.5-amd64.Pacafile` (from scratch) |
-| `ubuntu-24.04.5-arm64` | linux/arm64 | `ubuntu-24.04.5-arm64.Pacafile` (from scratch) |
-| `golang-1.27.4-bookworm-amd64` | linux/amd64 | `golang-1.27.4-bookworm-amd64.Pacafile` (from `debian-bookworm-amd64`) |
-| `golang-1.27.4-bookworm-arm64` | linux/arm64 | `golang-1.27.4-bookworm-arm64.Pacafile` (from `debian-bookworm-arm64`) |
-| `pi-harness-1.10.0-node24-bookworm-amd64` | linux/amd64 | `pi-harness-1.10.0-node24-bookworm-amd64.Pacafile` (from `debian-bookworm-amd64`) |
-| `pi-harness-1.10.0-node24-bookworm-arm64` | linux/arm64 | `pi-harness-1.10.0-node24-bookworm-arm64.Pacafile` (from `debian-bookworm-arm64`) |
-| `macos-27.3.1-arm64` | macos/arm64 | `macos-27.3.1-arm64.Pacafile` (from scratch) |
-| `windows-11-enterprise-eval-amd64` | windows/amd64 | `windows-11-enterprise-eval-amd64.Pacafile` (from scratch) |
+| `alpine-3.22.8-amd64` | linux/amd64 | `alpine-3.22.8-amd64.Pacafile` |
+| `alpine-3.22.8-arm64` | linux/arm64 | `alpine-3.22.8-arm64.Pacafile` |
+| `debian-bookworm-amd64` | linux/amd64 | `debian-bookworm-amd64.Pacafile` |
+| `debian-bookworm-arm64` | linux/arm64 | `debian-bookworm-arm64.Pacafile` |
+| `ubuntu-24.04.5-amd64` | linux/amd64 | `ubuntu-24.04.5-amd64.Pacafile` |
+| `ubuntu-24.04.5-arm64` | linux/arm64 | `ubuntu-24.04.5-arm64.Pacafile` |
+| `golang-1.27.4-bookworm-amd64` | linux/amd64 | `golang-1.27.4-bookworm-amd64.Pacafile` |
+| `golang-1.27.4-bookworm-arm64` | linux/arm64 | `golang-1.27.4-bookworm-arm64.Pacafile` |
+| `pi-harness-1.10.0-node24-bookworm-amd64` | linux/amd64 | `pi-harness-1.10.0-node24-bookworm-amd64.Pacafile` |
+| `pi-harness-1.10.0-node24-bookworm-arm64` | linux/arm64 | `pi-harness-1.10.0-node24-bookworm-arm64.Pacafile` |
+| `macos-27.3.1-arm64` | macos/arm64 | `macos-27.3.1-arm64.Pacafile` |
+| `windows-11-enterprise-eval-amd64` | windows/amd64 | `windows-11-enterprise-eval-amd64.Pacafile` |
 
-The Go image is the Debian base plus the Go toolchain. Workflow image recipes in
-Vole add the tools their steps need on top of a scratch base. The Pi harness
-images add Node.js 24.24.0, npm, Git, and Pi 1.10.0 to Debian bookworm; see
-[Try the Pi coding agent](../docs/pi-harness.md).
+The Go image installs the Go toolchain on a Debian bookworm bootstrap. The Pi
+harness images install Node.js 24.24.0, npm, Git, and Pi 1.10.0 on Debian
+bookworm; see [Try the Pi coding agent](../docs/pi-harness.md).
 
 ## Build on each host
 
@@ -33,10 +34,10 @@ and verified into `<PACA_HOME>/cache/bootstrap/` and never committed here.
 `paca source list`, `paca source verify <name>`, and `paca source prune` manage
 the cache.
 
-Build the base recipe on a matching host, then any layered recipes:
+Build a recipe on a matching host:
 
 ```sh
-paca build -f images/debian-bookworm-amd64.Pacafile
+paca build -f images/alpine-3.22.8-amd64.Pacafile
 paca build -f images/golang-1.27.4-bookworm-amd64.Pacafile
 ```
 
@@ -64,12 +65,17 @@ Media is verified and cached under `<PACA_HOME>/cache/bootstrap/`. macOS
 restore images and Windows installation media remain subject to their owners'
 licences.
 
-## Scratch builds
+## Bootstrap recipes
 
-The `alpine-*`, `debian-*`, `ubuntu-*`, `macos-*`, and `windows-*` recipes
-declare `from: scratch` and reference a named source from
-[`catalog.yaml`](catalog.yaml), so recipes do not spell out vendor URLs. Build
-one directly:
+The short recipes use the catalog name directly:
+
+```yaml
+name: alpine-3.22.8-amd64
+bootstrap: alpine-3.22.8-amd64
+```
+
+Recipes that need steps still declare their own bootstrap source, for example
+`bootstrap: debian-bookworm-amd64`. Build one directly:
 
 ```sh
 paca image bootstrap alpine-3.22.8-amd64 -t paca-quickstart
@@ -78,4 +84,4 @@ paca image bootstrap windows-11-enterprise-eval-amd64 --source C:\path\to\Win11.
 ```
 
 Private mirrors and versions outside the catalog use an explicit `{url, sha256}`
-mapping in the PacaFile. See [Scratch builds](../docs/pacafile.md#scratch-builds).
+mapping in the PacaFile. See [Bootstrap sources](../docs/pacafile.md#scratch-builds).

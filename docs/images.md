@@ -5,12 +5,17 @@ Linux images contain a root filesystem. macOS and Windows images contain a
 prepared guest disk. Choose an image that matches the guest OS and the
 [architecture supported by your host](index.md#choose-a-host).
 
-## Images are defined by Pacafiles and built locally
+## Images are defined by PacaFiles and built locally
 
 Paca has no remote image store and does not pull prebuilt images. Every image is
 defined by a [Pacafile](pacafile.md) and built on the host that will run it.
 The recipe lives in Git; the built image lives only on the host under
 `<PACA_HOME>/vms/<name>`.
+
+Each PacaFile is a complete image definition: it declares installation media
+with `bootstrap` and optional build steps. It cannot use a prebuilt local image
+as its base, so the recipe alone is enough to recreate the image on any capable
+host.
 
 The [base image recipes](https://rodent.software/paca/blob/main/images/README.md)
 are in the Paca repository. They use the built-in media catalog for
@@ -23,15 +28,13 @@ paca image bootstrap alpine-3.22.8-amd64
 paca build -f images/golang-1.27.4-bookworm-amd64.Pacafile
 ```
 
-A layered recipe names another image already built on this host as its base.
-For example, `images/golang-1.27.4-bookworm-amd64.Pacafile` starts from
-`debian-bookworm-amd64`; build that recipe first from
-`images/debian-bookworm-amd64.Pacafile`.
+The catalog stores only metadata (vendor URLs, pinned SHA-256 checksums, disk
+sizes). Downloaded media is cached under `<PACA_HOME>/cache/bootstrap/`.
 
 Run `paca image list` to see local image names. Run
-`paca image inspect <name>` to see the platform, definition, base, and any
-default egress policy digest. The policy is stored in the image directory and
-travels with the host-local image.
+`paca image inspect <name>` to see the platform, definition, bootstrap base,
+and any default egress policy digest. The policy is stored in the image
+directory and travels with the host-local image.
 
 ## Inspect and prepare images
 

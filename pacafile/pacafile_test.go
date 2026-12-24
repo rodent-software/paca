@@ -10,7 +10,10 @@ import (
 
 const validLinux = `version: v1alpha2
 name: alpine-base
-from: base
+from: scratch
+bootstrap:
+  linux:
+    rootfs: alpine-3.22.8-amd64
 build:
   steps:
     - run: |
@@ -21,10 +24,25 @@ const macOSPacafile = `name: mac
 platform:
   os: macos
   arch: arm64
-from: mac-base
+from: scratch
+bootstrap:
+  macos:
+    restoreImage: macos-27.3.1-arm64
 build:
   steps:
     - run: /usr/bin/true
+`
+
+const windowsPacafile = `name: win
+platform:
+  os: windows
+  arch: amd64
+bootstrap:
+  windows:
+    iso: windows-11-enterprise-eval-amd64
+build:
+  steps:
+    - run: ver
 `
 
 func TestParseLinux(t *testing.T) {
@@ -88,18 +106,28 @@ func TestPlatformDerivedFromHost(t *testing.T) {
 	if _, err := Parse([]byte(validLinux)); err != nil {
 		t.Fatal(err)
 	}
-	file, _ := Parse([]byte(strings.Replace(validLinux, "build:", "platform:\n  os: macos\nbuild:", 1)))
+	file, err := Parse([]byte(macOSPacafile))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Resolve(file, "linux", "amd64"); err == nil {
 		t.Fatal("explicit macos platform accepted on linux host")
 	}
 }
 
-func TestRejectOCIRef(t *testing.T) {
-	_, err := Parse([]byte(strings.Replace(validLinux,
-		"from: base",
-		"from: oci://ghcr.io/library/alpine:latest", 1)))
-	if err == nil || !strings.Contains(err.Error(), "must name a local base image") {
-		t.Fatalf("error = %v", err)
+func TestRejectLocalBaseReference(t *testing.T) {
+	for _, from := range []string{
+		"base",
+		"paca://forge.example.com/base/alpine:latest",
+		"file:///tmp/base",
+		"ssh://git@forge.example.com/paca.git/images/base:latest",
+		"oci://ghcr.io/library/alpine:latest",
+		"team/base",
+	} {
+		text := strings.Replace(validLinux, "from: scratch", "from: "+from, 1)
+		if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "not supported") {
+			t.Fatalf("from %q error = %v", from, err)
+		}
 	}
 }
 
@@ -171,6 +199,7 @@ func TestResolveRejectsWrongHost(t *testing.T) {
 		t.Fatal("linux/amd64 build accepted on windows/arm64")
 	}
 	arm64 := strings.Replace(text, "arch: amd64", "arch: arm64", 1)
+	arm64 = strings.Replace(arm64, "alpine-3.22.8-amd64", "alpine-3.22.8-arm64", 1)
 	armFile, err := Parse([]byte(arm64))
 	if err != nil {
 		t.Fatal(err)
@@ -230,26 +259,11 @@ func TestParseCacheFlag(t *testing.T) {
 }
 
 func TestRejectCachedReboot(t *testing.T) {
-	text := strings.Replace(validLinux, "    - run: |\n        echo hello\n",
+	text := strings.Replace(macOSPacafile, "    - run: /usr/bin/true\n",
 		"    - reboot: {}\n      cache: true\n", 1)
-	text = strings.Replace(text, "from:", "platform:\n  os: macos\n  arch: arm64\nfrom:", 1)
 	_, err := Parse([]byte(text))
 	if err == nil || !strings.Contains(err.Error(), "reboot cannot be cached") {
 		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestRejectRemoteBaseReference(t *testing.T) {
-	for _, from := range []string{
-		"paca://forge.example.com/base/alpine:latest",
-		"file:///tmp/base",
-		"ssh://git@forge.example.com/paca.git/images/base:latest",
-		"team/base",
-	} {
-		text := strings.Replace(validLinux, "from: base", "from: "+from, 1)
-		if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "must name a local base image") {
-			t.Fatalf("from %q error = %v", from, err)
-		}
 	}
 }
 
@@ -304,7 +318,7 @@ func TestPlatformAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mac := beforeBuild(validLinux, "platform:\n  os: darwin\n  arch: aarch64\n")
+	mac := strings.Replace(macOSPacafile, "os: macos\n  arch: arm64", "os: darwin\n  arch: aarch64", 1)
 	file, err = Parse([]byte(mac))
 	if err != nil {
 		t.Fatal(err)
@@ -324,7 +338,8 @@ func TestPlatformBootRemoved(t *testing.T) {
 
 func TestModifierNotValidOnAction(t *testing.T) {
 	copyStep := `name: x
-from: base
+from: scratch
+bootstrap: alpine-3.22.8-amd64
 build:
   steps:
     - copy: {from: a, to: /a}
@@ -336,7 +351,8 @@ build:
 
 	rebootStep := `name: x
 platform: {os: macos, arch: arm64}
-from: base
+from: scratch
+bootstrap: macos-27.3.1-arm64
 build:
   steps:
     - reboot: {}
@@ -349,7 +365,8 @@ build:
 
 func TestMountMapForm(t *testing.T) {
 	text := `name: x
-from: base
+from: scratch
+bootstrap: alpine-3.22.8-amd64
 build:
   secrets:
     token: /run/secrets/token
@@ -444,8 +461,7 @@ func TestImageDefaults(t *testing.T) {
 }
 
 func TestWindowsVTPMResolve(t *testing.T) {
-	text := beforeBuild(validLinux, "platform:\n  os: windows\n  arch: amd64\n")
-	text = strings.Replace(text, "build:\n", "build:\n  vtpm: true\n", 1)
+	text := strings.Replace(windowsPacafile, "build:\n", "build:\n  vtpm: true\n", 1)
 	file, err := Parse([]byte(text))
 	if err != nil {
 		t.Fatal(err)
@@ -460,11 +476,11 @@ func TestWindowsVTPMResolve(t *testing.T) {
 	if !plan.File.Build.VTPM {
 		t.Fatal("plan lost build.vtpm")
 	}
-	linuxFile, err := Parse([]byte(text))
+	linuxFile, err := Parse([]byte(validLinux))
 	if err != nil {
 		t.Fatal(err)
 	}
-	linuxFile.Platform = nil
+	linuxFile.Build.VTPM = true
 	if _, err := Resolve(linuxFile, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "build.vtpm") {
 		t.Fatalf("linux vTPM error = %v", err)
 	}
@@ -474,8 +490,7 @@ func TestWindowsVTPMResolve(t *testing.T) {
 }
 
 func TestWindowsResolveRequiresMatchingHost(t *testing.T) {
-	text := beforeBuild(validLinux, "platform:\n  os: windows\n  arch: amd64\n")
-	file, err := Parse([]byte(text))
+	file, err := Parse([]byte(windowsPacafile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +573,8 @@ func TestLoadResolvesPathsRelativeToPacafile(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := `name: demo
-from: base
+from: scratch
+bootstrap: alpine-3.22.8-amd64
 build:
   steps:
     - copy:
@@ -697,8 +713,7 @@ func TestStaticValidationEnvAndMounts(t *testing.T) {
 	if _, err := Resolve(file, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "duplicate cache target") {
 		t.Fatalf("duplicate cache target error = %v", err)
 	}
-	badWindows := insideBuild(validLinux, "  caches:\n    go: C:\\go\n")
-	badWindows = strings.Replace(badWindows, "build:\n", "platform:\n  os: windows\n  arch: amd64\nbuild:\n", 1)
+	badWindows := insideBuild(windowsPacafile, "  caches:\n    go: C:\\go\n")
 	file, err = Parse([]byte(badWindows))
 	if err != nil {
 		t.Fatal(err)

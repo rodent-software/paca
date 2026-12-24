@@ -1,11 +1,5 @@
 name: debian-bookworm-amd64
-from: scratch
-platform:
-  os: linux
-  arch: amd64
-bootstrap:
-  linux:
-    rootfs: debian-bookworm-amd64
+bootstrap: debian-bookworm-amd64
 build:
   steps:
     - run: |

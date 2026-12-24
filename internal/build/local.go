@@ -1,34 +1,16 @@
 package build
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"rodent.software/paca/artifact"
-	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
 	"rodent.software/paca/pacafile"
 )
-
-// loadLocalBase opens the already-built host-local image named by from. Every
-// image is defined by a PacaFile and built on the host; there is no remote
-// fetch here.
-func loadLocalBase(plan pacafile.Plan, homeDir string) (string, image.Image, artifact.Digest, error) {
-	name := plan.File.From
-	img, err := image.Load(home.ImageDir(homeDir, name))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", image.Image{}, "", fmt.Errorf("base image %q is not built locally; build its PacaFile on this host first (for example `paca build -f %s.Pacafile`)", name, name)
-		}
-		return "", image.Image{}, "", fmt.Errorf("load base image %s: %w", name, err)
-	}
-	return name, img, img.Identity(), nil
-}
 
 // applyImageDefaults records the Pacafile image: block in the built image's
 // config. These are runtime defaults, not build-step settings.
@@ -96,7 +78,7 @@ func publishBuild(plan pacafile.Plan, homeDir string, built image.Image, policyD
 		Name:             plan.Target,
 		Definition:       plan.File.Name,
 		DefinitionDigest: plan.File.Digest.String(),
-		Base:             lockBase(plan, baseDigest),
+		Base:             lockBase(baseDigest),
 		Builder:          builder,
 		BuilderVersion:   builderVersion,
 		Context:          "",
@@ -145,11 +127,8 @@ func outputAgent(img image.Image) *image.AgentMarker {
 	return &marker
 }
 
-func lockBase(plan pacafile.Plan, digest artifact.Digest) string {
-	if plan.File.IsScratch() {
-		return "scratch:" + digest.String()
-	}
-	return digest.String()
+func lockBase(digest artifact.Digest) string {
+	return "scratch:" + digest.String()
 }
 
 func builderProvenance(plan pacafile.Plan) (name, version string) {

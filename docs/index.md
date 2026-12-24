@@ -30,10 +30,10 @@ releases.
   filesystem. Host-enforced egress policy filters outbound traffic by IP, port,
   and protocol; secrets stay on the host, mount read-only, and are excluded from
   Paca's image and cache exports.
-- **Recipes built on each host.** Pacafiles define every image from a local base
-  or installation media, record base and output identities in `Pacafile.lock`,
-  and cache selected steps. Images stay host-local; there is no registry or
-  remote image store to operate.
+- **Recipes built on each host.** PacaFiles define every image from bootstrap
+  installation media, record bootstrap and output identities in `Pacafile.lock`,
+  and cache selected steps where supported. Images stay host-local; there is no
+  registry or remote image store to operate.
 
 ## From image to guest
 
@@ -46,7 +46,7 @@ An **image** holds the guest's starting filesystem and configuration. A **run**
 is a VM started from that image. The **host** is the machine running Paca; the
 **guest** is the operating system inside the VM.
 
-`paca build` records the base and output identities in `Pacafile.lock`, caches
+`paca build` records the bootstrap and output identities in `Pacafile.lock`, caches
 selected steps on supported backends, and writes the image directly to
 `<PACA_HOME>/vms/<name>`. Every image is defined by a PacaFile and built on the
 host that runs it; there is no remote image store. `paca run` starts a fresh VM

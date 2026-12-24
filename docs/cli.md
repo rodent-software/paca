@@ -90,10 +90,10 @@ publication, and no save/push/pull commands. See
 
 | Command | Purpose |
 | --- | --- |
-| `paca init [path]` | Write a starter Pacafile. Uses `--from <image-name>` or a single local image when available, or `--scratch <catalog-name>` to generate a from-scratch recipe; prints next steps. |
+| `paca init [path]` | Write a starter self-contained Pacafile from the catalog source matching the host. `--scratch <catalog-name>` selects another source and `--name <image-name>` sets the image name; prints next steps. |
 | `paca build -f <file>` | Build an image from the given Pacafile into `<PACA_HOME>/vms/<name>`. |
-| `paca build -f <file> --check` | Validate the Pacafile, its local inputs, secrets, and that the base image exists locally without starting a VM. |
-| `paca build -f <file> --print-plan` | Validate local files and print the selected platform, resources, resolved base, context, numbered steps, policy, warnings, and target. |
+| `paca build -f <file> --check` | Validate the Pacafile, bootstrap source, local inputs, and declared secrets without downloading media or starting a VM. |
+| `paca build -f <file> --print-plan` | Validate local files and print the selected platform, resources, bootstrap source, scratch digest, context, numbered steps, policy, warnings, and target. |
 | `paca build --schema` | Print the Pacafile JSON schema. |
 | `paca source list` | List cached bootstrap installation media with catalog names, sizes, and paths. |
 | `paca source verify <catalog-name>` | Hash a cached catalog source and verify its pinned SHA-256. |

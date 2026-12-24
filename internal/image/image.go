@@ -36,8 +36,8 @@ type AgentMarker struct {
 }
 
 // Source is the provenance written to source.json. A built image records the
-// PacaFile and base it came from, so the image is always reproducible on a
-// capable host instead of fetched from a store.
+// PacaFile and bootstrap source it came from, so the image is always
+// reproducible on a capable host instead of fetched from a store.
 type Source struct {
 	Name             string `json:"name"`
 	Reference        string `json:"reference,omitempty"`

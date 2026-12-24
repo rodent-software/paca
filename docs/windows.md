@@ -16,10 +16,16 @@ Windows guest.
 
 ```yaml
 name: windows-11-enterprise-eval-amd64
-from: scratch
-platform:
-  os: windows
-  arch: amd64
+bootstrap: windows-11-enterprise-eval-amd64
+```
+
+Add `build.steps` (and `build.shell: "powershell.exe -NoProfile -Command"` if
+you use PowerShell) for customizations. To use explicit media instead of a
+catalog name, write the full mapping:
+
+```yaml
+name: windows-custom
+platform: {os: windows, arch: amd64}
 bootstrap:
   windows:
     iso: windows-11-enterprise-eval-amd64
@@ -33,8 +39,8 @@ build:
 
 ```powershell
 paca.exe image bootstrap windows-11-enterprise-eval-amd64
-# or generate and edit the recipe:
-paca.exe init --scratch windows Pacafile
+# or generate and edit a starter recipe:
+paca.exe init Pacafile --name win-base --scratch windows-11-enterprise-eval-amd64
 paca.exe build -f Pacafile
 ```
 
@@ -51,11 +57,10 @@ licensing are the host operator's responsibility.
 
 <a id="base-image-path"></a>
 
-Paca has no remote image store and no `image import`; the from-scratch PacaFile
-above installs Windows, the guest agent, and its service from the ISO. For a
-pre-existing VHDX with `paca-agent` already installed, place it in a local
-image directory and run `paca image prepare <name>` to record the agent path;
-the same local name can then be used as `from:` in another PacaFile.
+Paca has no remote image store and no `image import`; the PacaFile above
+installs Windows, the guest agent, and its service from the ISO. Every PacaFile
+is self-contained, so another recipe does not use this image as `from:`; repeat
+the bootstrap and add its own `build.steps` instead.
 
 ## Host-enforced egress policy
 

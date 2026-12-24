@@ -10,15 +10,20 @@ const pacafileSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://paca.dev/schemas/pacafile-v1alpha2.json",
   "title": "Pacafile",
-  "description": "One Paca image definition. Where the image is published is an invocation argument, not part of the file.",
+  "description": "One self-contained Paca image definition. Every image is built from bootstrap media on the host; where the image is published is an invocation argument, not part of the file.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["name", "from", "build"],
+  "required": ["name", "bootstrap"],
   "properties": {
     "version": {"type": "string", "const": "v1alpha2"},
     "name": {"type": "string", "description": "Image name; also the default local target name."},
-    "from": {"type": "string", "description": "Local base image name built from its own Pacafile on this host, or scratch with bootstrap."},
-    "bootstrap": {"$ref": "#/$defs/bootstrap"},
+    "from": {"type": "string", "const": "scratch", "description": "Optional compatibility spelling. Every PacaFile builds from bootstrap media; omit this field or set it to scratch."},
+    "bootstrap": {
+      "oneOf": [
+        {"type": "string", "description": "Built-in catalog source such as ubuntu-24.04.5-amd64, macos-27.3.1-arm64 or windows-11-enterprise-eval-amd64. The source supplies platform and media settings."},
+        {"$ref": "#/$defs/bootstrap"}
+      ]
+    },
     "platform": {
       "type": "object",
       "additionalProperties": false,
@@ -50,7 +55,6 @@ const pacafileSchema = `{
     "build": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["steps"],
       "properties": {
         "workdir": {"type": "string"},
         "user": {"type": "string"},
@@ -63,8 +67,8 @@ const pacafileSchema = `{
         "caches": {"$ref": "#/$defs/mounts"},
         "steps": {
           "type": "array",
-          "minItems": 1,
-          "items": {"$ref": "#/$defs/step"}
+          "items": {"$ref": "#/$defs/step"},
+          "description": "Optional build steps. A bootstrap-only image can omit build entirely."
         }
       }
     },

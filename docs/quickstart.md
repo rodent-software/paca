@@ -16,15 +16,16 @@ downloads the matching guest assets automatically, or pre-install them with
 ## 1. Build the Alpine image on this host
 
 Paca keeps no remote image store and does not pull prebuilt images. Every image
-is defined by a PacaFile and built on the host that runs it. The built-in
-catalog names the official Alpine rootfs archive and its pinned checksum:
+is defined by a self-contained PacaFile and built on the host that runs it. The
+built-in catalog names the official Alpine rootfs archive and its pinned
+checksum:
 
 ```sh
 paca image bootstrap alpine-3.22.8-amd64 -t paca-quickstart
 ```
 
-On an arm64 host use `alpine-3.22.8-arm64` instead. The equivalent explicit
-recipe is in `images/alpine-3.22.8-amd64.Pacafile`:
+On an arm64 host use `alpine-3.22.8-arm64` instead. The equivalent recipe is in
+`images/alpine-3.22.8-amd64.Pacafile` — just `name` and `bootstrap`:
 
 ```sh
 paca build -f images/alpine-3.22.8-amd64.Pacafile -t paca-quickstart
@@ -63,7 +64,7 @@ another run, but the VM from the previous step has been removed.
 
 This demonstrates the three main Paca objects:
 
-- A **Pacafile** defines an image: its base, media, and build steps.
+- A **Pacafile** defines a complete image: its bootstrap media and optional build steps.
 - An **image** is the host-local result under `<PACA_HOME>/vms/<name>`.
 - A **run** is a VM started from an image.
 

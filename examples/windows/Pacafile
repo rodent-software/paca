@@ -1,8 +1,5 @@
 name: win-example
-from: win-base
-platform:
-  os: windows
-  arch: amd64
+bootstrap: windows-11-enterprise-eval-amd64
 context: .
 resources:
   cpu: 2

@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/cache/macossnapshot"
 	"rodent.software/paca/internal/home"
@@ -22,9 +21,9 @@ import (
 	"rodent.software/paca/pacafile"
 )
 
-// Execute builds a macOS Paca image by booting a clone of the base image,
-// provisioning it through the agent, committing the disk/NVRAM, and saving the
-// result as a Paca artifact.
+// Execute builds a macOS Paca image from its bootstrap restore image, runs the
+// build steps through the agent, commits the disk/NVRAM, and publishes the
+// result as a local image.
 func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, useCache bool, options Options) error {
 	if plan.Platform.OS == "linux" {
 		return executeLinuxBuildDarwin(plan, homeDir, secretSources, lockPath, useCache, options)
@@ -49,23 +48,12 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	var baseName string
-	var baseDigest artifact.Digest
-	if plan.File.IsScratch() {
-		base, err := scratchMacOSBase(ctx, plan, homeDir, suffix, log)
-		if err != nil {
-			return err
-		}
-		baseName, baseDigest = base.Name, base.Digest
-		defer base.Cleanup()
-	} else {
-		name, baseImage, digest, err := loadLocalBase(plan, homeDir)
-		if err != nil {
-			return err
-		}
-		baseName, baseDigest = name, digest
-		_ = baseImage
+	base, err := scratchMacOSBase(ctx, plan, homeDir, suffix, log)
+	if err != nil {
+		return err
 	}
+	baseName, baseDigest := base.Name, base.Digest
+	defer base.Cleanup()
 
 	secretTargets := map[string]string{}
 	for _, secret := range plan.File.Build.Secrets {
@@ -182,7 +170,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           lockBase(plan, baseDigest),
+		Base:           lockBase(baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,

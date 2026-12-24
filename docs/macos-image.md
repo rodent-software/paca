@@ -15,10 +15,15 @@ installing. Sources are cached under `<home>/cache/bootstrap/`.
 
 ```yaml
 name: macos-27.3.1-arm64
-from: scratch
-platform:
-  os: macos
-  arch: arm64
+bootstrap: macos-27.3.1-arm64
+```
+
+Add `build.steps` for customizations. The long form lets you set disk size or
+use explicit media:
+
+```yaml
+name: macos-custom
+platform: {os: macos, arch: arm64}
 bootstrap:
   macos:
     restoreImage: macos-27.3.1-arm64
@@ -30,8 +35,9 @@ build:
 
 ```sh
 paca image bootstrap macos-27.3.1-arm64
-# or generate and edit the recipe yourself:
-paca init --scratch macos Pacafile  # then edit/run with paca build -f Pacafile
+# or generate and edit a starter recipe yourself:
+paca init Pacafile --name macos-base --scratch macos-27.3.1-arm64
+paca build -f Pacafile
 ```
 
 For a private mirror or a restore image not in the built-in catalog, replace
@@ -68,8 +74,8 @@ Paca prepares `/workspace` and `/cache` as writable paths in the guest.
 Built images can be reclaimed by `paca image prune --images` and rebuilt from
 their PacaFiles on the host when needed.
 
-Vole builds a macOS guest from a repository `image-file` definition whose
-`from` is `scratch`. Paca's release workflow uses
+Vole builds a macOS guest from a self-contained repository `image-file`
+definition. Paca's release workflow uses
 `.vole/images/macos-release.yaml`, which installs the Command Line Tools after
 bootstrapping from the built-in restore image catalog. A runner that does not
 have the definition's digest-named image yet builds it on the first job and

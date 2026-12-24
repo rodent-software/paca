@@ -4,10 +4,10 @@ Vole can run a job in a prepared macOS VM using Paca. The runner starts a
 guest for the job, runs each step inside it, collects artifacts, and removes
 the VM. Use an Apple silicon Mac for macOS guests.
 
-Every macOS job names a repository `image-file` definition with `from: scratch`
-and a `bootstrap.macos` block. Vole keeps no image store: the runner builds the
-guest on the first job from the pinned PacaFile, downloading and verifying the
-restore image through Paca; later jobs reuse the local digest-named image.
+Every macOS job names a self-contained repository `image-file` definition with
+a `bootstrap` source. Vole keeps no image store: the runner builds the guest on
+the first job from the pinned PacaFile, downloading and verifying the restore
+image through Paca; later jobs reuse the local digest-named image.
 
 ## Install the runner
 

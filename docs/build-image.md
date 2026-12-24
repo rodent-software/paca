@@ -1,85 +1,144 @@
-# Build images with Pacafiles
+# Build images with PacaFiles
 
-A Pacafile names a base image and the steps Paca runs to produce a new
-local image. Paca writes the result directly to `<PACA_HOME>/vms/<name>` and
-records the base and output identities in `Pacafile.lock`.
+A PacaFile is a complete image definition. It names installation media with
+`bootstrap`, optional build steps, and the runtime defaults to record. Paca
+builds the image directly on the host from that media — there is no base image
+to build or pull first — and writes the result to `<PACA_HOME>/vms/<name>`.
+`Pacafile.lock` records the bootstrap media, output identity, builder, and
+context digest.
 
 <figure class="doc-figure">
   <a href="../assets/screenshots/pacafile-build.webp" target="_blank" rel="noopener"><img src="../assets/screenshots/pacafile-build.webp" alt="A Pacafile build terminal showing a valid Linux recipe, a cached build step, and a built local image"></a>
-  <figcaption>A cached Pacafile build on Linux: validate the recipe, reuse the step cache, and write a host-local image.</figcaption>
+  <figcaption>A Pacafile build on Linux: validate the recipe, reuse the step cache where supported, and write a host-local image.</figcaption>
 </figure>
+
+## Create a starter PacaFile
+
+`paca init` writes a self-contained recipe using the catalog source that matches
+the host (Ubuntu on Linux and Intel Mac, macOS on Apple silicon, Windows on a
+Windows host). Pass `--scratch <catalog-name>` or `--name` to choose another
+source or output name:
+
+```sh
+paca init my-app/Pacafile
+paca build -f my-app/Pacafile --check
+paca build -f my-app/Pacafile
+```
+
+The generated file uses the short catalog form:
+
+```yaml
+name: my-app
+bootstrap: ubuntu-24.04.5-amd64
+build:
+  steps:
+    - run: cat /etc/os-release
+```
+
+`bootstrap: <catalog-name>` supplies the platform, installation media, and
+pinned SHA-256 from the built-in catalog. Use the explicit
+`bootstrap.linux.rootfs`, `bootstrap.macos.restoreImage`, or
+`bootstrap.windows.iso` mapping for media outside the catalog. A pure bootstrap
+image can omit `build` and its steps entirely:
+
+```yaml
+name: alpine-base
+bootstrap: alpine-3.22.8-amd64
+```
 
 ## Linux images
 
-Build a base image locally first, for example the Alpine image from the
-[quickstart](quickstart.md):
-
-```sh
-paca image bootstrap alpine-3.22.8-amd64 -t paca-quickstart
-```
-
-### 1. Write the Pacafile
-
-Save this file as `Pacafile`. Setting `platform.os` selects a Linux guest;
-Paca uses the host architecture when `platform.arch` is omitted.
+A Linux PacaFile starts from a rootfs catalog archive (or an explicit rootfs
+URL with a SHA-256). Paca downloads and verifies the archive once under
+`<PACA_HOME>/cache/bootstrap/`, imports it, installs the guest agent, runs the
+steps, and publishes the local image.
 
 ```yaml
 name: paca-hello
-from: paca-quickstart
-platform:
-  os: linux
+bootstrap: alpine-3.22.8-amd64
+context: .
 build:
   steps:
-    - run: echo hello > /hello.txt
+    - copy:
+        from: hello.txt
+        to: /hello.txt
+    - run: cat /hello.txt
 ```
-
-The base is the local image `paca-quickstart`. Build every base image from its
-own PacaFile on the host; `from:` never names a remote repository.
-
-### 2. Build the image
 
 ```sh
 paca build -f Pacafile --check
 paca build -f Pacafile
-```
-
-The first command validates the file and checks that the local base exists. The
-second starts a build VM, runs the step, and publishes the result as the local
-image `paca-hello`. It also writes `Pacafile.lock`.
-
-### 3. Run the result
-
-The new image is immediately available under its name:
-
-```sh
 paca run paca-hello -- /bin/busybox cat /hello.txt
 ```
 
-The guest prints `hello`.
+`--check` validates the schema, bootstrap source, context, copy sources, and
+declared secrets without downloading media or starting a VM. `--print-plan`
+also shows the resolved bootstrap source and output target. The guest prints the
+contents of `hello.txt`.
+
+## macOS images
+
+On an Apple silicon Mac running macOS 27 or newer, use the macOS catalog source
+and set the steps needed by the image. Build results are local to that host.
+
+```yaml
+name: macos-tools
+bootstrap: macos-27.3.1-arm64
+resources:
+  cpu: 4
+  memory: 8GiB
+build:
+  user: root
+  network: nat
+  steps:
+    - run: sw_vers
+```
+
+```sh
+paca init --scratch macos-27.3.1-arm64 Pacafile
+paca build -f Pacafile --check
+paca build -f Pacafile
+```
+
+See [Build a macOS image](macos-image.md) for the restore image details and
+first-boot provisioning.
 
 ## Windows images
 
-Build a Windows base image from its PacaFile on a Windows Hyper-V/HCS host (see
-[Prepare a Windows image](windows.md) or the catalog recipe
-`images/windows-11-enterprise-eval-amd64.Pacafile`), then use that local name as
-`from:`. From `examples/windows` in a Paca checkout, build the example and run
-it.
+On a Windows Hyper-V/HCS host, use the Windows catalog ISO (or an explicit ISO
+URL) and set the shell for the steps you write. From `examples/windows` in a
+Paca checkout:
+
+```yaml
+name: win-example
+bootstrap: windows-11-enterprise-eval-amd64
+context: .
+resources:
+  cpu: 2
+  memory: 4GiB
+build:
+  workdir: C:\Windows\Temp\paca-build
+  steps:
+    - copy:
+        from: payload.txt
+        to: C:\Windows\Temp\paca-build\payload.txt
+    - run: type payload.txt > seen.txt
+```
 
 ```powershell
+paca build -f Pacafile --check
 paca build -f Pacafile
 paca run win-example -- cmd.exe /c type C:\Windows\Temp\paca-build\seen.txt
 ```
 
-Windows build commands default to `cmd /c`. Step caching requires network
-mode `none` and a guest without vTPM. See the [Pacafile reference](pacafile.md).
+Windows build commands default to `cmd /c`; set `build.shell` to use
+PowerShell. See [Prepare a Windows image](windows.md) and the
+[Pacafile reference](pacafile.md).
 
-## macOS images
+## Move recipes between hosts
 
-Build a macOS base image from its PacaFile on an Apple silicon host (see
-[Build a macOS image](macos-image.md)), then use that local name as `from` and
-set `platform.os: macos`, `platform.arch: arm64`. Build the result as in the
-Linux example; the new local image is immediately runnable with `paca run` or
-from a [named VM](runs.md#keep-a-vm-for-several-commands).
-
-To move a recipe to another host, commit the PacaFile and build it there. Paca
-does not push or pull images.
+Commit the PacaFile (and its build context) to Git and build it on another
+capable host. Paca does not push or pull images. Media downloads are verified
+against the catalog or explicit SHA-256 and cached under
+`<PACA_HOME>/cache/bootstrap/`, so the first build on a host pays the download
+once.

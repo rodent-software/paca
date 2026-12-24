@@ -23,10 +23,10 @@ func TestPrintBuildPlanEnumeratesStepsAndSettings(t *testing.T) {
 		HostArch: "amd64",
 		Target:   "demo",
 		File: pacafile.File{
-			Name:    "demo",
-			From:    "base",
-			Context: pacafile.Context{Dir: dir},
-			Image:   pacafile.Image{Policy: "closed"},
+			Name:      "demo",
+			Bootstrap: &pacafile.Bootstrap{Linux: &pacafile.LinuxBootstrap{Rootfs: pacafile.Source{Catalog: "ubuntu-24.04.5-amd64"}}},
+			Context:   pacafile.Context{Dir: dir},
+			Image:     pacafile.Image{Policy: "closed"},
 			Resources: pacafile.Resources{
 				CPU:    2,
 				Memory: "1GiB",
@@ -51,7 +51,8 @@ func TestPrintBuildPlanEnumeratesStepsAndSettings(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"base       sha256:base",
+		"bootstrap  linux rootfs ubuntu-24.04.5-amd64",
+		"base       scratch (sha256:base)",
 		"context    " + dir,
 		"steps      2",
 		"1. run    echo hello world",
@@ -68,14 +69,16 @@ func TestPrintBuildPlanEnumeratesStepsAndSettings(t *testing.T) {
 	}
 }
 
-func TestPrintBuildPlanShowsMissingBase(t *testing.T) {
+func TestPrintBuildPlanShowsBootstrap(t *testing.T) {
 	command := "true"
 	plan := pacafile.Plan{
 		Platform: pacafile.Platform{OS: "linux", Arch: "amd64", Boot: "rootfs"},
 		Backend:  "linux-rootfs",
 		File: pacafile.File{
-			Name:  "demo",
-			From:  "base",
+			Name: "demo",
+			Bootstrap: &pacafile.Bootstrap{Linux: &pacafile.LinuxBootstrap{Rootfs: pacafile.Source{
+				URL: "https://example.test/rootfs.tar.gz", SHA256: strings.Repeat("a", 64),
+			}}},
 			Build: pacafile.Build{Shell: "/bin/sh -ec", Steps: []pacafile.Step{{Run: &command}}},
 		},
 	}
@@ -83,7 +86,13 @@ func TestPrintBuildPlanShowsMissingBase(t *testing.T) {
 	if err := printBuildPlan(&out, plan, ""); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "base       (not built locally)") {
-		t.Fatalf("plan output = %s", out.String())
+	text := out.String()
+	for _, want := range []string{
+		"bootstrap  linux rootfs https://example.test/rootfs.tar.gz (sha256:" + strings.Repeat("a", 64) + ")",
+		"base       scratch",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("plan output missing %q:\n%s", want, text)
+		}
 	}
 }

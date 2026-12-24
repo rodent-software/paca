@@ -23,9 +23,9 @@ import (
 	"rodent.software/paca/pacafile"
 )
 
-// Execute builds a Windows Paca image from a Pacafile. It boots a
-// differencing clone of the prepared base VHDX, runs each step through the
-// HvSocket agent, commits the disk, and saves the result as a Paca artifact.
+// Execute builds a Windows Paca image from its bootstrap ISO. It installs the
+// guest VHDX, runs each step through the HvSocket agent, commits the disk, and
+// publishes the result as a local image.
 func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled bool, options Options) error {
 	if plan.Platform.OS == "linux" {
 		return executeLinuxBuildWindows(plan, homeDir, secretSources, lockPath, cacheEnabled, options)
@@ -53,26 +53,15 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	var baseName string
-	var baseDigest artifact.Digest
-	var base image.Image
-	if plan.File.IsScratch() {
-		scratch, err := scratchWindowsBase(ctx, plan, homeDir, suffix, log)
-		if err != nil {
-			return err
-		}
-		baseName, baseDigest = scratch.Name, scratch.Digest
-		defer scratch.Cleanup()
-		base, err = image.Load(scratch.Dir)
-		if err != nil {
-			return fmt.Errorf("load scratch base image: %w", err)
-		}
-	} else {
-		name, baseImage, digest, err := loadLocalBase(plan, homeDir)
-		if err != nil {
-			return err
-		}
-		baseName, baseDigest, base = name, digest, baseImage
+	scratch, err := scratchWindowsBase(ctx, plan, homeDir, suffix, log)
+	if err != nil {
+		return err
+	}
+	baseName, baseDigest := scratch.Name, scratch.Digest
+	defer scratch.Cleanup()
+	base, err := image.Load(scratch.Dir)
+	if err != nil {
+		return fmt.Errorf("load scratch base image: %w", err)
 	}
 	if base.Config.OS != "windows" {
 		return fmt.Errorf("base image %s is %s/%s, not windows", baseName, base.Config.OS, base.Config.Arch)
@@ -229,7 +218,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           lockBase(plan, baseDigest),
+		Base:           lockBase(baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,

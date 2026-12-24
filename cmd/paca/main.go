@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -131,7 +130,7 @@ Usage:
   paca image bootstrap --list
   paca build -f Pacafile [--check] [--print-plan] [--no-cache] [--keep] [--locked] [-t <name>] [--home <path>] [--secret id=env:VAR]... [--secret-file <path|->]...
   paca build --schema
-  paca init [path] [--from <reference>] [--scratch <catalog-name>] [--home <path>]
+  paca init [path] [--name <image-name>] [--scratch <catalog-name>]
   paca source list | paca source verify <catalog-name> | paca source prune [--home <path>]
   paca agent list
   paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>
@@ -276,9 +275,6 @@ func buildCommand(args []string) {
 			if err := build.Preflight(plan, secrets, dir); err != nil {
 				fail(err)
 			}
-			if err := checkBaseAvailable(plan, dir); err != nil {
-				fail(err)
-			}
 		}
 		if printPlan {
 			if !checkOnly {
@@ -286,10 +282,7 @@ func buildCommand(args []string) {
 					fail(err)
 				}
 			}
-			baseDigest, err := resolveBaseForPlan(plan, dir)
-			if err != nil {
-				fail(err)
-			}
+			baseDigest := plan.ScratchDigest.String()
 			if err := printBuildPlan(os.Stdout, plan, baseDigest); err != nil {
 				fail(err)
 			}
@@ -309,29 +302,6 @@ func buildCommand(args []string) {
 	if err := build.Execute(plan, dir, secrets, file+".lock", !noCache, buildOptions); err != nil {
 		fail(err)
 	}
-}
-
-// checkBaseAvailable verifies that the local base image named by from is
-// already built on this host.
-func checkBaseAvailable(plan pacafile.Plan, homeDir string) error {
-	if plan.File.IsScratch() {
-		return nil
-	}
-	if _, err := image.Load(home.ImageDir(homeDir, plan.File.From)); err != nil {
-		return fmt.Errorf("base image %q is not built locally; build its PacaFile on this host first", plan.File.From)
-	}
-	return nil
-}
-
-func resolveBaseForPlan(plan pacafile.Plan, homeDir string) (string, error) {
-	if plan.File.IsScratch() {
-		return plan.ScratchDigest.String(), nil
-	}
-	base, err := image.Load(home.ImageDir(homeDir, plan.File.From))
-	if err != nil {
-		return "", nil
-	}
-	return base.Identity().String(), nil
 }
 
 // effectiveNetwork reports the network a build will use when the file omits it.
@@ -365,40 +335,39 @@ func effectiveMemory(platform pacafile.Platform, memory pacafile.Memory) string 
 	return "(image default)"
 }
 
-// initCommand writes a starter Pacafile.
+// initCommand writes a starter self-contained PacaFile from a catalog source.
 func initCommand(args []string) {
-	var path, from, flagHome, scratch string
+	var path, name, catalog string
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--from":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--from needs a reference"))
-			}
-			i++
-			from = args[i]
+			fail(errors.New("--from was removed: every PacaFile is a complete image definition built from bootstrap media; use `paca init [path] --name <name>` (host default catalog) or `paca init [path] --scratch <catalog-name>`"))
 		case strings.HasPrefix(args[i], "--from="):
-			from = strings.TrimPrefix(args[i], "--from=")
-		case args[i] == "--scratch":
+			fail(errors.New("--from was removed: every PacaFile is a complete image definition built from bootstrap media; use `--name` and `--scratch <catalog-name>`"))
+		case args[i] == "--name":
 			if i+1 >= len(args) {
-				fail(fmt.Errorf("--scratch needs a catalog name"))
+				fail(fmt.Errorf("--name needs an image name"))
 			}
 			i++
-			scratch = args[i]
+			name = args[i]
+		case strings.HasPrefix(args[i], "--name="):
+			name = strings.TrimPrefix(args[i], "--name=")
+		case args[i] == "--scratch" || args[i] == "--catalog" || args[i] == "--bootstrap":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				catalog = args[i]
+			}
 		case strings.HasPrefix(args[i], "--scratch="):
-			scratch = strings.TrimPrefix(args[i], "--scratch=")
-		case args[i] == "--home":
-			if i+1 >= len(args) {
-				fail(fmt.Errorf("--home needs a path"))
-			}
-			i++
-			flagHome = args[i]
-		case strings.HasPrefix(args[i], "--home="):
-			flagHome = strings.TrimPrefix(args[i], "--home=")
+			catalog = strings.TrimPrefix(args[i], "--scratch=")
+		case strings.HasPrefix(args[i], "--catalog="):
+			catalog = strings.TrimPrefix(args[i], "--catalog=")
+		case strings.HasPrefix(args[i], "--bootstrap="):
+			catalog = strings.TrimPrefix(args[i], "--bootstrap=")
 		case strings.HasPrefix(args[i], "-"):
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
 			if path != "" {
-				fail(errors.New("usage: paca init [--from <reference>] [--scratch <catalog-name>] [--home <path>] [path]"))
+				fail(errors.New("usage: paca init [path] [--name <image-name>] [--scratch <catalog-name>]"))
 			}
 			path = args[i]
 		}
@@ -409,59 +378,24 @@ func initCommand(args []string) {
 	if _, err := os.Stat(path); err == nil {
 		fail(fmt.Errorf("%s already exists", path))
 	}
-	if scratch != "" {
-		if from != "" {
-			fail(errors.New("--scratch and --from are mutually exclusive"))
-		}
-		entry, err := resolveCatalogEntry(scratch)
-		if err != nil {
-			fail(err)
-		}
-		template := scratchInitTemplate(path, entry)
-		if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
-			fail(err)
-		}
-		fmt.Printf("wrote %s\n", path)
-		fmt.Printf("next: paca build -f %s --check\n", path)
-		fmt.Printf("      paca build -f %s\n", path)
-		fmt.Printf("      paca image bootstrap %s\n", entry.Name)
-		return
+	var entry baseimages.CatalogEntry
+	var err error
+	if catalog != "" {
+		entry, err = resolveCatalogEntry(catalog)
+	} else {
+		hostOS, hostArch := pacafile.HostPlatform()
+		entry, err = defaultInitCatalog(hostOS, hostArch)
 	}
-	dir, err := homeDir(flagHome)
 	if err != nil {
 		fail(err)
 	}
-	var selected *image.Image
-	if from == "" {
-		images, err := image.List(dir)
-		if err != nil {
-			fail(err)
-		}
-		chosen, err := chooseInitBase(images)
-		if err != nil {
-			fail(err)
-		}
-		selected = &chosen
-		from = pacafile.DefaultTarget(chosen.Name)
+	if name == "" {
+		name = defaultInitName(path)
 	}
-	if err := pacafile.ValidateImageName(from); err != nil {
-		fail(fmt.Errorf("--from: %w", err))
+	if err := pacafile.ValidateImageName(name); err != nil {
+		fail(fmt.Errorf("--name: %w", err))
 	}
-	name := filepath.Base(filepath.Dir(path))
-	if name == "." || name == string(filepath.Separator) || name == "" {
-		if wd, err := os.Getwd(); err == nil {
-			name = filepath.Base(wd)
-		}
-	}
-	if name == "." || name == "" {
-		name = "my-image"
-	}
-	name = sanitizeName(name)
-	platformYAML := ""
-	if selected != nil {
-		platformYAML = initPlatform(*selected)
-	}
-	template := initTemplate(path, name, from, platformYAML)
+	template := scratchInitTemplate(path, name, entry)
 	if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
 		fail(err)
 	}
@@ -471,76 +405,47 @@ func initCommand(args []string) {
 	fmt.Printf("      paca run %s -- /bin/sh\n", name)
 }
 
-func chooseInitBase(images []image.Image) (image.Image, error) {
-	if len(images) == 0 {
-		return image.Image{}, errors.New("no local base image found; build a base PacaFile first or pass --from <image-name>")
-	}
-	if len(images) == 1 {
-		return images[0], nil
-	}
-	for _, img := range images {
-		if img.Name == "paca-quickstart" {
-			return img, nil
+func defaultInitCatalog(hostOS, hostArch string) (baseimages.CatalogEntry, error) {
+	switch {
+	case hostOS == "windows" && hostArch == "amd64":
+		if entry, ok := baseimages.Lookup("windows-11-enterprise-eval-amd64"); ok {
+			return entry, nil
+		}
+	case hostOS == "darwin" && hostArch == "arm64":
+		if entry, ok := baseimages.Lookup("macos-27.3.1-arm64"); ok {
+			return entry, nil
 		}
 	}
-	names := make([]string, 0, len(images))
-	for _, img := range images {
-		names = append(names, pacafile.DefaultTarget(img.Name))
+	if entry, ok := baseimages.Lookup("ubuntu-24.04.5-" + hostArch); ok {
+		return entry, nil
 	}
-	return image.Image{}, fmt.Errorf("multiple local images found; pass --from with one of: %s", strings.Join(names, ", "))
-}
-
-func initPlatform(img image.Image) string {
-	osName := img.Config.OS
-	if osName == "darwin" {
-		osName = "macos"
-	}
-	if osName == "" {
-		return ""
-	}
-	arch := img.Config.Arch
-	if arch == "" {
-		arch = runtime.GOARCH
-	}
-	return fmt.Sprintf("platform:\n  os: %s\n  arch: %s\n", osName, arch)
-}
-
-func initTemplate(path, name, from, platform string) string {
-	return fmt.Sprintf(`# One Paca image definition. Validate without booting:
-#   paca build -f %s --check
-# Build and run:
-#   paca build -f %s
-#   paca run %s -- /bin/sh
-name: %s
-from: %s
-%sbuild:
-  steps:
-    - run: echo hello
-`, path, path, name, name, from, platform)
-}
-
-func scratchInitTemplate(path string, entry baseimages.CatalogEntry) string {
-	field := "rootfs"
-	switch entry.Kind {
-	case "macos":
-		field = "restoreImage"
-	case "windows":
-		field = "iso"
-	}
-	sourceLine := fmt.Sprintf("    %s: %s\n", field, entry.Name)
-	if entry.Kind == "macos" && entry.DiskSize != "" {
-		sourceLine += fmt.Sprintf("    diskSize: %s\n", entry.DiskSize)
-	}
-	if entry.Kind == "windows" {
-		if entry.DiskSize != "" {
-			sourceLine += fmt.Sprintf("    diskSize: %s\n", entry.DiskSize)
+	for _, entry := range baseimages.Entries() {
+		if entry.Kind == "linux" && entry.Arch == hostArch {
+			return entry, nil
 		}
-		index := entry.ImageIndex
-		if index == 0 {
-			index = 1
-		}
-		sourceLine += fmt.Sprintf("    imageIndex: %d\n", index)
 	}
+	names := make([]string, 0, len(baseimages.Entries()))
+	for _, entry := range baseimages.Entries() {
+		names = append(names, entry.Name)
+	}
+	return baseimages.CatalogEntry{}, fmt.Errorf("no built-in catalog image matches %s/%s; pass --scratch with one of: %s", hostOS, hostArch, strings.Join(names, ", "))
+}
+
+func defaultInitName(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if base != "" && base != "Pacafile" && base != "PacaFile" {
+		return sanitizeName(base)
+	}
+	if dir := filepath.Dir(path); dir != "." && dir != string(filepath.Separator) && dir != "" {
+		return sanitizeName(filepath.Base(dir))
+	}
+	if wd, err := os.Getwd(); err == nil {
+		return sanitizeName(filepath.Base(wd))
+	}
+	return "my-image"
+}
+
+func scratchInitTemplate(path, name string, entry baseimages.CatalogEntry) string {
 	run := strings.TrimSpace(entry.Run)
 	if run == "" {
 		run = "echo ready"
@@ -549,26 +454,20 @@ func scratchInitTemplate(path string, entry baseimages.CatalogEntry) string {
 	if strings.TrimSpace(entry.Shell) != "" {
 		shell = fmt.Sprintf("  shell: %q\n", entry.Shell)
 	}
-	return fmt.Sprintf(`# Scratch Pacafile generated from the built-in catalog.
-# The catalog holds the vendor URL and pinned SHA-256; replace %s with
-# an explicit url/sha256 mapping only to use a private mirror.
+	return fmt.Sprintf(`# One self-contained Paca image definition. The catalog source supplies the
+# platform and installation media (with its pinned checksum); it builds on
+# this host with no prebuilt base image.
 # Validate without downloading:
 #   paca build -f %s --check
 # Build and run:
 #   paca build -f %s
-# Or build the catalog image directly:
-#   paca image bootstrap %s
+#   paca run %s -- /bin/sh
 name: %s
-from: scratch
-platform:
-  os: %s
-  arch: %s
-bootstrap:
-  %s:
-%sbuild:
+bootstrap: %s
+build:
 %s  steps:
     - run: %q
-`, entry.Name, path, path, entry.Name, entry.Name, entry.OS, entry.Arch, entry.Kind, sourceLine, shell, run)
+`, path, path, name, name, entry.Name, shell, run)
 }
 
 // sanitizeName turns a directory name into a valid image name.

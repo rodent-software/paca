@@ -6,7 +6,7 @@ import (
 )
 
 const exampleLinuxPacafile = `name: linux-example
-from: linux-base
+bootstrap: alpine-3.22.8-amd64
 context:
   dir: .
 build:
@@ -20,10 +20,7 @@ build:
 `
 
 const exampleMacOSPacafile = `name: macos-example
-platform:
-  os: macos
-  arch: arm64
-from: macos-base
+bootstrap: macos-27.3.1-arm64
 resources:
   cpu: 4
   memory: 8GiB

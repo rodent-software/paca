@@ -7,17 +7,15 @@ prebuilt images.
 
 ## Build the image
 
-On a matching Linux host, build the Debian base first, then the Pi harness
-recipe:
+On a matching Linux host, build the self-contained Pi harness recipe directly:
 
 ```sh
-paca build -f images/debian-bookworm-amd64.Pacafile
 paca build -f images/pi-harness-1.10.0-node24-bookworm-amd64.Pacafile -t pi-harness
 ```
 
-On arm64 use the `-arm64` recipes. The recipes use the catalog Debian rootfs,
-`build.network: nat`, and the pinned Node.js and npm versions; the base image
-and Go/npm downloads are verified during the build.
+On arm64 use the `-arm64` recipes. The recipes bootstrap the catalog Debian
+rootfs, use `build.network: nat`, and install the pinned Node.js and npm
+versions; the Debian rootfs and downloads are verified during the build.
 
 Check the installed versions without network access:
 
@@ -91,6 +89,5 @@ use `paca network log pi-vm` to inspect blocked connections.
 
 The recipes are in
 [`images/`](https://rodent.software/paca/blob/main/images/README.md). Build the
-matching-architecture Debian base first on the same host, then the Pi harness
-recipe; network access is needed for the Debian package, Node.js, and npm
-downloads during the build.
+matching-architecture Pi harness recipe on the same host; network access is
+needed for the Debian package, Node.js, and npm downloads during the build.
