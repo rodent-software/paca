@@ -15,8 +15,6 @@ package image
 
 import (
 	"archive/tar"
-	"bufio"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -130,25 +128,16 @@ func extractRootfs(r io.Reader, dir string) error {
 	}
 }
 
-// extractRootfsFile is extractRootfs for a tar on disk. A gzip stream is
-// accepted because `image import --rootfs-tar` has always taken one.
+// extractRootfsFile is extractRootfs for a tar on disk. Plain, gzip and xz
+// archives are accepted because `image import --rootfs-tar` handles rootfs
+// tarballs published by distributions.
 func extractRootfsFile(name, dir string) error {
-	file, err := os.Open(name)
+	file, err := openRootfsArchive(name)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	reader := bufio.NewReader(file)
-	magic, _ := reader.Peek(2)
-	if len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
-		gz, err := gzip.NewReader(reader)
-		if err != nil {
-			return err
-		}
-		defer gz.Close()
-		return extractRootfs(gz, dir)
-	}
-	return extractRootfs(reader, dir)
+	return extractRootfs(file, dir)
 }
 
 // importedMode adjusts a tar mode for the unprivileged host that owns the

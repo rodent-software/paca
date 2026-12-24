@@ -3,9 +3,11 @@ package pacafile
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"rodent.software/paca/artifact"
+	baseimages "rodent.software/paca/images"
 	"rodent.software/paca/internal/netpolicy"
 )
 
@@ -34,14 +37,15 @@ const APIVersion = "paca.dev/" + Version
 // Kubernetes-style resource. `platform` is optional and defaults to the host.
 // Where the image is published is not part of the file; pass `-t`.
 type File struct {
-	Version   string    `yaml:"version,omitempty"`
-	Name      string    `yaml:"name"`
-	From      string    `yaml:"from"`
-	Platform  *Platform `yaml:"platform,omitempty"`
-	Resources Resources `yaml:"resources,omitempty"`
-	Context   Context   `yaml:"context,omitempty"`
-	Build     Build     `yaml:"build"`
-	Image     Image     `yaml:"image,omitempty"`
+	Version   string     `yaml:"version,omitempty"`
+	Name      string     `yaml:"name"`
+	From      string     `yaml:"from"`
+	Bootstrap *Bootstrap `yaml:"bootstrap,omitempty"`
+	Platform  *Platform  `yaml:"platform,omitempty"`
+	Resources Resources  `yaml:"resources,omitempty"`
+	Context   Context    `yaml:"context,omitempty"`
+	Build     Build      `yaml:"build"`
+	Image     Image      `yaml:"image,omitempty"`
 
 	Raw     []byte          `yaml:"-"`
 	Digest  artifact.Digest `yaml:"-"`
@@ -55,6 +59,75 @@ type Platform struct {
 	OS   string `yaml:"os,omitempty"`
 	Arch string `yaml:"arch,omitempty"`
 	Boot string `yaml:"-"`
+}
+
+// Bootstrap describes how to create an image from installation media when
+// from is "scratch". Exactly one platform field must be set and it must match
+// the Pacafile's platform.
+type Bootstrap struct {
+	Linux   *LinuxBootstrap   `yaml:"linux,omitempty"`
+	MacOS   *MacOSBootstrap   `yaml:"macos,omitempty"`
+	Windows *WindowsBootstrap `yaml:"windows,omitempty"`
+}
+
+// Source is an installation image fetched by URL and verified by SHA-256.
+// https:// and http:// are downloaded into Paca's source cache; file://
+// references a host-local path and is verified in place. A scalar (or catalog:)
+// names a built-in official-media catalog entry instead of spelling out a URL
+// and digest in every Pacafile.
+type Source struct {
+	URL     string `yaml:"url,omitempty"`
+	SHA256  string `yaml:"sha256,omitempty"`
+	Catalog string `yaml:"catalog,omitempty"`
+}
+
+func (s *Source) UnmarshalYAML(node *yaml.Node) error {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag == "!!null" {
+			*s = Source{}
+			return nil
+		}
+		*s = Source{Catalog: strings.TrimSpace(node.Value)}
+		return nil
+	case yaml.MappingNode:
+		if err := checkKeys(node, keySet("url", "sha256", "catalog"), "source"); err != nil {
+			return err
+		}
+		var fields struct {
+			URL     string `yaml:"url"`
+			SHA256  string `yaml:"sha256"`
+			Catalog string `yaml:"catalog"`
+		}
+		if err := node.Decode(&fields); err != nil {
+			return err
+		}
+		*s = Source{URL: fields.URL, SHA256: fields.SHA256, Catalog: fields.Catalog}
+		return nil
+	default:
+		return errors.New("source must be a catalog name or a mapping with url and sha256")
+	}
+}
+
+// LinuxBootstrap creates a Linux rootfs image from a rootfs tar archive.
+type LinuxBootstrap struct {
+	Rootfs Source `yaml:"rootfs"`
+}
+
+// MacOSBootstrap creates a macOS disk and NVRAM pair from an Apple restore
+// image (IPSW) using Virtualization.framework.
+type MacOSBootstrap struct {
+	RestoreImage Source `yaml:"restoreImage"`
+	DiskSize     string `yaml:"diskSize,omitempty"`
+}
+
+// WindowsBootstrap creates a Windows VHDX from a Windows installation ISO with
+// an unattended answer file and the Paca guest agent.
+type WindowsBootstrap struct {
+	ISO        Source `yaml:"iso"`
+	DiskSize   string `yaml:"diskSize,omitempty"`
+	ImageIndex int    `yaml:"imageIndex,omitempty"`
+	ProductKey string `yaml:"productKey,omitempty"`
 }
 
 type Resources struct {
@@ -349,11 +422,20 @@ type Plan struct {
 	HostOS       string
 	HostArch     string
 	FloatingBase bool
+	// ScratchDigest is the canonical digest of the scratch bootstrap inputs
+	// (platform and source declarations). It is empty for a normal base image.
+	ScratchDigest artifact.Digest
 }
 
 // DefaultTarget is the local reference a build saves under when no -t is given.
 func DefaultTarget(name string) string {
 	return "paca://local/" + name + ":latest"
+}
+
+// IsScratch reports whether the Pacafile builds its starting image from
+// installation media instead of an existing Paca base artifact.
+func (f File) IsScratch() bool {
+	return strings.TrimSpace(f.From) == "scratch"
 }
 
 // ResolveOptions control how a Pacafile is resolved.
@@ -502,12 +584,17 @@ func Validate(file File) error {
 	if file.From == "" {
 		return errors.New("from is required")
 	}
-	from, err := artifact.ParseReference(file.From)
-	if err != nil {
-		return fmt.Errorf("from: %w", err)
+	if err := validateBootstrap(file); err != nil {
+		return err
 	}
-	if from.Scheme == "oci" {
-		return errors.New("from: OCI references are not supported")
+	if !file.IsScratch() {
+		from, err := artifact.ParseReference(file.From)
+		if err != nil {
+			return fmt.Errorf("from: %w", err)
+		}
+		if from.Scheme == "oci" {
+			return errors.New("from: OCI references are not supported")
+		}
 	}
 	if file.Build.Network != "" && file.Build.Network != "none" && file.Build.Network != "nat" {
 		return fmt.Errorf("build.network must be none or nat, got %q", file.Build.Network)
@@ -553,6 +640,150 @@ func Validate(file File) error {
 		}
 	}
 	return nil
+}
+
+func validateBootstrap(file File) error {
+	if !file.IsScratch() {
+		if file.Bootstrap != nil {
+			return errors.New("bootstrap is only valid when from is scratch")
+		}
+		return nil
+	}
+	if file.Bootstrap == nil {
+		return errors.New("from: scratch requires a bootstrap section for the platform")
+	}
+	count := 0
+	if file.Bootstrap.Linux != nil {
+		count++
+		if err := validateSource("bootstrap.linux.rootfs", "linux", file.Bootstrap.Linux.Rootfs); err != nil {
+			return err
+		}
+	}
+	if file.Bootstrap.MacOS != nil {
+		count++
+		if err := validateSource("bootstrap.macos.restoreImage", "macos", file.Bootstrap.MacOS.RestoreImage); err != nil {
+			return err
+		}
+		if err := validateDiskSize("bootstrap.macos.diskSize", file.Bootstrap.MacOS.DiskSize); err != nil {
+			return err
+		}
+	}
+	if file.Bootstrap.Windows != nil {
+		count++
+		if err := validateSource("bootstrap.windows.iso", "windows", file.Bootstrap.Windows.ISO); err != nil {
+			return err
+		}
+		if err := validateDiskSize("bootstrap.windows.diskSize", file.Bootstrap.Windows.DiskSize); err != nil {
+			return err
+		}
+		if file.Bootstrap.Windows.ImageIndex < 0 {
+			return errors.New("bootstrap.windows.imageIndex must be >= 1")
+		}
+		if strings.ContainsAny(file.Bootstrap.Windows.ProductKey, "\r\n") {
+			return errors.New("bootstrap.windows.productKey must be one line")
+		}
+	}
+	if count != 1 {
+		return errors.New("bootstrap must contain exactly one of linux, macos or windows")
+	}
+	if file.Platform != nil && file.Platform.OS != "" {
+		if err := validateBootstrapPlatform(file, *file.Platform); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateBootstrapPlatform(file File, platform Platform) error {
+	if !file.IsScratch() {
+		return nil
+	}
+	var source Source
+	switch platform.OS {
+	case "linux":
+		if file.Bootstrap == nil || file.Bootstrap.Linux == nil {
+			return errors.New("bootstrap.linux is required for a linux scratch build")
+		}
+		source = file.Bootstrap.Linux.Rootfs
+	case "macos":
+		if file.Bootstrap == nil || file.Bootstrap.MacOS == nil {
+			return errors.New("bootstrap.macos is required for a macos scratch build")
+		}
+		source = file.Bootstrap.MacOS.RestoreImage
+	case "windows":
+		if file.Bootstrap == nil || file.Bootstrap.Windows == nil {
+			return errors.New("bootstrap.windows is required for a windows scratch build")
+		}
+		source = file.Bootstrap.Windows.ISO
+	default:
+		return fmt.Errorf("scratch bootstrap is not supported for platform %s", platform.OS)
+	}
+	if catalog := strings.TrimSpace(source.Catalog); catalog != "" {
+		entry, _ := baseimages.Lookup(catalog)
+		if entry.OS != platform.OS || entry.Arch != platform.Arch {
+			return fmt.Errorf("catalog source %q is for %s/%s, not %s/%s", catalog, entry.OS, entry.Arch, platform.OS, platform.Arch)
+		}
+	}
+	return nil
+}
+
+func validateSource(prefix, kind string, source Source) error {
+	catalog := strings.TrimSpace(source.Catalog)
+	if catalog != "" {
+		if strings.TrimSpace(source.URL) != "" || strings.TrimSpace(source.SHA256) != "" {
+			return fmt.Errorf("%s: catalog and url/sha256 are mutually exclusive", prefix)
+		}
+		entry, ok := baseimages.Lookup(catalog)
+		if !ok {
+			return fmt.Errorf("%s: unknown catalog source %q; run `paca image bootstrap --list` to see available sources", prefix, catalog)
+		}
+		if entry.Kind != kind {
+			return fmt.Errorf("%s: catalog source %q is for %s, not %s", prefix, catalog, entry.Kind, kind)
+		}
+		return nil
+	}
+	if strings.TrimSpace(source.URL) == "" {
+		return fmt.Errorf("%s.url is required", prefix)
+	}
+	parsed, err := url.Parse(source.URL)
+	if err != nil {
+		return fmt.Errorf("%s.url: %w", prefix, err)
+	}
+	switch parsed.Scheme {
+	case "https", "http", "file":
+	default:
+		return fmt.Errorf("%s.url must use https://, http:// or file://, got %q", prefix, parsed.Scheme)
+	}
+	if parsed.Scheme == "file" && parsed.Path == "" {
+		return fmt.Errorf("%s.url has no file path", prefix)
+	}
+	if _, err := ParseSourceDigest(source.SHA256); err != nil {
+		return fmt.Errorf("%s.sha256: %w", prefix, err)
+	}
+	return nil
+}
+
+func validateDiskSize(prefix, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	if _, err := ParseSizeBytes(value); err != nil {
+		return fmt.Errorf("%s: %w", prefix, err)
+	}
+	return nil
+}
+
+// ParseSourceDigest parses a SHA-256 source checksum with or without the
+// sha256: prefix.
+func ParseSourceDigest(value string) (artifact.Digest, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", errors.New("sha256 is required")
+	}
+	if !strings.HasPrefix(value, "sha256:") {
+		value = "sha256:" + value
+	}
+	return artifact.ParseDigest(value)
 }
 
 func validateEnvMap(prefix string, env map[string]string) error {
@@ -770,13 +1001,26 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 	if file.Build.Shell == "" {
 		file.Build.Shell = defaultShell(platform.OS)
 	}
-	from, err := artifact.ParseReference(file.From)
-	if err != nil {
-		return Plan{}, fmt.Errorf("from: %w", err)
+	if err := validateBootstrapPlatform(file, platform); err != nil {
+		return Plan{}, err
 	}
-	floating := from.Digest == ""
-	if floating && options.RequirePinned {
-		return Plan{}, fmt.Errorf("from %q is not digest-pinned; use @sha256:... or drop --require-pinned for a development build", file.From)
+	var scratchDigest artifact.Digest
+	floating := false
+	if file.IsScratch() {
+		digest, err := scratchBootstrapDigest(file, platform)
+		if err != nil {
+			return Plan{}, err
+		}
+		scratchDigest = digest
+	} else {
+		from, err := artifact.ParseReference(file.From)
+		if err != nil {
+			return Plan{}, fmt.Errorf("from: %w", err)
+		}
+		floating = from.Digest == ""
+		if floating && options.RequirePinned {
+			return Plan{}, fmt.Errorf("from %q is not digest-pinned; use @sha256:... or drop --require-pinned for a development build", file.From)
+		}
 	}
 	target := options.Target
 	if target == "" {
@@ -785,7 +1029,7 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 	if _, err := artifact.ParseReference(target); err != nil {
 		return Plan{}, fmt.Errorf("target: %w", err)
 	}
-	plan := Plan{File: file, Platform: platform, Target: target, HostOS: hostOS, HostArch: hostArch, FloatingBase: floating}
+	plan := Plan{File: file, Platform: platform, Target: target, HostOS: hostOS, HostArch: hostArch, FloatingBase: floating, ScratchDigest: scratchDigest}
 	switch platform.OS {
 	case "linux":
 		plan.Backend = "linux-rootfs"
@@ -822,6 +1066,92 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 		return Plan{}, fmt.Errorf("build.vtpm is only supported for Windows guests, got %s", platform.OS)
 	}
 	return plan, nil
+}
+
+func scratchBootstrapDigest(file File, platform Platform) (artifact.Digest, error) {
+	bootstrap, err := resolvedBootstrap(file.Bootstrap)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(struct {
+		Platform  string     `json:"platform"`
+		Bootstrap *Bootstrap `json:"bootstrap"`
+	}{
+		Platform:  platform.OS + "/" + platform.Arch,
+		Bootstrap: bootstrap,
+	})
+	if err != nil {
+		return "", fmt.Errorf("bootstrap: %w", err)
+	}
+	return artifact.FromBytes(data), nil
+}
+
+// ResolvedBootstrap returns a copy of the Pacafile bootstrap with any catalog
+// aliases replaced by their pinned media URL and SHA-256. It is used for
+// provenance/cache identity and by platform bootstrappers.
+func (f File) ResolvedBootstrap() (*Bootstrap, error) {
+	return resolvedBootstrap(f.Bootstrap)
+}
+
+func resolvedBootstrap(in *Bootstrap) (*Bootstrap, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := &Bootstrap{}
+	if in.Linux != nil {
+		source, err := resolveSource(in.Linux.Rootfs, "linux")
+		if err != nil {
+			return nil, err
+		}
+		out.Linux = &LinuxBootstrap{Rootfs: source}
+	}
+	if in.MacOS != nil {
+		source, err := resolveSource(in.MacOS.RestoreImage, "macos")
+		if err != nil {
+			return nil, err
+		}
+		diskSize := in.MacOS.DiskSize
+		if strings.TrimSpace(diskSize) == "" && strings.TrimSpace(in.MacOS.RestoreImage.Catalog) != "" {
+			if entry, ok := baseimages.Lookup(in.MacOS.RestoreImage.Catalog); ok {
+				diskSize = entry.DiskSize
+			}
+		}
+		out.MacOS = &MacOSBootstrap{RestoreImage: source, DiskSize: diskSize}
+	}
+	if in.Windows != nil {
+		source, err := resolveSource(in.Windows.ISO, "windows")
+		if err != nil {
+			return nil, err
+		}
+		diskSize := in.Windows.DiskSize
+		imageIndex := in.Windows.ImageIndex
+		if strings.TrimSpace(in.Windows.ISO.Catalog) != "" {
+			if entry, ok := baseimages.Lookup(in.Windows.ISO.Catalog); ok {
+				if strings.TrimSpace(diskSize) == "" {
+					diskSize = entry.DiskSize
+				}
+				if imageIndex == 0 {
+					imageIndex = entry.ImageIndex
+				}
+			}
+		}
+		out.Windows = &WindowsBootstrap{ISO: source, DiskSize: diskSize, ImageIndex: imageIndex, ProductKey: in.Windows.ProductKey}
+	}
+	return out, nil
+}
+
+func resolveSource(source Source, kind string) (Source, error) {
+	if catalog := strings.TrimSpace(source.Catalog); catalog != "" {
+		entry, ok := baseimages.Lookup(catalog)
+		if !ok {
+			return Source{}, fmt.Errorf("bootstrap: unknown catalog source %q", catalog)
+		}
+		if entry.Kind != kind {
+			return Source{}, fmt.Errorf("bootstrap: catalog source %q is for %s, not %s", catalog, entry.Kind, kind)
+		}
+		return Source{URL: entry.URL, SHA256: entry.SHA256}, nil
+	}
+	return Source{URL: strings.TrimSpace(source.URL), SHA256: strings.TrimSpace(source.SHA256)}, nil
 }
 
 func normalize(file File) File {
@@ -947,6 +1277,16 @@ func ParseMemoryMiB(value string) (int, error) {
 	return number * multiplier, nil
 }
 
+// ParseSizeBytes parses a disk or memory size into bytes. Bare numbers are
+// MiB, matching ParseMemoryMiB.
+func ParseSizeBytes(value string) (uint64, error) {
+	mib, err := ParseMemoryMiB(value)
+	if err != nil {
+		return 0, errors.New(strings.ReplaceAll(err.Error(), "memory", "size"))
+	}
+	return uint64(mib) << 20, nil
+}
+
 // ParseMode parses a copy mode such as 0755 or 0o755.
 func ParseMode(value string) (uint32, error) {
 	trimmed := strings.TrimSpace(value)
@@ -960,24 +1300,30 @@ func ParseMode(value string) (uint32, error) {
 }
 
 var knownFields = []string{
-	"version", "name", "from", "platform", "resources", "context", "build",
+	"version", "name", "from", "bootstrap", "platform", "resources", "context", "build",
 	"os", "arch", "cpu", "memory", "dir",
 	"workdir", "user", "shell", "network", "timeout", "env", "secrets", "caches", "steps",
 	"run", "copy", "reboot", "cache", "to", "mode", "owner", "id", "target",
 	"image", "entrypoint", "cmd", "policy",
+	"linux", "macos", "windows", "rootfs", "restoreImage", "diskSize", "iso", "imageIndex", "productKey", "url", "sha256",
 }
 
 // typeFields narrows a field suggestion to the struct that produced the error.
 var typeFields = map[string][]string{
-	"File":       {"version", "name", "from", "platform", "resources", "context", "build"},
-	"Platform":   {"os", "arch"},
-	"Resources":  {"cpu", "memory"},
-	"Build":      {"workdir", "user", "shell", "network", "timeout", "env", "secrets", "caches", "steps"},
-	"Context":    {"dir"},
-	"Image":      {"env", "workdir", "user", "entrypoint", "cmd", "policy"},
-	"Step":       {"run", "copy", "reboot", "workdir", "user", "shell", "timeout", "cache", "env", "secrets", "caches"},
-	"CopyStep":   {"from", "to", "mode", "owner"},
-	"RebootStep": {"timeout"},
+	"File":             {"version", "name", "from", "bootstrap", "platform", "resources", "context", "build"},
+	"Platform":         {"os", "arch"},
+	"Resources":        {"cpu", "memory"},
+	"Build":            {"workdir", "user", "shell", "network", "timeout", "env", "secrets", "caches", "steps"},
+	"Context":          {"dir"},
+	"Image":            {"env", "workdir", "user", "entrypoint", "cmd", "policy"},
+	"Step":             {"run", "copy", "reboot", "workdir", "user", "shell", "timeout", "cache", "env", "secrets", "caches"},
+	"CopyStep":         {"from", "to", "mode", "owner"},
+	"RebootStep":       {"timeout"},
+	"Bootstrap":        {"linux", "macos", "windows"},
+	"LinuxBootstrap":   {"rootfs"},
+	"MacOSBootstrap":   {"restoreImage", "diskSize"},
+	"WindowsBootstrap": {"iso", "diskSize", "imageIndex", "productKey"},
+	"Source":           {"url", "sha256"},
 }
 
 var fieldRenames = map[string]string{

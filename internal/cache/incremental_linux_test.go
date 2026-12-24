@@ -105,6 +105,28 @@ func TestIncrementalRootfsSnapshotter(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(restored, "rootfs", "etc", "remove")); !os.IsNotExist(err) {
 		t.Fatalf("deleted file survived: %v", err)
 	}
+
+	// A scratch bootstrap has a synthetic base digest with no artifact in the
+	// store. The first snapshot relative to it must be full and restorable.
+	external := artifact.FromBytes([]byte("scratch-base"))
+	externalSnapshot, err := snapshotter.SnapshotChild(ctx, work, external)
+	if err != nil {
+		t.Fatal(err)
+	}
+	externalManifest, err := store.GetManifest(ctx, externalSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := externalManifest.Annotations[artifact.AnnotationSnapshotParent]; ok {
+		t.Fatalf("external base snapshot records missing parent: %v", externalManifest.Annotations)
+	}
+	restoredExternal := filepath.Join(t.TempDir(), "restored-external")
+	if err := snapshotter.Restore(ctx, externalSnapshot, restoredExternal); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(restoredExternal, "rootfs", "etc", "keep")); err != nil || string(data) != "keep" {
+		t.Fatalf("external snapshot keep = %q, %v", data, err)
+	}
 }
 
 func TestIncrementalRootfsSnapshotterImmediateOverwrite(t *testing.T) {

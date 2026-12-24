@@ -1,8 +1,48 @@
 # Prepare a macOS image
 
 A macOS image contains the guest disk and its matching NVRAM file. Use an
-Apple silicon Mac with [Paca installed](install.md#install-on-macos). Start
-with an existing macOS guest disk and its NVRAM file.
+Apple silicon Mac with [Paca installed](install.md#install-on-macos). You can
+build the base from an Apple restore image (IPSW) with a Pacafile, or import an
+existing macOS guest disk and its NVRAM file.
+
+## Build from scratch with a Pacafile
+
+On an Apple silicon Mac running macOS 27 or newer, a Pacafile can install macOS
+from a local or downloaded restore image, create the disk and NVRAM, provision
+the `admin` account with Remote Login enabled, and install Paca's guest agent.
+The host downloads and verifies media with the restore image's SHA-256 before
+installing. Sources are cached under `<home>/cache/bootstrap/`.
+
+```yaml
+name: macos-27.3.1-arm64
+from: scratch
+platform:
+  os: macos
+  arch: arm64
+bootstrap:
+  macos:
+    restoreImage: macos-27.3.1-arm64
+    diskSize: 64GiB
+build:
+  steps:
+    - run: sw_vers
+```
+
+```sh
+paca image bootstrap macos-27.3.1-arm64
+# or generate and edit the recipe yourself:
+paca init --scratch macos Pacafile  # then edit/run with paca build -f Pacafile
+```
+
+For a private mirror or a restore image not in the built-in catalog, replace
+the source name with an explicit `{url: ..., sha256: ...}` mapping.
+
+The first build downloads the multi-gigabyte restore image and installs macOS,
+so it takes substantially longer than a derived build. The host must have
+Virtualization.framework and the `com.apple.security.virtualization` entitlement
+(the release binary and `scripts/build-agents.sh` host binary already do).
+`bootstrap.macos.diskSize` defaults to 64GiB. A `file://` URL can point at an
+already downloaded IPSW; the SHA-256 is still verified.
 
 ## Import and prepare the image
 

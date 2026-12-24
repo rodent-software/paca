@@ -1,0 +1,12 @@
+name: macos-27.3.1-arm64
+from: scratch
+platform:
+  os: macos
+  arch: arm64
+bootstrap:
+  macos:
+    restoreImage: macos-27.3.1-arm64
+    diskSize: 64GiB
+build:
+  steps:
+    - run: sw_vers && uname -m

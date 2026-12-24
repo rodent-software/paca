@@ -189,21 +189,18 @@ func MaterializeStreamed(
 	return source, nil
 }
 
-// NormalizeRootfsArchive rewrites a rootfs tar (gzip or plain) as a
+// NormalizeRootfsArchive rewrites a rootfs tar (gzip, xz or plain) as a
 // reproducible gzip layer: same content, modes, ownership and links, with
 // normalized names and mtimes. It validates entry names without extracting
 // anything on the host.
 func NormalizeRootfsArchive(source io.Reader, destination io.Writer) error {
 	reader := bufio.NewReader(source)
-	magic, _ := reader.Peek(2)
-	var stream io.Reader = reader
-	if len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
-		gz, err := gzip.NewReader(reader)
-		if err != nil {
-			return err
-		}
-		defer gz.Close()
-		stream = gz
+	stream, closer, err := decompressTar(reader)
+	if err != nil {
+		return err
+	}
+	if closer != nil {
+		defer closer.Close()
 	}
 	tarReader := tar.NewReader(stream)
 	gz := gzip.NewWriter(destination)

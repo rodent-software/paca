@@ -71,7 +71,12 @@ func (s IncrementalRootfsSnapshotter) SnapshotChild(ctx context.Context, directo
 	}
 
 	snar, err := s.parentSnar(ctx, parent)
-	if err != nil {
+	if errors.Is(err, artifact.ErrNotFound) {
+		// A scratch bootstrap has a synthetic base digest that is not a stored
+		// artifact. Treat it as an external base: the first snapshot is full.
+		snar = nil
+		parent = ""
+	} else if err != nil {
 		return "", err
 	}
 	snarFile, err := os.CreateTemp("", "paca-snar-*")

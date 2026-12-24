@@ -37,32 +37,53 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	log := options.logWriter()
+	if plan.File.IsScratch() && cacheEnabled {
+		for _, step := range plan.File.Build.Steps {
+			if step.Cache {
+				fmt.Fprintln(log, "paca: step caching is disabled for from: scratch Linux builds")
+				break
+			}
+		}
+		cacheEnabled = false
+	}
 	buildStart := time.Now()
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
 	if err != nil {
 		return err
-	}
-	from, err := artifact.ParseReference(plan.File.From)
-	if err != nil {
-		return err
-	}
-	baseManifest, err := store.Resolve(ctx, from)
-	if err != nil {
-		return fmt.Errorf("resolve base %s: %w", from, err)
 	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	baseName := "build-work-" + suffix
-	baseDir := home.ImageDir(homeDir, baseName)
-	if _, err := image.Materialize(ctx, baseManifest, baseName, baseDir, true, store, func(message string) {
-		fmt.Fprintln(log, message)
-	}); err != nil {
-		return err
+	var baseName, baseDir string
+	var baseDigest artifact.Digest
+	if plan.File.IsScratch() {
+		base, err := scratchLinuxBase(ctx, plan, homeDir, suffix, log)
+		if err != nil {
+			return err
+		}
+		baseName, baseDir, baseDigest = base.Name, base.Dir, base.Digest
+		defer base.Cleanup()
+	} else {
+		from, err := artifact.ParseReference(plan.File.From)
+		if err != nil {
+			return err
+		}
+		baseManifest, err := store.Resolve(ctx, from)
+		if err != nil {
+			return fmt.Errorf("resolve base %s: %w", from, err)
+		}
+		baseName = "build-work-" + suffix
+		baseDir = home.ImageDir(homeDir, baseName)
+		if _, err := image.Materialize(ctx, baseManifest, baseName, baseDir, true, store, func(message string) {
+			fmt.Fprintln(log, message)
+		}); err != nil {
+			return err
+		}
+		baseDigest = baseManifest.Digest
+		defer os.RemoveAll(baseDir)
 	}
-	defer os.RemoveAll(baseDir)
 
 	secretTargets := map[string]string{}
 	for _, secret := range plan.File.Build.Secrets {
@@ -117,8 +138,12 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		}
 	}()
 	succeeded := false
-	parent := baseManifest.Digest
+	parent := baseDigest
 	dirty := false
+	rootfsMode := "copy"
+	if plan.File.IsScratch() {
+		rootfsMode = "disk"
+	}
 	startRun := func() error {
 		if runName != "" {
 			return nil
@@ -131,7 +156,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			Name:          "build-" + suffix,
 			Network:       plan.File.Build.Network,
 			NoImagePolicy: true,
-			RootfsMode:    "copy",
+			RootfsMode:    rootfsMode,
 			CPUCount:      plan.File.Resources.CPU,
 			MemoryMiB:     memory,
 			Shares:        cacheShares,
@@ -261,11 +286,29 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 
 	builtDir := baseDir
 	if runName != "" {
-		if err := runtime.Stop(homeDir, runName, false); err != nil {
-			return err
+		if plan.File.IsScratch() {
+			committedName := "build-committed-" + suffix
+			if err := runtime.Commit(homeDir, runName, committedName, true); err != nil {
+				return err
+			}
+			run := runName
+			if err := runtime.Stop(homeDir, run, false); err != nil {
+				return err
+			}
+			activeRun.Store("")
+			runName = ""
+			if err := runtime.Remove(homeDir, run, true); err != nil {
+				return err
+			}
+			builtDir = home.ImageDir(homeDir, committedName)
+			defer os.RemoveAll(builtDir)
+		} else {
+			if err := runtime.Stop(homeDir, runName, false); err != nil {
+				return err
+			}
+			activeRun.Store("")
+			builtDir = home.RunDir(homeDir, runName)
 		}
-		activeRun.Store("")
-		builtDir = home.RunDir(homeDir, runName)
 	}
 	built, err := image.Load(builtDir)
 	if err != nil {
@@ -281,7 +324,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 	saveOptions := image.SaveOptions{
 		Log:         func(message string) { fmt.Fprintln(log, message) },
-		Annotations: buildAnnotations(plan, baseManifest.Digest, contextDigest),
+		Annotations: buildAnnotations(plan, baseDigest, contextDigest),
 		Agent:       outputAgent(built),
 		Policy:      policyData,
 	}
@@ -306,7 +349,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           baseManifest.Digest.String(),
+		Base:           lockBase(plan, baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,

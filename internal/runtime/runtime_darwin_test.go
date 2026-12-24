@@ -109,3 +109,30 @@ func TestSplitRunPath(t *testing.T) {
 		t.Fatalf("run dir = %q", got)
 	}
 }
+
+func TestLeaseAddressForMAC(t *testing.T) {
+	leases := `{
+	name=AppleViMachine1
+	ip_address=192.168.64.2
+	hw_address=1,2:e:52:b:10:a2
+	identifier=1,2:e:52:b:10:a2
+	lease=0x6b2ca1e9
+}
+{
+	name=Other
+	ip_address=192.168.64.9
+	hw_address=1,00:11:22:33:44:55
+	identifier=1,00:11:22:33:44:55
+	lease=0x6b2ca1ea
+}
+`
+	if got := leaseAddressForMAC(leases, "02:0e:52:0b:10:a2"); got != "192.168.64.2" {
+		t.Fatalf("unpadded lease address = %q", got)
+	}
+	if got := leaseAddressForMAC(leases, "00:11:22:33:44:55"); got != "192.168.64.9" {
+		t.Fatalf("padded lease address = %q", got)
+	}
+	if got := leaseAddressForMAC(leases, "02:00:00:00:00:99"); got != "" {
+		t.Fatalf("unknown MAC lease = %q", got)
+	}
+}

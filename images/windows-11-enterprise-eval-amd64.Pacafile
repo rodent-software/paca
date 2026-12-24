@@ -1,0 +1,14 @@
+name: windows-11-enterprise-eval-amd64
+from: scratch
+platform:
+  os: windows
+  arch: amd64
+bootstrap:
+  windows:
+    iso: windows-11-enterprise-eval-amd64
+    diskSize: 64GiB
+    imageIndex: 1
+build:
+  shell: "powershell.exe -NoProfile -Command"
+  steps:
+    - run: (Get-CimInstance Win32_OperatingSystem).Caption
