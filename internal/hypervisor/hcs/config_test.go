@@ -263,3 +263,77 @@ func TestBuildConfigWithNetworkAdapter(t *testing.T) {
 		t.Fatal("validate accepted endpoint without MAC")
 	}
 }
+
+func TestBuildConfigWithISOMediaAndBootFromISO(t *testing.T) {
+	cfg := buildConfig(Options{
+		ID:          "paca-test",
+		DiskPath:    `C:\paca-test\disk.vhdx`,
+		ISOPaths:    []string{`C:\media\windows.iso`, `C:\media\tools.iso`},
+		BootFromISO: true,
+		MemoryMiB:   4096,
+		CPUs:        2,
+	})
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	for _, want := range []string{
+		`"Scsi":{"Primary disk":{"Attachments":{"0":{"Type":"VirtualDisk","Path":"C:\\paca-test\\disk.vhdx"},"1":{"Type":"Iso","Path":"C:\\media\\windows.iso"},"2":{"Type":"Iso","Path":"C:\\media\\tools.iso"}}}}`,
+		`"BootThis":{"DevicePath":"Primary disk","DiskNumber":1,"DeviceType":"ScsiDrive"}`,
+		`"Backing":"Virtual"`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Fatalf("document missing %s:\n%s", want, doc)
+		}
+	}
+}
+
+func TestBuildConfigWithISOMediaDiskBoot(t *testing.T) {
+	cfg := buildConfig(Options{
+		ID:        "paca-test",
+		DiskPath:  `C:\paca-test\disk.vhdx`,
+		ISOPaths:  []string{`C:\media\tools.iso`},
+		MemoryMiB: 2048,
+		CPUs:      2,
+	})
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	if !strings.Contains(doc, `"1":{"Type":"Iso","Path":"C:\\media\\tools.iso"}`) {
+		t.Fatalf("document missing ISO attachment:\n%s", doc)
+	}
+	if !strings.Contains(doc, `"BootThis":{"DevicePath":"Primary disk","DiskNumber":0,"DeviceType":"ScsiDrive"}`) {
+		t.Fatalf("disk boot entry changed:\n%s", doc)
+	}
+}
+
+func TestOptionsValidateISOMedia(t *testing.T) {
+	base := Options{ID: "id", DiskPath: `C:\disk.vhdx`, MemoryMiB: 512, CPUs: 1, ISOPaths: []string{`C:\media\win.iso`}}
+	base.setDefaults()
+	if err := base.validate(); err != nil {
+		t.Fatalf("valid ISO options rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*Options){
+		"empty path":           func(o *Options) { o.ISOPaths = []string{" "} },
+		"boot from ISO absent": func(o *Options) { o.BootFromISO = true; o.ISOPaths = nil },
+		"linux ISO":            func(o *Options) { o.Linux = true; o.KernelPath = `C:\vmlinuz` },
+		"vTPM ISO boot": func(o *Options) {
+			o.BootFromISO = true
+			o.EnableTPM = true
+			o.GuestStatePath = `C:\vm.vmgs`
+			o.RuntimeStatePath = `C:\vm.vmrs`
+		},
+	} {
+		options := base
+		if name == "linux ISO" {
+			options.ISOPaths = base.ISOPaths
+		}
+		mutate(&options)
+		if err := options.validate(); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+	}
+}

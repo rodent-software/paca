@@ -195,6 +195,10 @@ type Options struct {
 	KernelCmdline   string
 	SerialPipe      string
 	ScratchDiskPath string
+
+	// ISO/CD-ROM media on the primary SCSI controller.
+	ISOPaths    []string
+	BootFromISO bool
 }
 
 func (o *Options) setDefaults() {
@@ -240,6 +244,27 @@ func (o Options) validate() error {
 			return fmt.Errorf("scratch disk is only supported for Linux HCS guests")
 		}
 	}
+	if len(o.ISOPaths) > 0 {
+		if o.Linux {
+			return fmt.Errorf("ISO media is not supported for Linux HCS guests")
+		}
+		for index, path := range o.ISOPaths {
+			if strings.TrimSpace(path) == "" {
+				return fmt.Errorf("ISO media path %d is empty", index+1)
+			}
+		}
+	}
+	if o.BootFromISO {
+		if o.Linux {
+			return fmt.Errorf("BootFromISO is not supported for Linux HCS guests")
+		}
+		if len(o.ISOPaths) == 0 {
+			return fmt.Errorf("BootFromISO requires at least one ISO media path")
+		}
+		if o.EnableTPM {
+			return fmt.Errorf("BootFromISO is not supported with vTPM")
+		}
+	}
 	if o.MemoryMiB == 0 {
 		return fmt.Errorf("memory must be greater than zero")
 	}
@@ -282,6 +307,16 @@ func (o Options) validate() error {
 	return nil
 }
 
+func primaryScsiAttachments(o Options) map[string]attachment {
+	attachments := map[string]attachment{
+		"0": {Type: "VirtualDisk", Path: o.DiskPath},
+	}
+	for index, path := range o.ISOPaths {
+		attachments[fmt.Sprintf("%d", index+1)] = attachment{Type: "Iso", Path: path}
+	}
+	return attachments
+}
+
 func buildConfig(o Options) computeSystem {
 	o.setDefaults()
 	if o.Linux {
@@ -307,9 +342,7 @@ func buildConfig(o Options) computeSystem {
 			Devices: &devices{
 				Scsi: map[string]scsi{
 					"Primary disk": {
-						Attachments: map[string]attachment{
-							"0": {Type: "VirtualDisk", Path: o.DiskPath},
-						},
+						Attachments: primaryScsiAttachments(o),
 					},
 				},
 				HvSocket: &hvSocketDevice{
@@ -326,9 +359,13 @@ func buildConfig(o Options) computeSystem {
 		},
 	}
 	if !o.EnableTPM {
+		bootNumber := int32(0)
+		if o.BootFromISO && len(o.ISOPaths) > 0 {
+			bootNumber = 1
+		}
 		cfg.VirtualMachine.Chipset.Uefi.BootThis = &uefiBootEntry{
 			DevicePath: "Primary disk",
-			DiskNumber: 0,
+			DiskNumber: bootNumber,
 			DeviceType: "ScsiDrive",
 		}
 		cfg.VirtualMachine.ComputeTopology.Memory.Backing = "Virtual"
