@@ -21,10 +21,10 @@ func TestPrintBuildPlanEnumeratesStepsAndSettings(t *testing.T) {
 		Backend:  "linux-rootfs",
 		HostOS:   "linux",
 		HostArch: "amd64",
-		Target:   "paca://local/demo:latest",
+		Target:   "demo",
 		File: pacafile.File{
 			Name:    "demo",
-			From:    "paca://local/base:latest",
+			From:    "base",
 			Context: pacafile.Context{Dir: dir},
 			Image:   pacafile.Image{Policy: "closed"},
 			Resources: pacafile.Resources{
@@ -44,7 +44,7 @@ func TestPrintBuildPlanEnumeratesStepsAndSettings(t *testing.T) {
 			},
 		},
 	}
-	plan.File.Digest = pacafile.File{}.Digest
+	plan.File.Digest = "sha256:test"
 	var out bytes.Buffer
 	if err := printBuildPlan(&out, plan, "sha256:base"); err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestPrintBuildPlanEnumeratesStepsAndSettings(t *testing.T) {
 		"secret     token -> /run/secrets/token",
 		"cache      go -> /root/go",
 		"warning    step 2 will not be cached because it references secrets or cache mounts",
-		"target     paca://local/demo:latest",
+		"target     demo",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("plan output missing %q:\n%s", want, text)
@@ -75,7 +75,7 @@ func TestPrintBuildPlanShowsMissingBase(t *testing.T) {
 		Backend:  "linux-rootfs",
 		File: pacafile.File{
 			Name:  "demo",
-			From:  "paca://local/base:latest",
+			From:  "base",
 			Build: pacafile.Build{Shell: "/bin/sh -ec", Steps: []pacafile.Step{{Run: &command}}},
 		},
 	}
@@ -83,7 +83,7 @@ func TestPrintBuildPlanShowsMissingBase(t *testing.T) {
 	if err := printBuildPlan(&out, plan, ""); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "base       (not in local store)") {
+	if !strings.Contains(out.String(), "base       (not built locally)") {
 		t.Fatalf("plan output = %s", out.String())
 	}
 }

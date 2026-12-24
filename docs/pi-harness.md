@@ -1,31 +1,23 @@
 # Try the Pi coding agent
 
-The `pi-harness` images are prebuilt Debian bookworm root filesystems with
-Node.js, npm, Git, and the [Pi coding agent](https://pi.dev) installed. Pull one
-to try Pi in a Paca VM without building an image first.
+The `pi-harness` recipes build Debian bookworm root filesystems with Node.js,
+npm, Git, and the [Pi coding agent](https://pi.dev) installed. Every image is
+defined by a PacaFile and built on the host that runs it; Paca does not pull
+prebuilt images.
 
-## Pull the image
+## Build the image
 
-On x86-64 Linux, an Intel Mac, or Windows:
-
-```sh
-paca image pull \
-  'ssh://git@rodent.software/paca.git/images/pi-harness:1.10.0-node24-bookworm-amd64' \
-  --name pi-harness
-```
-
-On an Apple silicon Mac, or arm64 Linux (experimental KVM host):
+On a matching Linux host, build the Debian base first, then the Pi harness
+recipe:
 
 ```sh
-paca image pull \
-  'ssh://git@rodent.software/paca.git/images/pi-harness:1.10.0-node24-bookworm-arm64' \
-  --name pi-harness
+paca build -f images/debian-bookworm-amd64.Pacafile
+paca build -f images/pi-harness-1.10.0-node24-bookworm-amd64.Pacafile -t pi-harness
 ```
 
-The images are also listed with their pinned manifest digests in the
-[image catalog](https://rodent.software/paca/blob/main/images/README.md). To
-pin a digest, put it after `@` in the locator, for example
-`.../pi-harness@sha256:f0d7d6a5d49f38309a8cf2b9011923b217bed7ccf78a0eed4245b5fadf8af392`.
+On arm64 use the `-arm64` recipes. The recipes use the catalog Debian rootfs,
+`build.network: nat`, and the pinned Node.js and npm versions; the base image
+and Go/npm downloads are verified during the build.
 
 Check the installed versions without network access:
 
@@ -97,9 +89,8 @@ use `paca network log pi-vm` to inspect blocked connections.
 - Git 2.39.5
 - A writable `/workspace` directory for tasks and shared checkouts
 
-The recipes and pinned digests are in
-[`images/`](https://rodent.software/paca/blob/main/images/README.md). Build a
-matching-architecture recipe with a remote target, for example
-`paca build -f images/pi-harness-1.10.0-node24-bookworm-amd64.Pacafile -t paca://rodent.software/paca/images/pi-harness:1.10.0-node24-bookworm-amd64 --push`;
-`--push` needs a remote `-t`. The Pacafiles require the published Debian base in
-the local artifact store and network access for the Node.js and npm downloads.
+The recipes are in
+[`images/`](https://rodent.software/paca/blob/main/images/README.md). Build the
+matching-architecture Debian base first on the same host, then the Pi harness
+recipe; network access is needed for the Debian package, Node.js, and npm
+downloads during the build.

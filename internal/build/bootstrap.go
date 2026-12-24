@@ -25,20 +25,10 @@ import (
 )
 
 type scratchBase struct {
-	Name        string
-	Dir         string
-	Digest      artifact.Digest
-	Materialize func()
-	Cleanup     func()
-}
-
-// lockBase returns the lockfile base field for a build. Scratch builds record
-// their bootstrap inputs instead of an artifact digest.
-func lockBase(plan pacafile.Plan, digest artifact.Digest) string {
-	if plan.File.IsScratch() {
-		return "scratch:" + digest.String()
-	}
-	return digest.String()
+	Name    string
+	Dir     string
+	Digest  artifact.Digest
+	Cleanup func()
 }
 
 // scratchBootstrapBase constructs a Linux rootfs image from the bootstrap

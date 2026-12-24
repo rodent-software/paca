@@ -2,7 +2,7 @@ name: pi-harness-1.10.0-node24-bookworm-arm64
 platform:
   os: linux
   arch: arm64
-from: paca://rodent.software/paca/images/debian:bookworm-arm64@sha256:b603320fce748ba06040b5844e81bff63b57f03611a1d696413c8d791384d670
+from: debian-bookworm-arm64
 resources:
   cpu: 2
   memory: 2GiB

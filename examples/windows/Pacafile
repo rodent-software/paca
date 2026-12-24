@@ -1,5 +1,5 @@
 name: win-example
-from: paca://local/win-base:latest
+from: win-base
 platform:
   os: windows
   arch: amd64

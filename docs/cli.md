@@ -70,43 +70,30 @@ behavior.
 | `paca snapshot inspect <name> [--json]` | Show a snapshot's details. |
 | `paca snapshot rm <name>` | Remove a snapshot after all runs that reference it have been removed. |
 
-## Images and stores
+## Images
 
-An image name identifies a local, runnable image. An artifact reference
-such as `paca://local/alpine:latest` identifies a stored image by tag or
-digest. See [Find and manage images](images.md) and [Share images](share-images.md).
+An image is a host-local directory under `<PACA_HOME>/vms/<name>`, built from a
+[Pacafile](pacafile.md). Paca has no remote image store, no Git LFS image
+publication, and no save/push/pull commands. See
+[Find and build images](images.md) and [host-local storage](share-images.md).
 
 | Command | Purpose |
 | --- | --- |
 | `paca image list` | List local runnable images. |
-| `paca image inspect <image> [--json]` | Show an image's configuration and source information. |
-| `paca image import <name> <source-option>` | Create a local image using one of `--rootfs <dir>`, `--rootfs-tar <file>`, or `--disk <file>`. Set the guest platform with `--os` and `--arch`. Pass `--nvram <file>` with a macOS disk, or `--vtpm` to enable vTPM by default for a Windows guest. |
-| `paca image bootstrap <catalog-name>` | Build a scratch base image from a named official-media entry in the built-in catalog (`--list` shows names). `--source <file>` uses local media, `--push`/`-t` publishes the result, and `--check` validates without downloading. |
+| `paca image inspect <image> [--json]` | Show an image's configuration and provenance (`definition`, `base`, `policy`). |
+| `paca image bootstrap <catalog-name>` | Build a from-scratch image from a named official-media entry in the built-in catalog (`--list` shows names). `--source <file>` uses local media, `-t <name>` chooses the local image name, and `--check` validates without downloading. |
 | `paca image prepare <image>` | Prepare the image's guest agent. The steps differ for [macOS](macos-image.md) and [Windows](windows.md). |
-| `paca image commit <run> <image> [--force]` | Save a VM's changes as a new local image on supported platforms. |
-| `paca image store` | Print the local artifact store path. |
-| `paca image save <image> [--to <reference>]` | Save an artifact in the local store. The default reference is `paca://local/<image>:latest`. |
-| `paca image push <image> [--to <reference>] [--prefix <prefix>]` | Publish an artifact to a remote store. |
-| `paca image pull <reference> [--name <name>] [--force] [--prefix <prefix>]` | Materialize a stored artifact as a local image. The default name is the last segment of the reference's image path. |
-| `paca image prune [--images] [--age <seconds-or-duration>] [--dry-run]` | Remove unreferenced artifact blobs. With `--images`, also consider old pulled images; imported local bases are preserved. |
-
-For `image push --to`, `image pull`, and `build -t`, a reference can be a
-logical `paca://...` name or a self-contained Git+LFS locator whose `.git/`
-separates the repository URL from the image key, for example
-`ssh://git@forge.example.com/paca.git/images/alpine:latest`. Direct locators
-need no remote configuration. `--prefix <prefix>` overrides the prefix derived
-from `PACA_REMOTE`. See [Share images](share-images.md) for direct locators and
-persistent remote configuration.
+| `paca image commit <run> <image> [--force]` | Save a VM's changes as a local image on supported platforms. |
+| `paca image prune [--images] [--age <seconds-or-duration>] [--dry-run]` | Remove old built images and any legacy `<home>/store` chunk directory from earlier Paca versions. |
 
 ## Pacafile builds
 
 | Command | Purpose |
 | --- | --- |
-| `paca init [path]` | Write a starter Pacafile. Uses `--from <reference>` or a single local image when available, or `--scratch <catalog-name>` to generate a from-scratch recipe; prints next steps. |
-| `paca build -f <file>` | Build an image from the given Pacafile. |
-| `paca build -f <file> --check` | Validate the Pacafile, its local inputs, secrets, and that the base resolves locally without starting a VM. |
+| `paca init [path]` | Write a starter Pacafile. Uses `--from <image-name>` or a single local image when available, or `--scratch <catalog-name>` to generate a from-scratch recipe; prints next steps. |
+| `paca build -f <file>` | Build an image from the given Pacafile into `<PACA_HOME>/vms/<name>`. |
+| `paca build -f <file> --check` | Validate the Pacafile, its local inputs, secrets, and that the base image exists locally without starting a VM. |
 | `paca build -f <file> --print-plan` | Validate local files and print the selected platform, resources, resolved base, context, numbered steps, policy, warnings, and target. |
-| `paca build -f <file> --pin` | Resolve `from` in the local store or a configured remote and rewrite it with the resolved digest. |
 | `paca build --schema` | Print the Pacafile JSON schema. |
 | `paca source list` | List cached bootstrap installation media with catalog names, sizes, and paths. |
 | `paca source verify <catalog-name>` | Hash a cached catalog source and verify its pinned SHA-256. |
@@ -114,9 +101,7 @@ persistent remote configuration.
 
 | Build option | Purpose |
 | --- | --- |
-| `-t <reference>`, `--tag <reference>` | Set the output reference. The default is `paca://local/<name>:latest`. |
-| `--push` | Publish the output to the remote reference supplied with `-t`. |
-| `--require-pinned` | Require a digest in the base reference. |
+| `-t <name>`, `--tag <name>` | Set the output local image name. The default is the Pacafile `name`. |
 | `--locked` / `--frozen` | Fail if `Pacafile.lock` is missing or would change; never rewrite it. |
 | `--no-cache` | Bypass the step cache. |
 | `--keep` | Keep a failed builder VM for inspection instead of removing it. |

@@ -30,8 +30,8 @@ description: |
   status, and destroys the VM. Linux uses a microVM with a shared rootfs;
   macOS uses Virtualization.framework. The same image contract covers both.
 depends:
-  # Remote image stores are Git repositories with LFS. A local-only install
-  # does not need it, but the normal CI path does.
+  # Bootstrap media and build contexts can come from Git checkouts; remote
+  # image stores are not part of Paca.
   - git
 contents:
   - src: dist/paca-linux-${ARCH}

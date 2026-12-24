@@ -106,7 +106,7 @@ func TestExecuteLinuxBuildRejectsBeforeCreatingState(t *testing.T) {
 	homeDir := t.TempDir()
 	plan := linuxPlan([]pacafile.Step{{Run: func() *string { s := "echo hi"; return &s }()}})
 	plan.File.Build.Network = "nat"
-	if err := Execute(plan, homeDir, nil, filepath.Join(homeDir, "Pacafile.lock"), false, false, Options{}); err == nil || !strings.Contains(err.Error(), "not supported") {
+	if err := Execute(plan, homeDir, nil, filepath.Join(homeDir, "Pacafile.lock"), false, Options{}); err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("Execute error = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(homeDir, "runs")); !os.IsNotExist(err) {

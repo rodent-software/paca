@@ -156,13 +156,12 @@ contain no guest secret mount itself. A secret value copied by a guest workload
 into its own filesystem is ordinary guest data and can be committed; keep that
 copying out of images if it matters to you.
 
-## Registry and remote credentials
+## Build and media credentials
 
-Paca image pull/push and Git LFS remotes use host-side credentials and redaction
-directly on the host. They do not read from the guest secret store: for HTTP
-remotes supply `PACA_LFS_TOKEN` or a host token such as `GITHUB_TOKEN` or
-`GITLAB_TOKEN`, URL credentials, or a configured Git credential helper; SSH
-remotes use the host's SSH configuration. See [Share images](share-images.md).
+Paca bootstrap media downloads and build steps that fetch from the network use
+the host's normal network and credential configuration; Paca does not read
+credentials from the guest secret store. Built images stay host-local. See
+[Image storage stays on the host](share-images.md).
 
 ## Scope and limitations
 

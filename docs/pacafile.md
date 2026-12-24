@@ -1,23 +1,22 @@
 # Pacafile
 
-A Pacafile is a YAML file that names a base image and the steps that produce
-a new Paca image. Follow [Build images with Pacafiles](build-image.md) to write one
-and try it in a VM.
+A Pacafile is a YAML file that defines one Paca image: its base or
+installation media, platform, and build steps. Paca builds the image directly
+into `<PACA_HOME>/vms/<name>` on the host.
 
-`name` sets the default output reference, `paca://local/<name>:latest`.
-Override it with `-t` on the command line. `from` selects the base, or `scratch`
-selects a platform bootstrap from installation media, and `build.steps` lists
-the changes to apply. Paca records the resolved base and output digests in
-`Pacafile.lock`.
+`name` is the default local output name. `-t <name>` overrides it for one
+build. `from` selects another locally built image by name, or `scratch` selects
+a platform bootstrap from installation media. `Pacafile.lock` records the base
+and output identities and the builder inputs.
 
 ## Full shape
 
 ```yaml
 version: v1alpha2        # optional; this is the only accepted value
 
-name: ci-macos           # required; also names the default local target
+name: ci-macos           # required; also the default local image name
 
-from: paca://forge.example.com/base/macos@sha256:...   # required; or scratch with bootstrap
+from: macos-base         # local image name, or scratch with bootstrap
 
 bootstrap:               # required only when from: scratch; pick the platform
   macos:                 # linux | macos | windows
@@ -76,15 +75,16 @@ takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
 
 ## Rules
 
-- `from` must use `paca://` or `file://`, or be `scratch` with a matching
-  `bootstrap` block. OCI references are rejected.
-- A tag is allowed. Paca resolves it and writes the resolved digest to
-  `Pacafile.lock`; release builds that must not depend on a mutable tag pass
-  `--require-pinned`.
-- A normal base must be a Paca artifact. A scratch build creates the starting
-  image from installation media instead; see [Scratch builds](#scratch-builds).
-- `name` is a reference name: no `:`, `@` or whitespace. It seeds the default
-  local target.
+- `from` is either `scratch` with a matching `bootstrap` block, or the name of
+  another image built on this host from its own PacaFile. Remote references
+  (`paca://`, `file://`, OCI, Git URLs) are rejected: Paca has no remote image
+  store.
+- `name` and `from` names use letters, digits, `.`, `_` and `-`, and contain no
+  scheme, slash, tag, digest, or whitespace.
+- A normal base must already exist as `<PACA_HOME>/vms/<from>`. Build the base
+  PacaFile on that host first. `--check` reports a missing base before booting.
+- A scratch build creates the starting image from installation media instead;
+  see [Scratch builds](#scratch-builds).
 - `platform` is optional. When omitted, Paca uses the host OS and
   architecture. Guest boot mode is derived from the OS, so there is no `boot`
   field. Set `platform` to fail early on the wrong host; on Windows, a Linux
@@ -101,16 +101,17 @@ takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
 - `reboot` is valid only for disk-backed guests.
 - `timeout` and `resources.memory` accept a size or duration and reject an
   invalid value; a typo does not silently fall back to a default.
-- `cache: true` marks a step as a cache checkpoint. Linux stores incremental
-  rootfs layers; macOS stores host-local APFS clones of the guest disk and
-  NVRAM; Windows stores host-local paused HCS saved state plus a differencing
-  VHDX chain. Steps with secrets or cache mounts are not cached. On Windows,
-  Linux builds store normalized streamed rootfs layer snapshots in the local
-  artifact store and support `build.caches` directories as Plan9 shares;
+- `cache: true` marks a step as a cache checkpoint. Snapshots stay on the host:
+  Linux stores GNU tar incremental layers under
+  `<home>/cache/build/snapshots/rootfs/`; macOS stores APFS clones of the guest
+  disk and NVRAM; Windows stores paused HCS saved state plus a differencing VHDX
+  chain. Steps with secrets or cache mounts are not cached. On Windows, Linux
+  builds store normalized streamed rootfs snapshots under the local snapshot
+  directory and support `build.caches` directories as Plan9 shares;
   `build.network` must be `none`. It is not valid on `reboot`.
 - `build.vtpm: true` is Windows-only. It boots the Windows builder guest with
-  an ephemeral HCS vTPM and Secure Boot and records `"vtpm": true` in the
-  output image config. Step caching is disabled and logged for vTPM builds.
+  an ephemeral HCS vTPM and Secure Boot and records `"vtpm": true` in the output
+  image config. Step caching is disabled and logged for vTPM builds.
 - Secrets are declared under `build.secrets` and referenced by step ID. They
   are mounted read-only for the build guest and linked at their configured
   targets; values are not copied into the guest rootfs or image, and steps that
@@ -119,19 +120,19 @@ takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
 - `image.policy` is optional. It names a built-in policy preset (`closed` or
   `open`) or a YAML/JSON policy file, resolved relative to the build context
   directory (or the Pacafile's directory when `context` is unset). The build
-  validates the policy and embeds it in the image artifact as a
-  `application/vnd.paca.policy.v1+yaml` blob; it is not copied into the guest
-  rootfs. Pin or review the policy file like any other build input, and see
-  [Egress network policy](network-policy.md) for how the default applies at
-  run time.
+  validates the policy and stores it as `policy.yaml` in the local image
+  directory; it is not copied into the guest rootfs. Pin or review the policy
+  file like any other build input, and see
+  [Egress network policy](network-policy.md) for how the default applies at run
+  time.
 
 ## Example
 
-A small Linux rootfs image that copies a file in and caches the final step:
+A small Linux rootfs image layered on a locally built Alpine image:
 
 ```yaml
 name: linux-example
-from: paca://local/linux-base:latest
+from: alpine-3.22.8-amd64
 context: .
 build:
   steps:
@@ -143,23 +144,19 @@ build:
       cache: true
 ```
 
-Use `paca build -f Pacafile --pin` to replace the tag with the resolved digest
-in the file. `--pin` resolves the local store first, tries a configured remote
-for a non-local reference, and otherwise prints the `paca image pull` command
-to make the base available. Use `paca build -f Pacafile --check` to validate
-without booting: it checks the context, every `copy` source, declared secrets,
-and that the base resolves in the local store. `paca init` writes a commented
-starter file; pass `--from <reference>` to choose its base, or let it use the
-only local image (or `paca-quickstart`), and it prints the next build and run
-commands. Missing copy sources, secret sources, invalid mount IDs/targets,
-`build.env` names, or unsupported static options fail before a normal build
-materializes the base or boots a VM. Combining `--check` and `--print-plan`
-runs full validation and then prints the plan.
+`paca build -f Pacafile --check` validates without booting: it checks the
+context, every `copy` source, declared secrets, and that the base image exists
+locally. `paca build -f Pacafile --print-plan` shows the backend, base identity,
+context, numbered steps, caches, secrets, warnings, effective network/CPU/memory,
+and the output local image name. Combining `--check` and `--print-plan` runs
+full validation and then prints the plan. `paca init` writes a commented starter
+file; pass `--from <image-name>` to choose its base, or let it use the only local
+image (or `paca-quickstart`), or pass `--scratch <catalog-name>`.
 
 ## Scratch builds
 
 Set `from: scratch` to build the starting image from installation media rather
-than an existing Paca artifact. Exactly one platform bootstrap must match
+than an existing local image. Exactly one platform bootstrap must match
 `platform.os`:
 
 ```yaml
@@ -209,12 +206,12 @@ build:
 ```
 
 `restoreImage`, `iso` and `rootfs` normally name a **built-in catalog source**
-such as `macos-27.3.1-arm64`, `windows-11-enterprise-eval-amd64`, or
-`ubuntu-24.04.5-amd64`. The catalog stores the official media URL and pinned
-SHA-256 in Paca; run `paca image bootstrap --list` to see the available names,
-or `paca image bootstrap macos-27.3.1-arm64` to build one directly. For a
-private mirror or a version not in the catalog, write an explicit mapping
-instead:
+such as `macos-27.3.1-arm64`, `windows-11-enterprise-eval-amd64`,
+`alpine-3.22.8-amd64`, `debian-bookworm-amd64`, or `ubuntu-24.04.5-amd64`. The
+catalog stores the official media URL and pinned SHA-256 in Paca; run
+`paca image bootstrap --list` to see the available names, or
+`paca image bootstrap macos-27.3.1-arm64` to build one directly. For a private
+mirror or a version not in the catalog, write an explicit mapping instead:
 
 ```yaml
 bootstrap:
@@ -230,16 +227,15 @@ Explicit source URLs accept `https://`, `http://` and `file://` and require a
 and a local `file://` source is verified in place. `paca source list`,
 `paca source verify <catalog-name>` and `paca source prune` manage the cache.
 Paca does not download or verify media during `--check`; it validates the
-declarations. `--pin` does not apply to a scratch base: the source checksums are
-the pinned inputs, and the lockfile records `base: scratch:<bootstrap-digest>`.
+declarations.
 
 Platform bootstraps:
 
 - **linux** installs the guest agent and imports the rootfs tar archive (plain,
   gzip or xz). Steps run with a disk-backed overlay so package managers can
-  change ownership, and the committed rootfs is exported as the output image.
-  Internal `cache: true` step snapshots are disabled for scratch Linux builds;
-  the resulting image is still content-addressed and cached by the caller.
+  change ownership, and the committed rootfs is written as the output local
+  image. Internal `cache: true` step snapshots are disabled for scratch Linux
+  builds.
 - **macos** installs the restore image with Virtualization.framework on an Apple
   silicon Mac, provisions an `admin` account with Remote Login enabled on first
   boot, installs the agent, and continues with the normal macOS build steps.
@@ -261,73 +257,47 @@ paca image bootstrap --list                 # available catalog media
 paca source list | paca source prune        # inspect or clear cached media
 paca build -f Pacafile --check              # validate, no VM
 paca build -f Pacafile --print-plan         # validate files and show the plan
-paca build -f Pacafile -t paca://forge.example.com/images/macos:latest
+paca build -f Pacafile -t my-image          # write <home>/vms/my-image
 paca build -f Pacafile --no-cache
-paca build -f Pacafile -t paca://... --push # publish to -t
-paca build -f Pacafile --require-pinned     # reject a tag base (release CI)
 paca build -f Pacafile --locked             # fail if Pacafile.lock is missing or stale
-paca build -f Pacafile --pin                # rewrite from to a digest (not scratch)
 paca build --schema                         # print the JSON Schema
 ```
 
 `--check` validates without starting a VM and checks the host filesystem.
-`--print-plan` validates host files and prints the host backend, resolved base
-(when local), context, numbered steps with actions/cache/secret/cache mounts,
-declared mounts, warnings, target and the effective `shell`, `workdir`, `user`,
-`network`, `cpu` and `memory`. Combine `--check --print-plan` for full
-validation plus the plan. A Linux build runs a writable rootfs VM,
-executes the steps through the agent, and saves the result as a Paca artifact.
-A macOS build boots a clone of the prepared base, provisions it, commits the
-disk/NVRAM, and saves the result. A Windows build boots a differencing clone of
-the prepared VHDX base (with a vTPM and Secure Boot when `build.vtpm: true`),
-runs the steps through the HvSocket agent, flattens the committed disk, and
-saves the Paca VHDX artifact. On Windows, a Linux plan runs in an HCS Linux
-guest: rootfs layers stay as gzip tar files on the host, are extracted into
-guest tmpfs, steps run through the product AF_VSOCK agent, and the committed
-rootfs is normalized and streamed back as a normal Paca rootfs-layer artifact.
-`cache: true` snapshots are exported from the running guest as normalized
-streamed rootfs layers in the local artifact store; `build.caches` host
-directories are mounted into the guest as Plan9 shares and excluded from the
-output. See [Install Paca](install.md#linux-guest-assets) for Linux guest assets.
+`--print-plan` validates host files and prints the host backend, local base
+identity (when the base exists), context, numbered steps with
+actions/cache/secret/cache mounts, declared mounts, warnings, target, and the
+effective `shell`, `workdir`, `user`, `network`, `cpu` and `memory`. Combine
+`--check --print-plan` for full validation plus the plan.
+
+A Linux build runs a writable rootfs VM, executes the steps through the agent,
+and publishes the result directly into `<home>/vms/<target>`. A macOS build
+boots a clone of the prepared base, provisions it, commits the disk/NVRAM, and
+publishes the local image. A Windows build boots a differencing clone of the
+prepared VHDX base (with a vTPM and Secure Boot when `build.vtpm: true`), runs
+the steps through the HvSocket agent, flattens the committed disk, and publishes
+the local VHDX image. On Windows, a Linux plan runs in an HCS Linux guest:
+rootfs layers stay as gzip tar files on the host, are extracted into guest
+tmpfs, steps run through the product AF_VSOCK agent, and the committed rootfs is
+normalized and streamed back into the local image directory. See
+[Install Paca](install.md#linux-guest-assets) for Linux guest assets.
 
 Build secrets use `--secret id=store:NAME`, `--secret id=env:VAR`,
 `--secret id=file:/path` or `--secret id=command:...`, or a `--secret-file`
 manifest/stdin stream so source specifications stay out of argv. They are
 mounted read-only on the host share for the build guest and linked at their
 targets; the value is not copied into the guest rootfs or committed image,
-and steps that use secrets are not cached. See [Secrets](secrets.md). Declared caches are
-persistent host directories mounted at their target (and, on Windows, copied
-into and out of the guest around steps through the agent). `cache: true` steps use
-the local cache; `--no-cache` bypasses it. On Linux the cache uses GNU tar
-incremental layers and a stored tar state file, so only changed rootfs files
-are written after the first layer. On macOS the fast path is an APFS clone of
-`disk.img` and `nvram.bin`, not a chunked artifact. On Windows the cache stores
-the paused HCS saved state (`state.vmrs`) and differencing `disk.vhdx` under
-`<home>/cache/build/snapshots`; cached steps require `build.network: none` and
-the builder restores the saved state instead of booting Windows on a hit.
-Declared caches are copied in/out of the Windows guest through the agent. Linux
-rootfs output layers normalize file timestamps, so an unchanged build produces
-a stable artifact digest. For Linux guests on Windows, step cache snapshots are
-stored as streamed rootfs layer artifacts in the local artifact store, commit
-and cache exports sort paths so restored snapshots stay deterministic,
-`build.caches` is supported as Plan9 shares, and `build.network` must still be
-`none`; runtime networking for Linux guests on Windows supports `--network
-nat` and `--share`.
-
-## Publishing
-
-A Pacafile does not name where its image is published. A build saves under
-`paca://local/<name>:latest`; `-t <reference>` overrides that for one
-invocation, and `--push` publishes the same reference. This keeps a checked-in
-recipe free of environment-specific hosts and lets the same file build locally
-and in CI.
+and steps that use secrets are not cached. See [Secrets](secrets.md). Declared
+caches are persistent host directories mounted at their target (and, on
+Windows, copied into and out of the guest around steps through the agent).
+`cache: true` steps use the local cache; `--no-cache` bypasses it.
 
 ## Provenance
 
 A successful build writes `<Pacafile>.lock` with:
 
-- the resolved base digest, or `scratch:<bootstrap-digest>` for a scratch build;
-- the output digest;
+- the base image identity, or `scratch:<bootstrap-digest>` for a scratch build;
+- the output image identity;
 - the default policy digest when `image.policy` is set;
 - the builder name and version;
 - the build-input digest for referenced relative `copy` sources and relative
@@ -339,38 +309,30 @@ file and timestamp, keeping checked-in lockfiles stable. Pass `--locked` (or
 `--frozen`) in CI to fail when the lockfile is missing or any recorded field
 would change; the lock is not rewritten in that mode.
 
-The output manifest carries the matching `org.paca.pacafile`, `org.paca.base`,
-`org.paca.builder`, `org.paca.builder-version` and `org.paca.context`
-annotations, plus `org.paca.policy` when a default policy is embedded.
-`org.paca.context` is omitted when no relative copy source or relative policy
-file is used. The digest covers only referenced inputs, so unrelated files in
-the context directory (such as `.git` or build outputs) do not affect it, and
-it excludes the Pacafile lock file so writing the lock cannot change the next
-build's digest.
+The same provenance is written to `<home>/vms/<name>/source.json` (PacaFile name
+and digest, base, builder, version, context digest, policy digest, and build
+time). `paca image inspect --json` reports it.
 
 ## Step cache
 
-`cache: true` is opt-in. Entries live under `<home>/cache/build/index`; Linux
-snapshot blobs live in the artifact store, while macOS and Windows snapshots
-live under `<home>/cache/build/snapshots`.
+`cache: true` is opt-in. Cache entries live under `<home>/cache/build/index`;
+snapshot data stays on the host under `<home>/cache/build/snapshots/`.
 
-On Linux a snapshot is a content-addressed Paca artifact containing chunked
-rootfs blobs. The first layer is full and later layers use GNU tar
-listed-incremental state with deletion records.
+On Linux a snapshot uses GNU tar listed-incremental layers under
+`<home>/cache/build/snapshots/rootfs/<id>/`. The first layer is full and later
+layers use GNU tar listed-incremental state with deletion records.
 
 On macOS a snapshot is a host-local directory containing an APFS clone of
 `disk.img` and `nvram.bin`. The cache entry stores a synthetic local snapshot
-ID, not a portable content digest. There is no full-disk chunking on the local
-hit path; exporting the clone as a Paca artifact for remote distribution is
-left for a later change. If `clonefile` is unavailable, the adapter falls back
-to an explicit file copy and logs it. The guest is shut down cleanly before
-cloning and booted again afterwards, so a cached step cannot preserve
+ID, not a portable content digest. If `clonefile` is unavailable, the adapter
+falls back to an explicit file copy and logs it. The guest is shut down cleanly
+before cloning and booted again afterwards, so a cached step cannot preserve
 in-memory guest processes.
 
 On Windows a snapshot for a Windows guest is a host-local directory containing
 `state.vmrs` (HCS `SaveType: ToFile` saved memory/device state), `disk.vhdx`
 (the differencing VHDX at save time) and `build-snapshot.json`. Snapshot IDs
-are synthetic local IDs; the record also stores the parent key, base digest,
+are synthetic local IDs; the record also stores the parent key, base identity,
 host/image fingerprint, CPU/memory profile and the ordered VHDX chain. A
 restore creates a fresh child VHDX parented to the saved snapshot disk and
 starts HCS with `RestoreState.SaveStateFilePath`. Windows cache snapshots
@@ -379,15 +341,13 @@ vTPM builds (`build.vtpm: true` or a vTPM-default base image) disable step
 caching and log `paca: step caching is disabled for vTPM builds`. Corrupt,
 missing or mismatched snapshot records/files/ancestors are treated as cache
 misses; `paca gc` cleans dead staging, stale index entries and unreferenced
-snapshots. For Linux guests on Windows a snapshot is a normalized streamed
-rootfs layer artifact (`org.paca.cache.kind: rootfs-full`) stored in the local
-artifact store, with the same cache index under `<home>/cache/build/index`;
-restores materialize the layer into a hidden local image for the next HCS
-Linux run, and missing or corrupt manifests are treated as cache misses.
+snapshots. For Linux guests on Windows a snapshot is a normalized rootfs archive
+under `<home>/cache/build/snapshots/rootfs-windows/<id>/`; restores copy it into
+a temporary local image for the next HCS Linux run.
 
 The key covers:
 
-- the parent state (base image digest or a previous snapshot ID);
+- the parent state (base image identity or a previous snapshot ID);
 - the normalized step, platform and builder version;
 - the copied context tree digest;
 - keyed secret fingerprints (per-host HMAC over the resolved value) and
@@ -406,18 +366,13 @@ On a hit Paca restores the snapshot and skips the step. On a miss it runs the
 step, snapshots, stores the entry, and continues. `--no-cache` executes every
 step and writes no entries.
 
-macOS and Windows keep one hidden materialized copy of each base artifact under
-`<home>/vms/.paca-base-<digest>`, then clone it for each run. This avoids
-materializing another full disk for every build and keeps cache restores from
-pinning an extra base copy.
-
-Image output digests are not bit-reproducible across builds. A macOS output
-config carries the run's MAC address and the disk/NVRAM contain normal boot
-state, so two otherwise identical builds are content-equivalent but have
-different manifest digests. The Pacafile lock records the exact base and output
-digests used for one build.
+Image output identities are not bit-reproducible across builds when a disk or
+guest boot state changes: macOS configs carry the run's MAC address and disk
+state, and Windows snapshots include boot state. The Pacafile lock records the
+identity and inputs used for one build on that host.
 
 ## Related guides
 
-[Find or import a base image](images.md), [build with a Pacafile](build-image.md),
-or [share the result](share-images.md).
+[Find and build images](images.md), [build with a Pacafile](build-image.md),
+[build base images](build-base-images.md), or see
+[host-local storage](share-images.md).

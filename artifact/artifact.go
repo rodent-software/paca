@@ -1,18 +1,14 @@
-// Package artifact defines Paca's image artifact format and the storage
-// interface used by local and remote backends.
+// Package artifact defines the host-local Paca image metadata and digests.
 //
-// Paca images are not OCI images. A manifest names a Paca config blob and a set
-// of content-addressed blobs that make up a Linux rootfs, a macOS disk, or a
-// Windows VHDX. The format is deliberately independent of any container
-// runtime.
+// Paca does not keep a content-addressed image store or a remote registry.
+// Images are built from Pacafiles into local image directories; this package
+// holds the small shared shapes those directories use (guest configuration,
+// platform and SHA-256 digests).
 package artifact
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -58,85 +54,6 @@ func (d Digest) String() string { return string(d) }
 // Hex returns the hex part without the algorithm prefix.
 func (d Digest) Hex() string { return strings.TrimPrefix(string(d), "sha256:") }
 
-// MismatchError reports that content did not hash to its declared digest.
-type MismatchError struct {
-	Expected Digest
-	Actual   Digest
-}
-
-func (e MismatchError) Error() string {
-	return fmt.Sprintf("digest mismatch: expected %s, got %s", e.Expected, e.Actual)
-}
-
-// MediaType identifies the role and encoding of a Paca blob.
-type MediaType string
-
-const (
-	MediaTypeManifest               MediaType = "application/vnd.paca.image.v1+json"
-	MediaTypeConfig                 MediaType = "application/vnd.paca.config.v1+json"
-	MediaTypeRootfsLayer            MediaType = "application/vnd.paca.rootfs.layer.v1.tar+gzip"
-	MediaTypeRootfsChunk            MediaType = "application/vnd.paca.rootfs.chunk.v1+gzip"
-	MediaTypeRootfsIncremental      MediaType = "application/vnd.paca.rootfs.incremental.v1.tar+gzip"
-	MediaTypeRootfsIncrementalChunk MediaType = "application/vnd.paca.rootfs.incremental.chunk.v1+gzip"
-	MediaTypeCacheSnar              MediaType = "application/vnd.paca.cache.snar"
-	MediaTypeDiskChunk              MediaType = "application/vnd.paca.disk.chunk.v1"
-	MediaTypeDiskChunkGzip          MediaType = "application/vnd.paca.disk.chunk.v1+gzip"
-	MediaTypeNVRAM                  MediaType = "application/vnd.paca.nvram.v1"
-	MediaTypeAgent                  MediaType = "application/vnd.paca.agent.v1+json"
-	MediaTypePolicy                 MediaType = "application/vnd.paca.policy.v1+yaml"
-	MediaTypeVHDXChunk              MediaType = "application/vnd.paca.vhdx.chunk.v1"
-	MediaTypeVHDXChunkGzip          MediaType = "application/vnd.paca.vhdx.chunk.v1+gzip"
-)
-
-const (
-	AnnotationRole               = "org.paca.role"
-	AnnotationDisk               = "org.paca.disk"
-	AnnotationOffset             = "org.paca.offset"
-	AnnotationLayer              = "org.paca.layer"
-	AnnotationChunking           = "org.paca.chunking"
-	AnnotationDiskSize           = "org.paca.disk-size"
-	AnnotationUncompressedSize   = "org.paca.uncompressed-size"
-	AnnotationUncompressedDigest = "org.paca.uncompressed-digest"
-	AnnotationSnapshotKind       = "org.paca.snapshot.kind"
-	AnnotationSnapshotParent     = "org.paca.snapshot.parent"
-	AnnotationSnapshotSnar       = "org.paca.snapshot.snar"
-	AnnotationPacafile           = "org.paca.pacafile"
-	AnnotationBuilder            = "org.paca.builder"
-	AnnotationBuilderVersion     = "org.paca.builder-version"
-	AnnotationBase               = "org.paca.base"
-	AnnotationContext            = "org.paca.context"
-	AnnotationPolicy             = "org.paca.policy"
-)
-
-const (
-	RoleRootfs = "rootfs"
-	RoleDisk   = "disk"
-	RoleNVRAM  = "nvram"
-	RoleVHDX   = "vhdx"
-)
-
-// Descriptor names one content-addressed blob.
-type Descriptor struct {
-	MediaType   MediaType         `json:"mediaType"`
-	Digest      Digest            `json:"digest"`
-	Size        int64             `json:"size"`
-	Annotations map[string]string `json:"annotations,omitempty"`
-}
-
-// Manifest is the Paca image manifest.
-type Manifest struct {
-	SchemaVersion int               `json:"schemaVersion"`
-	MediaType     MediaType         `json:"mediaType"`
-	Config        Descriptor        `json:"config"`
-	Blobs         []Descriptor      `json:"blobs,omitempty"`
-	Annotations   map[string]string `json:"annotations,omitempty"`
-
-	// Raw is the exact manifest JSON when the manifest came from a store.
-	Raw []byte `json:"-"`
-	// Digest is the digest of Raw.
-	Digest Digest `json:"-"`
-}
-
 // Platform identifies the guest operating system and architecture.
 type Platform struct {
 	OS   string `json:"os"`
@@ -145,9 +62,7 @@ type Platform struct {
 
 func (p Platform) String() string { return p.OS + "/" + p.Arch }
 
-// Process is the default process configuration for a Linux image. It is a Paca
-// field, not an OCI config, but it intentionally covers the same small set of
-// process defaults a caller needs.
+// Process is the default process configuration for a guest.
 type Process struct {
 	Env        []string `json:"env,omitempty"`
 	Entrypoint []string `json:"entrypoint,omitempty"`
@@ -156,8 +71,7 @@ type Process struct {
 	WorkingDir string   `json:"workingDir,omitempty"`
 }
 
-// Config is the Paca VM configuration stored as the manifest config blob and as
-// the local image's config.json.
+// Config is the Paca VM configuration stored as the local image's config.json.
 type Config struct {
 	Version       int      `json:"version"`
 	OS            string   `json:"os"`
@@ -201,133 +115,21 @@ func (c Config) EffectiveDiskFormat() string {
 	}
 }
 
-// Validate checks the manifest structure. It does not require every blob to
-// exist; stores validate content when they resolve it.
-func (m Manifest) Validate() error {
-	if m.SchemaVersion != 1 {
-		return fmt.Errorf("unsupported Paca manifest schema %d", m.SchemaVersion)
+// ValidateName checks a local image name: lowercase letters, digits, '.', '_'
+// and '-', starting with a letter or digit. It never contains a slash, scheme,
+// tag or digest because local images are directories under <home>/vms.
+func ValidateName(name string) error {
+	if name == "" {
+		return fmt.Errorf("image name is required")
 	}
-	if m.MediaType != MediaTypeManifest {
-		return fmt.Errorf("unsupported Paca manifest media type %q", m.MediaType)
+	if len(name) > 128 {
+		return fmt.Errorf("image name %q is longer than 128 bytes", name)
 	}
-	if err := validateDescriptor(m.Config); err != nil {
-		return fmt.Errorf("config: %w", err)
-	}
-	for index, descriptor := range m.Blobs {
-		if err := validateDescriptor(descriptor); err != nil {
-			return fmt.Errorf("blob %d: %w", index, err)
+	for index, r := range name {
+		valid := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-'
+		if !valid || index == 0 && !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return fmt.Errorf("image name %q must use letters, digits, '.', '_' or '-' and start with a letter or digit", name)
 		}
 	}
 	return nil
-}
-
-func validateDescriptor(d Descriptor) error {
-	if d.MediaType == "" {
-		return errors.New("missing media type")
-	}
-	if _, err := ParseDigest(string(d.Digest)); err != nil {
-		return err
-	}
-	if d.Size < 0 {
-		return errors.New("negative size")
-	}
-	return nil
-}
-
-// ParseManifest decodes and validates a manifest, retaining its exact bytes.
-func ParseManifest(data []byte) (Manifest, error) {
-	var manifest Manifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return Manifest{}, fmt.Errorf("decode Paca manifest: %w", err)
-	}
-	if err := manifest.Validate(); err != nil {
-		return Manifest{}, err
-	}
-	manifest.Raw = append([]byte(nil), data...)
-	manifest.Digest = FromBytes(data)
-	return manifest, nil
-}
-
-// MarshalManifest returns the canonical bytes for a manifest.
-func MarshalManifest(manifest Manifest) ([]byte, error) {
-	if len(manifest.Raw) > 0 {
-		return append([]byte(nil), manifest.Raw...), nil
-	}
-	if manifest.SchemaVersion == 0 {
-		manifest.SchemaVersion = 1
-	}
-	if manifest.MediaType == "" {
-		manifest.MediaType = MediaTypeManifest
-	}
-	if err := manifest.Validate(); err != nil {
-		return nil, err
-	}
-	data, err := json.Marshal(manifest)
-	if err != nil {
-		return nil, err
-	}
-	manifest.Raw = data
-	manifest.Digest = FromBytes(data)
-	return data, nil
-}
-
-// BlobInfo describes a stored blob.
-type BlobInfo struct {
-	Digest Digest
-	Size   int64
-}
-
-// BlobStore is the content-addressed blob portion of an artifact store.
-type BlobStore interface {
-	Stat(ctx context.Context, digest Digest) (BlobInfo, error)
-	Open(ctx context.Context, digest Digest, offset, length int64) (io.ReadCloser, error)
-	Put(ctx context.Context, digest Digest, size int64, r io.Reader) (created bool, err error)
-}
-
-// ManifestStore resolves references and stores manifests.
-type ManifestStore interface {
-	Resolve(ctx context.Context, ref Reference) (Manifest, error)
-	GetManifest(ctx context.Context, digest Digest) (Manifest, error)
-	PutManifest(ctx context.Context, ref Reference, manifest Manifest) (Digest, error)
-}
-
-// Store is the complete artifact store surface.
-type Store interface {
-	BlobStore
-	ManifestStore
-}
-
-// Tagger is an optional capability for mutable tags.
-type Tagger interface {
-	Tag(ctx context.Context, name, tag string, digest Digest) error
-}
-
-// Lister is an optional capability for listing tags.
-type Lister interface {
-	Tags(ctx context.Context, name string) ([]string, error)
-}
-
-// Deleter is an optional capability for removing a manifest reference.
-type Deleter interface {
-	DeleteManifest(ctx context.Context, ref Reference) error
-}
-
-// ReadAll reads a complete blob from a store.
-func ReadAll(ctx context.Context, store BlobStore, digest Digest, size int64) ([]byte, error) {
-	reader, err := store.Open(ctx, digest, 0, size)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
-	if actual := FromBytes(data); actual != digest {
-		return nil, MismatchError{Expected: digest, Actual: actual}
-	}
-	if size >= 0 && int64(len(data)) != size {
-		return nil, fmt.Errorf("blob %s is %d bytes, expected %d", digest, len(data), size)
-	}
-	return data, nil
 }

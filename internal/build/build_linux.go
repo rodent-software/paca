@@ -25,7 +25,7 @@ import (
 // Execute builds a Linux Paca image from a Pacafile. It uses a writable
 // rootfs run, executes the steps through the agent, and saves the resulting
 // directory as a new Paca artifact.
-func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
+func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled bool, options Options) error {
 	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
 		return err
 	}
@@ -47,10 +47,6 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		cacheEnabled = false
 	}
 	buildStart := time.Now()
-	store, err := artifact.NewLocalStore(home.Store(homeDir))
-	if err != nil {
-		return err
-	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
@@ -66,24 +62,21 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		baseName, baseDir, baseDigest = base.Name, base.Dir, base.Digest
 		defer base.Cleanup()
 	} else {
-		from, err := artifact.ParseReference(plan.File.From)
+		name, baseImage, digest, err := loadLocalBase(plan, homeDir)
 		if err != nil {
 			return err
 		}
-		baseManifest, err := store.Resolve(ctx, from)
-		if err != nil {
-			return fmt.Errorf("resolve base %s: %w", from, err)
-		}
-		baseName = "build-work-" + suffix
-		baseDir = home.ImageDir(homeDir, baseName)
-		if _, err := image.Materialize(ctx, baseManifest, baseName, baseDir, true, store, func(message string) {
-			fmt.Fprintln(log, message)
-		}); err != nil {
-			return err
-		}
-		baseDigest = baseManifest.Digest
-		defer os.RemoveAll(baseDir)
+		baseName, baseDir, baseDigest = name, baseImage.Dir, digest
 	}
+	currentImage := baseName
+	currentDir := baseDir
+	tempImages := []string{}
+	cleanupTemp := func() {
+		for _, name := range tempImages {
+			_ = os.RemoveAll(home.ImageDir(homeDir, name))
+		}
+	}
+	defer cleanupTemp()
 
 	secretTargets := map[string]string{}
 	for _, secret := range plan.File.Build.Secrets {
@@ -107,8 +100,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 
 	snapshotter := cache.IncrementalRootfsSnapshotter{
-		Store: store,
-		Ref:   artifact.Reference{Scheme: "paca", Name: "cache/rootfs"},
+		Root: filepath.Join(homeDir, "cache", "build", "snapshots", "rootfs"),
 	}
 	var index cache.Store
 	if cacheEnabled {
@@ -152,7 +144,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		if err != nil {
 			return fmt.Errorf("resources.memory: %w", err)
 		}
-		if _, err := runtime.Create(homeDir, baseName, runtime.CreateOptions{
+		if _, err := runtime.Create(homeDir, currentImage, runtime.CreateOptions{
 			Name:          "build-" + suffix,
 			Network:       plan.File.Build.Network,
 			NoImagePolicy: true,
@@ -191,7 +183,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}()
 
 	snapshotCurrent := func() (artifact.Digest, error) {
-		dir := baseDir
+		dir := currentDir
 		if runName != "" {
 			if err := execInBuild(homeDir, runName, []string{"/bin/sync"}, 30*time.Second, log); err != nil {
 				return "", err
@@ -235,9 +227,14 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 				if err := discardRun(); err != nil {
 					return err
 				}
-				if err := snapshotter.Restore(ctx, entry.Snapshot, baseDir); err != nil {
+				restoredName := fmt.Sprintf("build-work-%s-%d", suffix, len(tempImages))
+				restoredDir := home.ImageDir(homeDir, restoredName)
+				if err := snapshotter.Restore(ctx, entry.Snapshot, restoredDir); err != nil {
+					_ = os.RemoveAll(restoredDir)
 					return fmt.Errorf("%s cache restore: %w", stepPrefix(index, total), err)
 				}
+				tempImages = append(tempImages, restoredName)
+				currentImage, currentDir = restoredName, restoredDir
 				parent = entry.Snapshot
 				dirty = false
 				cacheHits++
@@ -284,7 +281,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		logStepDone(log, index, total, time.Since(stepStart))
 	}
 
-	builtDir := baseDir
+	builtDir := currentDir
 	if runName != "" {
 		if plan.File.IsScratch() {
 			committedName := "build-committed-" + suffix
@@ -308,6 +305,8 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			}
 			activeRun.Store("")
 			builtDir = home.RunDir(homeDir, runName)
+			runName = ""
+			defer os.RemoveAll(builtDir)
 		}
 	}
 	built, err := image.Load(builtDir)
@@ -318,33 +317,9 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return err
 	}
-	out, err := artifact.ParseReference(plan.Target)
+	targetName, digest, err := publishBuild(plan, homeDir, built, policyData, baseDigest, contextDigest, log)
 	if err != nil {
 		return err
-	}
-	saveOptions := image.SaveOptions{
-		Log:         func(message string) { fmt.Fprintln(log, message) },
-		Annotations: buildAnnotations(plan, baseDigest, contextDigest),
-		Agent:       outputAgent(built),
-		Policy:      policyData,
-	}
-	digest, err := image.SaveWithOptions(ctx, built, out, store, saveOptions)
-	if err != nil {
-		return err
-	}
-	localName, err := materializeBuildTarget(ctx, homeDir, store, out, digest, log)
-	if err != nil {
-		return err
-	}
-	if push {
-		pushed, err := options.push(ctx, built, out, saveOptions)
-		if err != nil {
-			return err
-		}
-		if pushed != digest {
-			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
-		}
-		fmt.Fprintf(options.outputWriter(), "pushed %s (%s)\n", out.String(), pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
@@ -361,7 +336,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 	logBuildSummary(log, totalSteps, cacheHits, executed, time.Since(buildStart))
 	succeeded = true
-	reportBuildResult(options.outputWriter(), out, digest, localName)
+	reportBuildResult(options.outputWriter(), targetName, digest)
 	return nil
 }
 

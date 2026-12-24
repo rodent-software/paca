@@ -26,7 +26,7 @@ Declare the names in the job, not their values:
 ```yaml
 jobs:
   sign:
-    image: tahoe-xcode
+    image-file: macos-base
     guest: macos-arm64
     network: none
     secrets: [MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD]

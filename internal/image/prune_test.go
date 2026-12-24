@@ -113,7 +113,7 @@ func writeSourceImage(t *testing.T, home, name string, materialized bool, modTim
 	write(t, filepath.Join(dir, "config.json"), `{"os":"darwin","arch":"arm64","cpuCount":2,"memorySize":4294967296,"macAddress":"02:00:00:00:00:01"}`)
 	write(t, filepath.Join(dir, "disk.img"), "disk")
 	if materialized {
-		write(t, filepath.Join(dir, "source.json"), `{"name":"`+name+`","reference":"paca://example/`+name+`:latest","digest":"sha256:abc","assembledAt":"`+modTime.UTC().Format(time.RFC3339)+`"}`)
+		write(t, filepath.Join(dir, "source.json"), `{"name":"`+name+`","reference":"`+name+`","definition":"`+name+`","digest":"sha256:abc","assembledAt":"`+modTime.UTC().Format(time.RFC3339)+`","builtAt":"`+modTime.UTC().Format(time.RFC3339)+`"}`)
 	}
 	if err := os.Chtimes(dir, modTime, modTime); err != nil {
 		t.Fatal(err)

@@ -21,7 +21,6 @@ func imageBootstrapCommand(args []string) {
 		flagHome   string
 		tag        string
 		list       bool
-		push       bool
 		noCache    bool
 		keep       bool
 		check      bool
@@ -55,8 +54,6 @@ func imageBootstrapCommand(args []string) {
 			tag = args[i]
 		case strings.HasPrefix(args[i], "--tag="):
 			tag = strings.TrimPrefix(args[i], "--tag=")
-		case args[i] == "--push":
-			push = true
 		case args[i] == "--no-cache":
 			noCache = true
 		case args[i] == "--keep":
@@ -69,7 +66,7 @@ func imageBootstrapCommand(args []string) {
 			fail(fmt.Errorf("unknown option %q", args[i]))
 		default:
 			if name != "" {
-				fail(errors.New("usage: paca image bootstrap <catalog-name> [--source <local-media>] [--push] [-t <reference>] [--home <path>]"))
+				fail(errors.New("usage: paca image bootstrap <catalog-name> [--source <local-media>] [-t <name>] [--home <path>]"))
 			}
 			name = args[i]
 		}
@@ -79,7 +76,7 @@ func imageBootstrapCommand(args []string) {
 		return
 	}
 	if name == "" {
-		fail(errors.New("usage: paca image bootstrap <catalog-name> [--source <local-media>] [--push] [-t <reference>] [--home <path>]\n       paca image bootstrap --list"))
+		fail(errors.New("usage: paca image bootstrap <catalog-name> [--source <local-media>] [-t <name>] [--home <path>]\n       paca image bootstrap --list"))
 	}
 	entry, err := resolveCatalogEntry(name)
 	if err != nil {
@@ -133,9 +130,6 @@ func imageBootstrapCommand(args []string) {
 	}
 	if tag != "" {
 		buildArgs = append(buildArgs, "-t", tag)
-	}
-	if push {
-		buildArgs = append(buildArgs, "--push")
 	}
 	if noCache {
 		buildArgs = append(buildArgs, "--no-cache")

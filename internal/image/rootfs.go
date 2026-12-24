@@ -182,3 +182,47 @@ func rootfsImportError(kind string, err error) error {
 	}
 	return fmt.Errorf("import rootfs %s: %w", kind, err)
 }
+
+func replaceIfNotDir(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return nil
+	}
+	return root.Remove(name)
+}
+
+func secureName(name string) (string, error) {
+	clean := path.Clean(strings.TrimPrefix(name, "./"))
+	if clean == "." {
+		return ".", nil
+	}
+	if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("tar entry %q escapes the rootfs", name)
+	}
+	return clean, nil
+}
+
+func rootSymlink(name, target string) (string, error) {
+	if !strings.HasPrefix(target, "/") {
+		resolved := path.Clean(path.Join(path.Dir(name), target))
+		if resolved == ".." || strings.HasPrefix(resolved, "../") {
+			return "", fmt.Errorf("symlink %q -> %q escapes the rootfs", name, target)
+		}
+		return target, nil
+	}
+	target = strings.TrimPrefix(path.Clean(target), "/")
+	if target == "." {
+		target = ""
+	}
+	relative, err := filepath.Rel(filepath.FromSlash(path.Dir(name)), filepath.FromSlash(target))
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(relative), nil
+}

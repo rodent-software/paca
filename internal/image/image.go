@@ -1,7 +1,9 @@
-// Package image reads Paca's prepared VM image directories.
+// Package image reads and writes Paca's host-local image directories.
 package image
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,31 +35,35 @@ type AgentMarker struct {
 	GuestOS         string `json:"guestOS"`
 }
 
-// Source is the provenance written when an image is materialized.
+// Source is the provenance written to source.json. A built image records the
+// PacaFile and base it came from, so the image is always reproducible on a
+// capable host instead of fetched from a store.
 type Source struct {
 	Name             string `json:"name"`
-	Reference        string `json:"reference"`
-	Digest           string `json:"digest"`
-	Directory        string `json:"directory"`
+	Reference        string `json:"reference,omitempty"`
+	Digest           string `json:"digest,omitempty"`
+	Directory        string `json:"directory,omitempty"`
 	AssembledAt      string `json:"assembledAt"`
-	UncompressedDisk uint64 `json:"uncompressedDiskBytes"`
-	ChunkCount       int    `json:"chunkCount"`
-	NVRAMBytes       int    `json:"nvramBytes"`
+	UncompressedDisk uint64 `json:"uncompressedDiskBytes,omitempty"`
+	NVRAMBytes       int    `json:"nvramBytes,omitempty"`
+	Definition       string `json:"definition,omitempty"`
+	DefinitionDigest string `json:"definitionDigest,omitempty"`
+	Base             string `json:"base,omitempty"`
+	Builder          string `json:"builder,omitempty"`
+	BuilderVersion   string `json:"builderVersion,omitempty"`
+	Context          string `json:"context,omitempty"`
+	PolicyDigest     string `json:"policyDigest,omitempty"`
+	BuiltAt          string `json:"builtAt,omitempty"`
 }
 
-// Image is one local image directory.
+// Image is one local image directory under <home>/vms/<name>.
 type Image struct {
-	Name          string
-	Dir           string
-	Config        Config
-	Agent         *AgentMarker
-	Policy        []byte
-	Source        *Source
-	Manifest      *artifact.Manifest
-	ManifestBytes []byte
-	// LegacyManifest reports an old OCI or Docker manifest.json that was
-	// ignored. The local prepared image itself is still usable.
-	LegacyManifest bool
+	Name   string
+	Dir    string
+	Config Config
+	Agent  *AgentMarker
+	Policy []byte
+	Source *Source
 }
 
 // Prepared reports whether the image has an agent marker.
@@ -98,9 +104,7 @@ func (i Image) DiskPath() string {
 	return filepath.Join(i.Dir, name)
 }
 
-// Load reads an image directory. A missing manifest or agent is not an error;
-// callers use Prepared and Source to distinguish local prepared images from
-// freshly materialized ones.
+// Load reads an image directory.
 func Load(dir string) (Image, error) {
 	absolute, err := filepath.Abs(dir)
 	if err != nil {
@@ -137,23 +141,6 @@ func Load(dir string) (Image, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Image{}, err
 	}
-	if data, err := os.ReadFile(filepath.Join(absolute, "manifest.json")); err == nil {
-		manifest, parseErr := artifact.ParseManifest(data)
-		if parseErr != nil {
-			if !isLegacyManifest(data) {
-				return Image{}, fmt.Errorf("%s: manifest.json: %w", absolute, parseErr)
-			}
-			// Local images from before the Paca manifest migration carry an
-			// OCI/Docker manifest. Keep loading their config/disk/NVRAM and let
-			// image save or import write a Paca artifact.
-			image.LegacyManifest = true
-		} else {
-			image.Manifest = &manifest
-			image.ManifestBytes = data
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Image{}, err
-	}
 	return image, nil
 }
 
@@ -183,31 +170,83 @@ func List(home string) ([]Image, error) {
 	return images, nil
 }
 
+// Identity returns a stable digest of the image's configuration and
+// provenance. It identifies a local image in Pacafile.lock and cache keys
+// without hashing a multi-gigabyte disk on every build.
+func (i Image) Identity() artifact.Digest {
+	var source Source
+	if i.Source != nil {
+		source = *i.Source
+	}
+	return identityDigest(i.Config, i.Agent, i.Policy, source)
+}
+
+func identityDigest(config Config, agent *AgentMarker, policy []byte, source Source) artifact.Digest {
+	var marker *AgentMarker
+	if agent != nil {
+		copyMarker := *agent
+		copyMarker.InstalledAt = ""
+		marker = &copyMarker
+	}
+	// Keep the digest independent of local timestamps and directories while
+	// still covering every reproducible input: recipe, base, builder, config,
+	// agent marker and policy.
+	basis := struct {
+		Config           Config        `json:"config"`
+		Agent            *AgentMarker  `json:"agent,omitempty"`
+		Policy           string        `json:"policy,omitempty"`
+		Definition       string        `json:"definition,omitempty"`
+		DefinitionDigest string        `json:"definitionDigest,omitempty"`
+		Base             string        `json:"base,omitempty"`
+		Builder          string        `json:"builder,omitempty"`
+		BuilderVersion   string        `json:"builderVersion,omitempty"`
+		Context          string        `json:"context,omitempty"`
+		PolicyDigest     string        `json:"policyDigest,omitempty"`
+	}{
+		Config:           config,
+		Agent:            marker,
+		Policy:           string(policy),
+		Definition:       source.Definition,
+		DefinitionDigest: source.DefinitionDigest,
+		Base:             source.Base,
+		Builder:          source.Builder,
+		BuilderVersion:   source.BuilderVersion,
+		Context:          source.Context,
+		PolicyDigest:     source.PolicyDigest,
+	}
+	data, err := json.Marshal(basis)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return artifact.Digest("sha256:" + hex.EncodeToString(sum[:]))
+}
+
 // Summary is the JSON shape `paca image inspect --json` exposes.
 type Summary struct {
-	Name           string             `json:"name"`
-	Reference      string             `json:"reference,omitempty"`
-	Digest         string             `json:"digest,omitempty"`
-	OS             string             `json:"os"`
-	Arch           string             `json:"arch"`
-	Driver         string             `json:"driver"`
-	DiskFormat     string             `json:"diskFormat"`
-	VTPM           bool               `json:"vtpm,omitempty"`
-	DiskBytes      int64              `json:"diskBytes"`
-	NVRAMBytes     int64              `json:"nvramBytes,omitempty"`
-	Prepared       bool               `json:"prepared"`
-	LegacyManifest bool               `json:"legacyManifest,omitempty"`
-	AgentPort      uint32             `json:"agentPort,omitempty"`
-	AgentProtocol  int                `json:"agentProtocol,omitempty"`
-	InstalledAt    string             `json:"installedAt,omitempty"`
-	AssembledAt    string             `json:"assembledAt,omitempty"`
-	Chunks         int                `json:"chunks,omitempty"`
-	PolicyDigest   string             `json:"policyDigest,omitempty"`
-	Manifest       *artifact.Manifest `json:"manifest,omitempty"`
+	Name         string     `json:"name"`
+	Reference    string     `json:"reference,omitempty"`
+	Digest       string     `json:"digest,omitempty"`
+	OS           string     `json:"os"`
+	Arch         string     `json:"arch"`
+	Driver       string     `json:"driver"`
+	DiskFormat   string     `json:"diskFormat"`
+	VTPM         bool       `json:"vtpm,omitempty"`
+	DiskBytes    int64      `json:"diskBytes"`
+	NVRAMBytes   int64      `json:"nvramBytes,omitempty"`
+	Prepared     bool       `json:"prepared"`
+	AgentPort    uint32     `json:"agentPort,omitempty"`
+	AgentProtocol int       `json:"agentProtocol,omitempty"`
+	InstalledAt  string     `json:"installedAt,omitempty"`
+	AssembledAt  string     `json:"assembledAt,omitempty"`
+	PolicyDigest string     `json:"policyDigest,omitempty"`
+	Definition   string     `json:"definition,omitempty"`
+	Base         string     `json:"base,omitempty"`
+	BuiltAt      string     `json:"builtAt,omitempty"`
 }
 
 // Driver returns the hypervisor driver name for this guest OS. The driver is a
-// property of the guest artifact (Windows VHDX is Hyper-V), not of the host
+// property of the guest image (Windows VHDX is Hyper-V), not of the host
 // inspecting it.
 func Driver(c Config) string {
 	switch c.OS {
@@ -232,16 +271,14 @@ func Driver(c Config) string {
 
 func (i Image) Summary() Summary {
 	summary := Summary{
-		Name:           i.Name,
-		OS:             i.Config.OS,
-		Arch:           i.Config.Arch,
-		Driver:         Driver(i.Config),
-		DiskFormat:     i.Config.EffectiveDiskFormat(),
-		VTPM:           i.Config.VTPM,
-		Prepared:       i.Prepared(),
-		PolicyDigest:   i.PolicyDigest(),
-		Manifest:       i.Manifest,
-		LegacyManifest: i.LegacyManifest,
+		Name:         i.Name,
+		OS:           i.Config.OS,
+		Arch:         i.Config.Arch,
+		Driver:       Driver(i.Config),
+		DiskFormat:   i.Config.EffectiveDiskFormat(),
+		VTPM:         i.Config.VTPM,
+		Prepared:     i.Prepared(),
+		PolicyDigest: i.PolicyDigest(),
 	}
 	if i.IsRootfs() {
 		if layers, err := i.RootfsLayers(); err == nil && len(layers) > 0 {
@@ -268,28 +305,14 @@ func (i Image) Summary() Summary {
 		summary.Reference = i.Source.Reference
 		summary.Digest = i.Source.Digest
 		summary.AssembledAt = i.Source.AssembledAt
-		summary.Chunks = i.Source.ChunkCount
+		summary.Definition = i.Source.Definition
+		summary.Base = i.Source.Base
+		summary.BuiltAt = i.Source.BuiltAt
+	}
+	if summary.Digest == "" {
+		summary.Digest = i.Identity().String()
 	}
 	return summary
-}
-
-func isLegacyManifest(data []byte) bool {
-	var probe struct {
-		MediaType     string `json:"mediaType"`
-		SchemaVersion int    `json:"schemaVersion"`
-	}
-	if err := json.Unmarshal(data, &probe); err != nil {
-		return false
-	}
-	switch {
-	case probe.MediaType == "application/vnd.oci.image.manifest.v1+json",
-		probe.MediaType == "application/vnd.docker.distribution.manifest.v2+json":
-		return true
-	case probe.SchemaVersion == 2 && probe.MediaType != string(artifact.MediaTypeManifest):
-		return true
-	default:
-		return false
-	}
 }
 
 func treeSize(root string) int64 {
@@ -308,7 +331,7 @@ func treeSize(root string) int64 {
 	return total
 }
 
-// Age returns the disk modification time, used by image pruning.
+// Age returns the image modification time, used by image pruning.
 func (i Image) Age() (time.Time, error) {
 	if i.IsRootfs() {
 		if layers, err := i.RootfsLayers(); err == nil && len(layers) > 0 {

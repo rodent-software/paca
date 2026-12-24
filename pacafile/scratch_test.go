@@ -40,11 +40,11 @@ func TestScratchBootstrapResolve(t *testing.T) {
 		if !file.IsScratch() {
 			t.Fatalf("%s IsScratch = false", tc.name)
 		}
-		plan, err := ResolveWithOptions(file, tc.hostOS, tc.hostArch, ResolveOptions{RequirePinned: true})
+		plan, err := ResolveWithOptions(file, tc.hostOS, tc.hostArch, ResolveOptions{})
 		if err != nil {
 			t.Fatalf("%s Resolve: %v", tc.name, err)
 		}
-		if plan.Backend != tc.backend || plan.FloatingBase {
+		if plan.Backend != tc.backend {
 			t.Fatalf("%s plan = %+v", tc.name, plan)
 		}
 		if !strings.HasPrefix(plan.ScratchDigest.String(), "sha256:") {
@@ -80,7 +80,7 @@ func TestScratchBootstrapValidation(t *testing.T) {
 		}
 	}
 	withBootstrap := base + "bootstrap:\n  linux:\n    rootfs: {url: https://example.test/a.tar.gz, sha256: " + testSHA + "}\n"
-	broken := strings.Replace(withBootstrap, "from: scratch", "from: paca://local/base:latest", 1)
+	broken := strings.Replace(withBootstrap, "from: scratch", "from: base", 1)
 	if _, err := Parse([]byte(broken)); err == nil || !strings.Contains(err.Error(), "only valid when from is scratch") {
 		t.Fatalf("normal from with bootstrap error = %v", err)
 	}

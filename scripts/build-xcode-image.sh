@@ -1,28 +1,21 @@
 #!/bin/sh
 # Build a Paca Xcode image from a prepared macOS base image.
 #
-# This runs on an Apple silicon Mac that already has Xcode installed. It copies
-# Xcode into a temporary guest, completes Xcode's first-launch setup, commits
-# the guest as a new prepared image, and optionally saves or pushes it to a
-# Paca artifact store.
+# This runs on an Apple silicon Mac that already has Xcode installed and a
+# local macOS base image built on that host. It copies Xcode into a temporary
+# guest, completes Xcode's first-launch setup, and commits the result as a local
+# image. Paca keeps no remote image store; the image stays on this host.
 #
 #   scripts/build-xcode-image.sh
-#   TARGET=paca://local/macos-xcode:26.6 scripts/build-xcode-image.sh
-#   TARGET=ssh://git@forge.example.com/paca/images.git/macos-xcode:26.6 \
-#     scripts/build-xcode-image.sh
+#   BASE=macos-base NAME=macos-xcode scripts/build-xcode-image.sh
 #
-# PACA, BASE, NAME, XCODE and TARGET override the defaults. TARGET is either a
-# direct Git+LFS locator, which needs no remote configuration, or a Paca
-# artifact reference. paca://local/... is saved to the local store, and a remote
-# paca:// reference is pushed using PACA_REMOTE/<home>/remotes.json. The
-# manifest digest printed by `paca image inspect` is what a workflow should pin.
+# PACA, BASE, NAME and XCODE override the defaults.
 set -eu
 
 PACA=${PACA:-.build/paca-go}
-BASE=${BASE:-tahoe-base}
+BASE=${BASE:-macos-base}
 NAME=${NAME:-tahoe-xcode}
 XCODE=${XCODE:-/Applications/Xcode.app}
-TARGET=${TARGET:-}
 
 if [ ! -x "$PACA" ]; then
   echo "paca: $PACA is not executable; run scripts/build-agents.sh" >&2
@@ -59,20 +52,5 @@ echo "xcode: $XCODE"
 trap - EXIT HUP INT TERM
 
 "$PACA" image inspect "$NAME"
-if [ -n "$TARGET" ]; then
-  case "$TARGET" in
-  paca://local/*)
-    "$PACA" image save "$NAME" --to "$TARGET"
-    echo
-    echo "saved to the local Paca store; pin the manifest digest printed above"
-    ;;
-  *)
-    "$PACA" image push "$NAME" --to "$TARGET"
-    echo
-    echo "pushed to the remote Paca store; pin the manifest digest printed above"
-    ;;
-  esac
-else
-  echo
-  echo "local image $NAME is ready; set TARGET to save or push it to a store"
-fi
+echo
+echo "local image $NAME is ready on this host"

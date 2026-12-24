@@ -101,43 +101,19 @@ layer, because a sparse 8 GiB file stored in an image layer is extracted as a
 full 8 GiB file. `--rootfs memory` works without it; `--rootfs disk`, which
 Pacafile builds use, needs it.
 
-Pull a rootfs image and run it:
+Build an image from its PacaFile and run it. The first Linux guest also needs
+the Linux guest assets installed; the container image sets up `PACA_HOME` and
+`PACA_BIN` for the CLI.
 
 ```sh
-docker run --rm \
-  --device /dev/kvm \
-  -v paca-home:/var/lib/paca \
-  -v "$HOME/.ssh:/root/.ssh:ro" \
-  ghcr.io/rodent-software/paca:v0.3.0 image pull \
-    ssh://git@rodent.software/paca.git/images/alpine:3.22.8-amd64 \
-    --name paca-quickstart
+docker run --rm   --device /dev/kvm   -v paca-home:/var/lib/paca   ghcr.io/rodent-software/paca:v0.4.0 image bootstrap alpine-3.22.8-amd64 -t paca-quickstart
 
-docker run --rm \
-  --device /dev/kvm \
-  -v paca-home:/var/lib/paca \
-  ghcr.io/rodent-software/paca:v0.3.0 run paca-quickstart -- /bin/busybox uname -s
+docker run --rm   --device /dev/kvm   -v paca-home:/var/lib/paca   ghcr.io/rodent-software/paca:v0.4.0 run paca-quickstart -- /bin/busybox uname -s
 ```
 
-To import a rootfs from the host instead:
-
-```sh
-docker run --rm \
-  --device /dev/kvm \
-  -v paca-home:/var/lib/paca \
-  -v "$PWD/rootfs:/rootfs:ro" \
-  ghcr.io/rodent-software/paca:v0.3.0 image import alpine --rootfs /rootfs
-```
-
-For a `paca://` reference, also give the container the remote:
-
-```sh
-docker run --rm \
-  --device /dev/kvm \
-  -v paca-home:/var/lib/paca \
-  -v "$HOME/.ssh:/root/.ssh:ro" \
-  -e PACA_REMOTE=ssh://git@forge.example.com:2222/paca.git \
-  ghcr.io/rodent-software/paca:v0.3.0 image pull paca://forge.example.com/paca/images/alpine:3.22.8-amd64
-```
+Every image is built from a PacaFile on the host running it; Paca has no
+remote image store and no push/pull commands. For a layered recipe, mount or
+copy the PacaFile into the container and pass `-f`.
 
 ## Run a Vole runner in the image
 
@@ -152,7 +128,6 @@ docker run --rm --init \
   -v vole-runner:/var/lib/vole-runner \
   -v "$HOME/.ssh:/root/.ssh:ro" \
   -v "$PWD/vole-linux-amd64:/usr/local/bin/vole:ro" \
-  -e PACA_REMOTE=ssh://git@forge.example.com:2222/paca.git \
   ghcr.io/rodent-software/paca:v0.3.0 vole runner \
     --remote ssh://git@forge.example.com:2222 \
     --dir /var/lib/vole-runner \

@@ -22,9 +22,8 @@ func TestLoadPreparedImage(t *testing.T) {
 		"name": "tahoe-base", "reference": "paca://example/tahoe:latest",
 		"digest": "sha256:abc", "directory": "/tmp/tahoe-base",
 		"assembledAt": "2026-12-05T03:26:50Z", "uncompressedDiskBytes": 1024,
-		"chunkCount": 2, "nvramBytes": 64
+		"nvramBytes": 64, "definition": "tahoe-base"
 	}`)
-	write(t, filepath.Join(dir, "manifest.json"), `{"schemaVersion":1,"mediaType":"application/vnd.paca.image.v1+json","config":{"mediaType":"application/vnd.paca.config.v1+json","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","size":1}}`)
 	write(t, filepath.Join(dir, "disk.img"), "disk")
 	write(t, filepath.Join(dir, "nvram.bin"), "nvram")
 
@@ -35,7 +34,7 @@ func TestLoadPreparedImage(t *testing.T) {
 	if !img.Prepared() || img.Agent.ProtocolVersion != 1 || img.Agent.Port != 8080 {
 		t.Fatalf("agent = %+v", img.Agent)
 	}
-	if img.Source.Reference != "paca://example/tahoe:latest" || img.Source.ChunkCount != 2 {
+	if img.Source.Reference != "paca://example/tahoe:latest" || img.Source.Definition != "tahoe-base" {
 		t.Fatalf("source = %+v", img.Source)
 	}
 	summary := img.Summary()
@@ -88,7 +87,7 @@ func write(t *testing.T, path, contents string) {
 	}
 }
 
-func TestLoadIgnoresLegacyManifest(t *testing.T) {
+func TestLoadIgnoresLegacyManifestFiles(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "config.json"), `{"os":"darwin","arch":"arm64","cpuCount":2,"memorySize":4294967296,"macAddress":"02:00:00:00:00:01","diskFormat":"raw"}`)
 	write(t, filepath.Join(dir, "manifest.json"), `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","size":1},"layers":[]}`)
@@ -97,19 +96,7 @@ func TestLoadIgnoresLegacyManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !img.LegacyManifest || img.Manifest != nil {
-		t.Fatalf("legacy image = %+v", img)
-	}
-	if !img.Summary().LegacyManifest {
-		t.Fatal("summary did not report the legacy manifest")
-	}
-}
-
-func TestLoadRejectsBrokenPacaManifest(t *testing.T) {
-	dir := t.TempDir()
-	write(t, filepath.Join(dir, "config.json"), `{"os":"darwin","arch":"arm64","cpuCount":2,"memorySize":4294967296,"macAddress":"02:00:00:00:00:01","diskFormat":"raw"}`)
-	write(t, filepath.Join(dir, "manifest.json"), `{"schemaVersion":1,"mediaType":"application/vnd.paca.image.v1+json","config":{"mediaType":"application/vnd.paca.config.v1+json","digest":"not-a-digest","size":1}}`)
-	if _, err := Load(dir); err == nil {
-		t.Fatal("broken Paca manifest was accepted")
+	if img.Config.OS != "darwin" || img.Summary().DiskBytes != 4 {
+		t.Fatalf("image = %+v", img)
 	}
 }

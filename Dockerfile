@@ -109,8 +109,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/paca-entrypoint \
  && mkdir -p /var/lib/paca
 
 # Guest assets live outside PACA_HOME so a volume mounted over PACA_HOME cannot
-# hide them. PACA_HOME holds images, runs, the image store and the scratch
-# template.
+# hide them. PACA_HOME holds host-local images, runs and the scratch template.
 ENV PACA_HOME=/var/lib/paca \
     PACA_BIN=/usr/local/bin/paca \
     PACA_LINUX_KERNEL=/usr/share/paca/linux/kernel \

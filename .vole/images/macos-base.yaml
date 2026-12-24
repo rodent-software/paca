@@ -1,0 +1,49 @@
+# The macOS base guest recipe used by .vole/workflows/macos-smoke.yaml.
+#
+# It is built from scratch on an Apple silicon runner running macOS 27 or newer
+# with a Paca binary that has the Virtualization.framework entitlement and the
+# built-in restore image catalog. Vole pins this file's bytes when the run is queued, and builds it locally
+# when its digest-named image is missing. The first job downloads and verifies the restore image, installs
+# macOS, installs the Command Line Tools needed by cgo and git, and commits the
+# image. Later jobs reuse it until the runner's image age prune removes it.
+#
+# This is a Pacafile; Vole validates its policy before the run is queued. Only
+# run steps are allowed here, so the image has no context to copy from.
+name: macos-base
+platform:
+  os: macos
+  arch: arm64
+from: scratch
+bootstrap:
+  macos:
+    restoreImage: macos-27.3.1-arm64
+    diskSize: 64GiB
+build:
+  # The build steps run as root so softwareupdate can install the Command Line
+  # Tools without interactive sudo. Vole runs job steps as admin, so this also
+  # grants admin passwordless sudo for the release workflow's Go install step.
+  user: root
+  network: nat
+  shell: /bin/sh -ec
+  steps:
+    - run: |
+        set -eu
+        # The VZ NAT network hands the guest an IPv6 ULA with no IPv6 route;
+        # softwareupdate prefers it and fails. IPv4 is all CI needs here.
+        /usr/sbin/networksetup -setv6off Ethernet
+        sleep 2
+        touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+        label="$(/usr/sbin/softwareupdate --list 2>&1 | /usr/bin/sed -n 's/^.*\* *//p' | /usr/bin/sed 's/^Label: //' | /usr/bin/grep '^Command Line Tools for Xcode' | /usr/bin/tail -n 1)"
+        test -n "$label"
+        /usr/sbin/softwareupdate --install "$label" --agree-to-license
+        rm -f /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+        /usr/bin/xcode-select -p
+        /usr/bin/xcrun --show-sdk-path
+        /usr/bin/clang --version
+        /usr/bin/git --version
+    - run: |
+        set -eu
+        install -d -m 0755 /etc/sudoers.d
+        printf '%s\n' 'admin ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/99-paca-admin
+        chmod 0440 /etc/sudoers.d/99-paca-admin
+        /usr/sbin/visudo -cf /etc/sudoers.d/99-paca-admin

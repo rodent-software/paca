@@ -51,33 +51,11 @@ licensing are the host operator's responsibility.
 
 <a id="base-image-path"></a>
 
-Start with a licensed Windows 11 x64 installation in a Generation 2
-Hyper-V VM with Secure Boot enabled.
-
-## Install the guest agent
-
-Copy `paca-agent.exe`, `install-agent.ps1`, and `uninstall-agent.ps1`
-from the Paca installation directory into the guest. In an elevated guest
-PowerShell, install the agent and check that the service exists.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install-agent.ps1
-Get-Service paca-agent
-```
-
-## Import the disk
-
-Shut down Windows cleanly and make the VHDX available on the host as
-`base.vhdx`. In a host PowerShell, import it and mark it as prepared.
-
-```powershell
-paca image import win-base --os windows --arch amd64 --disk base.vhdx
-paca image prepare win-base
-```
-
-The installer registers the agent as a service that starts with Windows.
-`paca image prepare` records the location of that agent. If you installed it
-outside `C:\Program Files\Paca`, pass its full guest path with `--agent`.
+Paca has no remote image store and no `image import`; the from-scratch PacaFile
+above installs Windows, the guest agent, and its service from the ISO. For a
+pre-existing VHDX with `paca-agent` already installed, place it in a local
+image directory and run `paca image prepare <name>` to record the agent path;
+the same local name can then be used as `from:` in another PacaFile.
 
 ## Host-enforced egress policy
 

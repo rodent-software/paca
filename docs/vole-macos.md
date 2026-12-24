@@ -4,13 +4,10 @@ Vole can run a job in a prepared macOS VM using Paca. The runner starts a
 guest for the job, runs each step inside it, collects artifacts, and removes
 the VM. Use an Apple silicon Mac for macOS guests.
 
-A macOS job can use a [prepared macOS image](macos-image.md) such as
-`tahoe-base` on the runner, or a repository `image-file` definition with
-`from: scratch` and a `bootstrap.macos` block. For the latter, Vole builds the
-guest on the first job if its digest-named image is missing, downloading and
-verifying the restore image through Paca; later jobs reuse it. If you keep a
-named image in a remote store, [pull it onto the runner](share-images.md)
-before using it in a job.
+Every macOS job names a repository `image-file` definition with `from: scratch`
+and a `bootstrap.macos` block. Vole keeps no image store: the runner builds the
+guest on the first job from the pinned PacaFile, downloading and verifying the
+restore image through Paca; later jobs reuse the local digest-named image.
 
 ## Install the runner
 
@@ -33,30 +30,18 @@ or `--jobs` to configure the runner, and `--check` afterwards to verify it.
 
 The LaunchAgent runs under the login account and logs to
 `~/Library/Logs/vole-runner/runner.log` and `runner.err`. Set `PACA_BIN` or
-`PACA_HOME` if your Paca binary or image store lives elsewhere. A `macos/arm64`
+`PACA_HOME` if your Paca binary or local image directory lives elsewhere. A `macos/arm64`
 job needs either a prepared local image or an `image-file` definition that can
 build from scratch; runners that build from scratch need macOS 27 or newer and
 a Paca binary with the Virtualization.framework entitlement.
 
 ## Prepare or build the macOS image
 
-For a job with a direct `image:`, Vole resolves the local name such as
-`tahoe-base` from Paca's local store before the job's steps run. If it is
-missing, the job fails during Set up runner. Import and prepare a macOS disk
-and NVRAM on the runner:
+Paca has no remote image store and Vole workflows no longer accept a direct
+`image:` field. Every job image is defined by a PacaFile under `.vole/images`
+and built on the runner host.
 
-```sh
-paca image import tahoe-base --os macos --arch arm64 --disk disk.img --nvram nvram.bin
-PACA_GUEST_PASSWORD=<admin-password> paca image prepare tahoe-base
-```
-
-The runner's periodic `paca image prune --images` preserves imported local bases,
-so `tahoe-base` is not reclaimed when it goes unused between releases. A pulled
-image (`paca image pull <reference> --name tahoe-base`) is an artifact cache and
-can be reclaimed by the runner's `--image-max-age`; re-pull or re-run the check
-before relying on it.
-
-For an `image-file:` job with `from: scratch`, no prebuilt image is needed. On
+For an `image-file:` job, no prebuilt image is needed. On
 the first job the runner runs `paca build` on the pinned definition: Paca
 downloads and verifies the restore image into `<PACA_HOME>/cache/bootstrap/`,
 installs macOS, runs the image's build steps, and commits the digest-named
@@ -76,17 +61,15 @@ the image to exist yet. On failure it prints the manual Darwin build fallback.
 
 ## Job contract
 
-Set the job's `guest` to `macos-arm64` and either its `image` to a prepared
-image name or its `image-file` to a repository definition. The first example
-uses the same guest settings as the repository's
-[macOS smoke workflow](https://rodent.software/paca/blob/main/.vole/workflows/macos-smoke.yaml);
-the second uses the release image definition that builds from scratch.
+Set the job's `guest` to `macos-arm64` and its `image-file` to a repository
+definition. The first example uses the macOS base recipe and the second the
+release image definition; both build from scratch on a capable runner.
 
 ```yaml
 jobs:
   macos:
     guest: macos-arm64
-    image: tahoe-base
+    image-file: macos-base
     timeout: 30m
     steps:
       - name: Check macOS
@@ -105,10 +88,8 @@ jobs:
 ```
 
 A successful run prints the guest's macOS version. The full smoke workflow
-also checks the workspace, cache, and artifact paths. For a build that
-requires Xcode, see the
-[Xcode workflow](https://rodent.software/paca/blob/main/.vole/workflows/macos-xcode.yaml)
-and [signing guide](signing.md).
+also checks the workspace, cache, and artifact paths. For a build that requires Xcode, see the [signing guide](signing.md) and
+`scripts/build-xcode-image.sh`; Xcode is host-supplied and tracked in issue #74.
 
 See [Snapshots](snapshots.md) for how to save and restore a prepared guest
 by name.
@@ -121,5 +102,5 @@ in the image or install them during the job. The executor rejects service
 containers.
 
 If a runner exits unexpectedly, use `paca gc` to remove stale runs.
-`paca image prune --images --dry-run` previews which unreferenced
-artifacts and old pulled images can be reclaimed.
+`paca image prune --images --dry-run` previews which unreferenced built
+images can be reclaimed.

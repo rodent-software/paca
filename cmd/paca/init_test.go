@@ -24,13 +24,13 @@ func TestChooseInitBase(t *testing.T) {
 		t.Fatalf("quickstart preference = %+v, %v", chosen, err)
 	}
 	_, err = chooseInitBase([]image.Image{one, {Name: "debian"}})
-	if err == nil || !strings.Contains(err.Error(), "paca://local/alpine:latest") || !strings.Contains(err.Error(), "paca://local/debian:latest") {
+	if err == nil || !strings.Contains(err.Error(), "alpine") || !strings.Contains(err.Error(), "debian") {
 		t.Fatalf("ambiguous choices error = %v", err)
 	}
 }
 
 func TestInitTemplateParsesAndRuns(t *testing.T) {
-	text := initTemplate("Pacafile", "demo", "paca://local/base:latest", initPlatform(image.Image{Config: image.Config{OS: "darwin", Arch: "arm64"}}))
+	text := initTemplate("Pacafile", "demo", "base", initPlatform(image.Image{Config: image.Config{OS: "darwin", Arch: "arm64"}}))
 	if !strings.Contains(text, "platform:\n  os: macos\n  arch: arm64\n") {
 		t.Fatalf("template = %s", text)
 	}
@@ -38,7 +38,7 @@ func TestInitTemplateParsesAndRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file.Name != "demo" || file.From != "paca://local/base:latest" {
+	if file.Name != "demo" || file.From != "base" {
 		t.Fatalf("parsed template = %+v", file)
 	}
 	if _, err := pacafile.Resolve(file, "darwin", "arm64"); err != nil {

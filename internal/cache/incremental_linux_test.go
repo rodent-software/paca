@@ -12,46 +12,52 @@ import (
 	"time"
 
 	"rodent.software/paca/artifact"
-	"rodent.software/paca/internal/image"
 )
 
-func TestIncrementalRootfsSnapshotter(t *testing.T) {
-	ctx := context.Background()
-	store, err := artifact.NewLocalStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	work := filepath.Join(t.TempDir(), "work")
+func writeRootfsImage(t *testing.T, work string) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Join(work, "rootfs", "etc"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(work, "config.json"), []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(work, "agent.json"), []byte(`{"guestOS":"linux"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIncrementalRootfsSnapshotter(t *testing.T) {
+	ctx := context.Background()
+	work := filepath.Join(t.TempDir(), "work")
+	writeRootfsImage(t, work)
 	if err := os.WriteFile(filepath.Join(work, "rootfs", "etc", "keep"), []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(work, "rootfs", "etc", "remove"), []byte("remove"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	baseImage, err := image.Load(work)
-	if err != nil {
-		t.Fatal(err)
-	}
-	baseRef, _ := artifact.ParseReference("paca://cache/base:latest")
-	baseDigest, err := image.Save(ctx, baseImage, baseRef, store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshotter := IncrementalRootfsSnapshotter{Store: store}
+	snapshotter := IncrementalRootfsSnapshotter{Root: filepath.Join(t.TempDir(), "snapshots")}
+	baseDigest := artifact.FromBytes([]byte("base-image"))
 
-	// State after step one: add a file.
+	// State after step one: add a file relative to a base image that has no
+	// snapshot state; the first layer is full.
 	if err := os.WriteFile(filepath.Join(work, "rootfs", "etc", "one"), []byte("one"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	one, err := snapshotter.SnapshotChild(ctx, work, baseDigest)
 	if err != nil {
 		t.Fatal(err)
+	}
+	record, dir, err := snapshotter.readMetadata(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Parent != "" {
+		t.Fatalf("first snapshot parent = %s, want none", record.Parent)
+	}
+	if _, err := os.Stat(filepath.Join(dir, record.Layer)); err != nil {
+		t.Fatalf("snapshot layer missing: %v", err)
 	}
 
 	// State after step two: change one, add two, remove a base file.
@@ -68,24 +74,12 @@ func TestIncrementalRootfsSnapshotter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	twoManifest, err := store.GetManifest(ctx, two)
+	twoRecord, _, err := snapshotter.readMetadata(two)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chunkCount := 0
-	for _, descriptor := range twoManifest.Blobs {
-		if descriptor.MediaType == artifact.MediaTypeRootfsIncrementalChunk {
-			chunkCount++
-		}
-		if descriptor.MediaType == artifact.MediaTypeRootfsIncremental {
-			t.Fatal("new incremental snapshot wrote a monolithic layer")
-		}
-	}
-	if chunkCount == 0 {
-		t.Fatal("incremental snapshot has no chunked rootfs blobs")
-	}
-	if got := twoManifest.Annotations[artifact.AnnotationChunking]; got != image.RootfsChunkingAlgorithm {
-		t.Fatalf("chunking annotation = %q, want %q", got, image.RootfsChunkingAlgorithm)
+	if twoRecord.Parent != one {
+		t.Fatalf("second snapshot parent = %s, want %s", twoRecord.Parent, one)
 	}
 
 	restored := filepath.Join(t.TempDir(), "restored")
@@ -105,57 +99,24 @@ func TestIncrementalRootfsSnapshotter(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(restored, "rootfs", "etc", "remove")); !os.IsNotExist(err) {
 		t.Fatalf("deleted file survived: %v", err)
 	}
-
-	// A scratch bootstrap has a synthetic base digest with no artifact in the
-	// store. The first snapshot relative to it must be full and restorable.
-	external := artifact.FromBytes([]byte("scratch-base"))
-	externalSnapshot, err := snapshotter.SnapshotChild(ctx, work, external)
-	if err != nil {
-		t.Fatal(err)
-	}
-	externalManifest, err := store.GetManifest(ctx, externalSnapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := externalManifest.Annotations[artifact.AnnotationSnapshotParent]; ok {
-		t.Fatalf("external base snapshot records missing parent: %v", externalManifest.Annotations)
-	}
-	restoredExternal := filepath.Join(t.TempDir(), "restored-external")
-	if err := snapshotter.Restore(ctx, externalSnapshot, restoredExternal); err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(filepath.Join(restoredExternal, "rootfs", "etc", "keep")); err != nil || string(data) != "keep" {
-		t.Fatalf("external snapshot keep = %q, %v", data, err)
+	if data, err := os.ReadFile(filepath.Join(restored, "config.json")); err != nil || len(data) == 0 {
+		t.Fatalf("restored config = %q, %v", data, err)
 	}
 }
 
 func TestIncrementalRootfsSnapshotterImmediateOverwrite(t *testing.T) {
 	ctx := context.Background()
-	store, err := artifact.NewLocalStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	work := filepath.Join(t.TempDir(), "work")
-	if err := os.MkdirAll(filepath.Join(work, "rootfs", "etc"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, "config.json"), []byte(`{"version":1,"os":"linux","arch":"amd64","boot":"rootfs","diskFormat":"rootfs"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeRootfsImage(t, work)
 	file := filepath.Join(work, "rootfs", "etc", "one")
 	if err := os.WriteFile(file, []byte("initial"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	baseImage, err := image.Load(work)
+	snapshotter := IncrementalRootfsSnapshotter{Root: filepath.Join(t.TempDir(), "snapshots")}
+	parent, err := snapshotter.SnapshotChild(ctx, work, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseRef, _ := artifact.ParseReference("paca://cache/base-immediate:latest")
-	parent, err := image.Save(ctx, baseImage, baseRef, store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshotter := IncrementalRootfsSnapshotter{Store: store}
 	for step := 0; step < 8; step++ {
 		want := fmt.Sprintf("value-%d", step)
 		if err := os.WriteFile(file, []byte(want), 0o644); err != nil {

@@ -2,7 +2,7 @@ name: golang-1.27.4-bookworm-arm64
 platform:
   os: linux
   arch: arm64
-from: paca://rodent.software/paca/images/debian:bookworm-arm64@sha256:b603320fce748ba06040b5844e81bff63b57f03611a1d696413c8d791384d670
+from: debian-bookworm-arm64
 build:
   network: nat
   steps:

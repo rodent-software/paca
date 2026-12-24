@@ -415,21 +415,20 @@ func keyPresent(node *yaml.Node, key string) bool {
 
 // Plan is a validated Pacafile resolved for the current host.
 type Plan struct {
-	File         File
-	Platform     Platform
-	Target       string
-	Backend      string
-	HostOS       string
-	HostArch     string
-	FloatingBase bool
+	File     File
+	Platform Platform
+	Target   string
+	Backend  string
+	HostOS   string
+	HostArch string
 	// ScratchDigest is the canonical digest of the scratch bootstrap inputs
 	// (platform and source declarations). It is empty for a normal base image.
 	ScratchDigest artifact.Digest
 }
 
-// DefaultTarget is the local reference a build saves under when no -t is given.
+// DefaultTarget is the local image name a build writes when no -t is given.
 func DefaultTarget(name string) string {
-	return "paca://local/" + name + ":latest"
+	return name
 }
 
 // IsScratch reports whether the Pacafile builds its starting image from
@@ -440,13 +439,8 @@ func (f File) IsScratch() bool {
 
 // ResolveOptions control how a Pacafile is resolved.
 type ResolveOptions struct {
-	// RequirePinned rejects a mutable base reference. Normal builds accept a
-	// tag and record the resolved digest in the lockfile; release builds that
-	// must not depend on a mutable tag set this.
-	RequirePinned bool
-	// Target overrides where the build is saved and published. Empty means
-	// DefaultTarget(name). Publishing is an invocation concern, not part of
-	// the Pacafile.
+	// Target overrides the local image name the build writes. Empty means
+	// DefaultTarget(name).
 	Target string
 }
 
@@ -555,6 +549,11 @@ func legacyShapeHint(data []byte) string {
 		"use the flat schema: top-level name, from and build (see `paca build --schema`)"
 }
 
+// ValidateImageName reports whether name is a valid local image name.
+func ValidateImageName(name string) error {
+	return artifact.ValidateName(name)
+}
+
 // Validate checks the schema and static capabilities.
 func Validate(file File) error {
 	file = normalize(file)
@@ -564,7 +563,7 @@ func Validate(file File) error {
 	if strings.TrimSpace(file.Name) == "" {
 		return errors.New("name is required")
 	}
-	if err := artifact.ValidateName("local/" + file.Name); err != nil {
+	if err := artifact.ValidateName(file.Name); err != nil {
 		return fmt.Errorf("name: %w", err)
 	}
 	if strings.ContainsAny(file.Name, ":@ \t\n") {
@@ -588,12 +587,11 @@ func Validate(file File) error {
 		return err
 	}
 	if !file.IsScratch() {
-		from, err := artifact.ParseReference(file.From)
-		if err != nil {
-			return fmt.Errorf("from: %w", err)
+		if strings.Contains(file.From, "://") || strings.ContainsAny(file.From, ":@/ \t\n") {
+			return fmt.Errorf("from %q must name a local base image built from its Pacafile on this host, or be scratch", file.From)
 		}
-		if from.Scheme == "oci" {
-			return errors.New("from: OCI references are not supported")
+		if err := artifact.ValidateName(file.From); err != nil {
+			return fmt.Errorf("from: %w", err)
 		}
 	}
 	if file.Build.Network != "" && file.Build.Network != "none" && file.Build.Network != "nat" {
@@ -1005,31 +1003,21 @@ func ResolveWithOptions(file File, hostOS, hostArch string, options ResolveOptio
 		return Plan{}, err
 	}
 	var scratchDigest artifact.Digest
-	floating := false
 	if file.IsScratch() {
 		digest, err := scratchBootstrapDigest(file, platform)
 		if err != nil {
 			return Plan{}, err
 		}
 		scratchDigest = digest
-	} else {
-		from, err := artifact.ParseReference(file.From)
-		if err != nil {
-			return Plan{}, fmt.Errorf("from: %w", err)
-		}
-		floating = from.Digest == ""
-		if floating && options.RequirePinned {
-			return Plan{}, fmt.Errorf("from %q is not digest-pinned; use @sha256:... or drop --require-pinned for a development build", file.From)
-		}
 	}
 	target := options.Target
 	if target == "" {
 		target = DefaultTarget(file.Name)
 	}
-	if _, err := artifact.ParseReference(target); err != nil {
+	if err := artifact.ValidateName(target); err != nil {
 		return Plan{}, fmt.Errorf("target: %w", err)
 	}
-	plan := Plan{File: file, Platform: platform, Target: target, HostOS: hostOS, HostArch: hostArch, FloatingBase: floating, ScratchDigest: scratchDigest}
+	plan := Plan{File: file, Platform: platform, Target: target, HostOS: hostOS, HostArch: hostArch, ScratchDigest: scratchDigest}
 	switch platform.OS {
 	case "linux":
 		plan.Backend = "linux-rootfs"
@@ -1491,39 +1479,6 @@ func CheckFiles(file File) error {
 // HostPlatform returns the current runtime platform.
 func HostPlatform() (string, string) {
 	return runtime.GOOS, runtime.GOARCH
-}
-
-// PinFrom rewrites the top-level from field to pinned and preserves the rest of
-// the document, including comments.
-func PinFrom(data []byte, pinned string) ([]byte, error) {
-	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse Pacafile: %w", err)
-	}
-	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
-		return nil, errors.New("parse Pacafile: document is not a mapping")
-	}
-	value := mappingValue(root.Content[0], "from")
-	if value == nil {
-		return nil, errors.New("Pacafile has no from field to pin")
-	}
-	value.Kind = yaml.ScalarNode
-	value.Tag = "!!str"
-	value.Value = pinned
-	value.Style = 0
-	value.Content = nil
-	value.Anchor = ""
-
-	var buffer bytes.Buffer
-	encoder := yaml.NewEncoder(&buffer)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(&root); err != nil {
-		return nil, err
-	}
-	if err := encoder.Close(); err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
 }
 
 // Lock is the reproducibility record written after a successful build.

@@ -1,40 +1,39 @@
 # Run your first VM
 
-Run a command in Alpine Linux. Paca boots a VM from an image, runs the
-command, returns its output, and removes the VM when the command exits.
+Run a command in Alpine Linux. Paca boots a VM from an image built on this
+host, runs the command, returns its output, and removes the VM when the command
+exits.
 
-Start with [Paca installed](install.md#linux-guest-assets). The first Linux guest downloads the matching guest assets automatically, or pre-install them with `paca assets install-linux`.
-You also need Git and SSH access to the Paca repository on Vole.
+Start with [Paca installed](install.md#linux-guest-assets). The first Linux guest
+downloads the matching guest assets automatically, or pre-install them with
+`paca assets install-linux`.
 
 <figure class="doc-figure">
   <a href="../assets/screenshots/quickstart-run.webp" target="_blank" rel="noopener"><img src="../assets/screenshots/quickstart-run.webp" alt="A terminal session showing a disposable paca run returning Linux, then a named quickstart VM with exec commands"></a>
   <figcaption>The quickstart sequence on a Linux KVM host: a disposable run, then a named VM for several commands, and cleanup.</figcaption>
 </figure>
 
-## 1. Pull the Alpine image
+## 1. Build the Alpine image on this host
 
-Choose the command for your host architecture. Both commands give the image
-the local name `paca-quickstart`.
-
-On an x86-64 Linux PC, an Intel Mac, or Windows:
-
-```sh
-paca image pull ssh://git@rodent.software/paca.git/images/alpine:3.22.8-amd64 --name paca-quickstart
-```
-
-On an Apple silicon Mac, or on arm64 Linux (the arm64 Linux KVM host backend is experimental):
+Paca keeps no remote image store and does not pull prebuilt images. Every image
+is defined by a PacaFile and built on the host that runs it. The built-in
+catalog names the official Alpine rootfs archive and its pinned checksum:
 
 ```sh
-paca image pull ssh://git@rodent.software/paca.git/images/alpine:3.22.8-arm64 --name paca-quickstart
+paca image bootstrap alpine-3.22.8-amd64 -t paca-quickstart
 ```
 
-On Windows, run the x86-64 command in PowerShell. The locator is
-self-contained: the URL through `.git` is the Git+LFS repository and the rest is
-the image key, tag, or digest.
+On an arm64 host use `alpine-3.22.8-arm64` instead. The equivalent explicit
+recipe is in `images/alpine-3.22.8-amd64.Pacafile`:
 
-Paca prints the image digest and stores the runnable image as
-`paca-quickstart`. Later commands can use that name without fetching the
-image again.
+```sh
+paca build -f images/alpine-3.22.8-amd64.Pacafile -t paca-quickstart
+```
+
+Paca downloads and verifies the rootfs archive once under
+`<PACA_HOME>/cache/bootstrap/`, imports it, installs the guest agent, runs the
+recipe's steps, and writes the runnable image directly to
+`<PACA_HOME>/vms/paca-quickstart`.
 
 ## 2. Run a command
 
@@ -64,10 +63,9 @@ another run, but the VM from the previous step has been removed.
 
 This demonstrates the three main Paca objects:
 
-- An **image** supplies the guest's starting filesystem and configuration.
+- A **Pacafile** defines an image: its base, media, and build steps.
+- An **image** is the host-local result under `<PACA_HOME>/vms/<name>`.
 - A **run** is a VM started from an image.
-- An **artifact** is an image stored under a `paca://` reference so Paca can
-  save, pull, build, or share it.
 
 ## Choose what to do next
 

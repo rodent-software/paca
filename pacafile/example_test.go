@@ -6,7 +6,7 @@ import (
 )
 
 const exampleLinuxPacafile = `name: linux-example
-from: paca://local/linux-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+from: linux-base
 context:
   dir: .
 build:
@@ -23,7 +23,7 @@ const exampleMacOSPacafile = `name: macos-example
 platform:
   os: macos
   arch: arm64
-from: paca://local/macos-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+from: macos-base
 resources:
   cpu: 4
   memory: 8GiB
@@ -60,9 +60,6 @@ func TestExamplePacafiles(t *testing.T) {
 		}
 		if plan.Backend != test.backend {
 			t.Fatalf("%s backend = %s, want %s", test.name, plan.Backend, test.backend)
-		}
-		if plan.FloatingBase {
-			t.Fatalf("%s uses a floating base", test.name)
 		}
 	}
 }

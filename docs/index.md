@@ -30,31 +30,31 @@ releases.
   filesystem. Host-enforced egress policy filters outbound traffic by IP, port,
   and protocol; secrets stay on the host, mount read-only, and are excluded from
   Paca's image and cache exports.
-- **Workflows that travel.** Pacafiles build images from checked-in YAML, pin
-  base and output digests in `Pacafile.lock`, and cache selected steps. Images
-  push and pull through Git and Git LFS, so there is no registry service to
-  operate.
+- **Recipes built on each host.** Pacafiles define every image from a local base
+  or installation media, record base and output identities in `Pacafile.lock`,
+  and cache selected steps. Images stay host-local; there is no registry or
+  remote image store to operate.
 
 ## From image to guest
 
 <figure class="doc-figure">
-  <a href="assets/diagrams/workflow.webp" target="_blank" rel="noopener"><img src="assets/diagrams/workflow.webp" alt="Diagram showing Pacafile YAML building a pinned image artifact, stored locally or in Git and LFS, then run as an ephemeral or named VM on KVM, VZ, or HCS"></a>
-  <figcaption>Pacafiles build pinned image artifacts, stored locally or shared through Git and Git LFS, then run as ephemeral or named VMs on native hypervisors.</figcaption>
+  <a href="assets/diagrams/workflow.webp" target="_blank" rel="noopener"><img src="assets/diagrams/workflow.webp" alt="Diagram showing Pacafile YAML building a host-local image, then run as an ephemeral or named VM on KVM, VZ, or HCS"></a>
+  <figcaption>Pacafiles build host-local images on each host, then run them as ephemeral or named VMs on native hypervisors.</figcaption>
 </figure>
 
 An **image** holds the guest's starting filesystem and configuration. A **run**
 is a VM started from that image. The **host** is the machine running Paca; the
 **guest** is the operating system inside the VM.
 
-`paca build` records the resolved base and output digests in `Pacafile.lock`,
-caches selected steps on supported backends, and saves a content-addressed
-artifact. Keep images in the local store or push and pull them through Git and
-Git LFS on a `paca` branch; there is no registry daemon to run. `paca run`
-starts a fresh VM for one command and removes it, while `paca create` and
-`paca exec` keep a named VM across commands.
+`paca build` records the base and output identities in `Pacafile.lock`, caches
+selected steps on supported backends, and writes the image directly to
+`<PACA_HOME>/vms/<name>`. Every image is defined by a PacaFile and built on the
+host that runs it; there is no remote image store. `paca run` starts a fresh VM
+for one command and removes it, while `paca create` and `paca exec` keep a named
+VM across commands.
 
-Paca stores and shares images in its own artifact format. It does not import
-OCI images, run Docker or Podman containers, or build from Dockerfiles.
+Paca keeps images in native host-local directories. It does not import OCI
+images, run Docker or Podman containers, or build from Dockerfiles.
 
 ## Choose a host
 

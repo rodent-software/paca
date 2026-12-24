@@ -13,6 +13,20 @@ entries:
     url: https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/alpine-minirootfs-3.22.8-aarch64.tar.gz
     sha256: 36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4
     run: cat /etc/alpine-release
+  - name: debian-bookworm-amd64
+    os: linux
+    arch: amd64
+    kind: linux
+    url: https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/dist-amd64/bookworm/oci/blobs/rootfs.tar.gz
+    sha256: 7a0f09ed50fc45b7720dfd8e71b473402e44de0efabdc9f035e153a488a19033
+    run: cat /etc/debian_version
+  - name: debian-bookworm-arm64
+    os: linux
+    arch: arm64
+    kind: linux
+    url: https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/dist-arm64v8/bookworm/oci/blobs/rootfs.tar.gz
+    sha256: 100f19ce285856fb5d4ea208918929481fc18e73f4b87af515524504594d85d7
+    run: cat /etc/debian_version
   - name: ubuntu-24.04.5-amd64
     os: linux
     arch: amd64

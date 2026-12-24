@@ -95,30 +95,6 @@ func TestBuilderProvenance(t *testing.T) {
 	}
 }
 
-func TestBuildAnnotations(t *testing.T) {
-	plan := pacafile.Plan{
-		Backend: "linux-rootfs",
-		File:    pacafile.File{Digest: artifact.FromBytes([]byte("pacafile"))},
-	}
-	base := artifact.FromBytes([]byte("base"))
-	context := artifact.FromBytes([]byte("context"))
-	annotations := buildAnnotations(plan, base, context)
-	for key, want := range map[string]string{
-		artifact.AnnotationPacafile:       plan.File.Digest.String(),
-		artifact.AnnotationBuilder:        "linux-rootfs",
-		artifact.AnnotationBuilderVersion: "linux-v3",
-		artifact.AnnotationBase:           base.String(),
-		artifact.AnnotationContext:        context.String(),
-	} {
-		if annotations[key] != want {
-			t.Fatalf("%s = %q, want %q", key, annotations[key], want)
-		}
-	}
-	if _, ok := buildAnnotations(plan, base, "")[artifact.AnnotationContext]; ok {
-		t.Fatal("empty context was annotated")
-	}
-}
-
 func TestOutputAgentClearsInstallTime(t *testing.T) {
 	marker := image.AgentMarker{ProtocolVersion: 1, Port: 1024, InstalledAt: "2026-12-07T00:00:00Z"}
 	output := outputAgent(image.Image{Agent: &marker})

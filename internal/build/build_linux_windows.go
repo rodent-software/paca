@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/windows"
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
@@ -31,7 +30,7 @@ import (
 // Linux guest. The base rootfs layers are extracted inside the guest, steps run
 // through the product agent, and the committed rootfs is streamed back as a
 // rootfs layer artifact without extracting symlinks or modes on NTFS.
-func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
+func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled bool, options Options) error {
 	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
 		return err
 	}
@@ -47,10 +46,6 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	buildStart := time.Now()
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	store, err := artifact.NewLocalStore(home.Store(homeDir))
-	if err != nil {
-		return err
-	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
@@ -71,23 +66,11 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 			return fmt.Errorf("load scratch base image: %w", err)
 		}
 	} else {
-		from, err := artifact.ParseReference(plan.File.From)
+		name, baseImage, digest, err := loadLocalBase(plan, homeDir)
 		if err != nil {
 			return err
 		}
-		baseManifest, err := store.Resolve(ctx, from)
-		if err != nil {
-			return fmt.Errorf("resolve base %s: %w", from, err)
-		}
-		baseName, err = ensureLinuxBaseImageWindows(ctx, store, baseManifest, homeDir, log)
-		if err != nil {
-			return err
-		}
-		baseDigest = baseManifest.Digest
-		base, err = image.Load(home.ImageDir(homeDir, baseName))
-		if err != nil {
-			return fmt.Errorf("load base image: %w", err)
-		}
+		baseName, baseDigest, base = name, digest, baseImage
 	}
 	if base.Config.OS != "linux" {
 		return fmt.Errorf("base image %s is %s/%s, not linux", baseName, base.Config.OS, base.Config.Arch)
@@ -137,7 +120,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 			return err
 		}
 		index = storeIndex
-		snapshotter = linuxWindowsRootfsSnapshotter{homeDir: homeDir, store: store, log: log}
+		snapshotter = linuxWindowsRootfsSnapshotter{homeDir: homeDir, root: filepath.Join(homeDir, "cache", "build", "snapshots", "rootfs-windows"), log: log}
 		stepCache = cache.StepCache{Store: index, Snapshots: snapshotter}
 	}
 
@@ -332,33 +315,9 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	if err != nil {
 		return err
 	}
-	out, err := artifact.ParseReference(plan.Target)
+	targetName, digest, err := publishBuild(plan, homeDir, built, policyData, baseDigest, contextDigest, log)
 	if err != nil {
 		return err
-	}
-	saveOptions := image.SaveOptions{
-		Log:         func(message string) { fmt.Fprintln(log, message) },
-		Annotations: buildAnnotations(plan, baseDigest, contextDigest),
-		Agent:       outputAgent(built),
-		Policy:      policyData,
-	}
-	digest, err := image.SaveWithOptions(ctx, built, out, store, saveOptions)
-	if err != nil {
-		return err
-	}
-	localName, err := materializeBuildTarget(ctx, homeDir, store, out, digest, log)
-	if err != nil {
-		return err
-	}
-	if push {
-		pushed, err := options.push(ctx, built, out, saveOptions)
-		if err != nil {
-			return err
-		}
-		if pushed != digest {
-			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
-		}
-		fmt.Fprintf(options.outputWriter(), "pushed %s (%s)\n", out.String(), pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
@@ -375,7 +334,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	}
 	logBuildSummary(log, totalSteps, cacheHits, executed, time.Since(buildStart))
 	succeeded = true
-	reportBuildResult(options.outputWriter(), out, digest, localName)
+	reportBuildResult(options.outputWriter(), targetName, digest)
 	return nil
 }
 
@@ -470,13 +429,13 @@ func validateLinuxBuildWindows(plan pacafile.Plan, secretSources map[string]stri
 
 type linuxWindowsRootfsSnapshotter struct {
 	homeDir string
-	store   artifact.Store
+	root    string
 	log     io.Writer
 }
 
 // Snapshot exports the running guest rootfs as a normalized streamed rootfs
-// image and stores it in the local artifact store. The run keeps running so a
-// cache save does not interrupt the build.
+// archive under the host-local build snapshot directory. The run keeps running
+// so a cache save does not interrupt the build.
 func (s linuxWindowsRootfsSnapshotter) Snapshot(ctx context.Context, runDir string) (artifact.Digest, error) {
 	runName := filepath.Base(runDir)
 	runImage, err := image.Load(runDir)
@@ -516,29 +475,102 @@ func (s linuxWindowsRootfsSnapshotter) Snapshot(ctx context.Context, runDir stri
 			return "", writeErr
 		}
 	}
-	snapshotImage, err := image.Load(imported.Dir)
+	layers, err := imported.RootfsLayers()
+	if err != nil || len(layers) == 0 {
+		return "", fmt.Errorf("snapshot rootfs has no normalized layer")
+	}
+	layerData, err := os.ReadFile(layers[0])
 	if err != nil {
 		return "", err
 	}
-	digest, err := image.SaveWithOptions(ctx, snapshotImage, artifact.Reference{Scheme: "paca", Name: "cache/rootfs"}, s.store, image.SaveOptions{
-		Annotations: map[string]string{"org.paca.cache.kind": "rootfs-full"},
-		Log:         func(message string) { fmt.Fprintln(s.log, message) },
-	})
+	configData, _ := os.ReadFile(filepath.Join(imported.Dir, "config.json"))
+	agentData, _ := os.ReadFile(filepath.Join(imported.Dir, "agent.json"))
+	digest := artifact.FromBytes([]byte("paca-rootfs-windows-snapshot\x00" + artifact.FromBytes(layerData).String() + "\x00" + artifact.FromBytes(configData).String() + "\x00" + artifact.FromBytes(agentData).String()))
+	dir := filepath.Join(s.root, digest.Hex())
+	if _, err := os.Stat(dir); err == nil {
+		return digest, nil
+	}
+	if err := os.MkdirAll(s.root, 0o755); err != nil {
+		return "", err
+	}
+	temp, err := os.MkdirTemp(s.root, ".snapshot-*")
 	if err != nil {
 		return "", err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(temp)
+		}
+	}()
+	layerDir := filepath.Join(temp, image.RootfsLayersDirectory)
+	if err := os.MkdirAll(layerDir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(layerDir, "0000.tar.gz"), layerData, 0o644); err != nil {
+		return "", err
+	}
+	if len(configData) > 0 {
+		if err := os.WriteFile(filepath.Join(temp, "config.json"), configData, 0o644); err != nil {
+			return "", err
+		}
+	}
+	if len(agentData) > 0 {
+		if err := os.WriteFile(filepath.Join(temp, "agent.json"), agentData, 0o644); err != nil {
+			return "", err
+		}
+	}
+	if err := os.Rename(temp, dir); err != nil {
+		if _, statErr := os.Stat(dir); statErr == nil {
+			return digest, nil
+		}
+		return "", err
+	}
+	committed = true
 	return digest, nil
 }
 
 // Restore materializes a cached rootfs snapshot as a streamed local image
 // directory that a new HCS Linux run can boot from.
 func (s linuxWindowsRootfsSnapshotter) Restore(ctx context.Context, snapshot artifact.Digest, directory string) error {
-	manifest, err := s.store.GetManifest(ctx, snapshot)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	source := filepath.Join(s.root, snapshot.Hex())
+	if _, err := os.Stat(source); err != nil {
+		return fmt.Errorf("snapshot %s: %w", snapshot, err)
+	}
+	if err := os.RemoveAll(directory); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(directory, image.RootfsLayersDirectory), 0o755); err != nil {
+		return err
+	}
+	for _, name := range []string{"config.json", "agent.json"} {
+		data, err := os.ReadFile(filepath.Join(source, name))
+		if err == nil {
+			if err := os.WriteFile(filepath.Join(directory, name), data, 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	layers, err := os.ReadDir(filepath.Join(source, image.RootfsLayersDirectory))
 	if err != nil {
 		return err
 	}
-	_, err = image.MaterializeStreamed(ctx, manifest, filepath.Base(directory), directory, true, s.store, nil)
-	return err
+	for _, entry := range layers {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(source, image.RootfsLayersDirectory, entry.Name()))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(directory, image.RootfsLayersDirectory, entry.Name()), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func linuxWindowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafile.Plan, secretSources map[string]string, homeDirs ...string) (cache.Key, error) {
@@ -565,45 +597,4 @@ func linuxWindowsStepKey(parent artifact.Digest, step pacafile.Step, plan pacafi
 		Builder:  windowsHCSLinuxBuilderVersion,
 		Inputs:   inputs,
 	}, nil
-}
-
-func ensureLinuxBaseImageWindows(ctx context.Context, store artifact.Store, manifest artifact.Manifest, homeDir string, log io.Writer) (string, error) {
-	name := ".paca-base-" + manifest.Digest.Hex()
-	directory := home.ImageDir(homeDir, name)
-	valid := func() bool {
-		base, err := image.Load(directory)
-		if err != nil || base.Source == nil || base.Source.Digest != manifest.Digest.String() {
-			return false
-		}
-		if !base.IsRootfs() {
-			return false
-		}
-		layers, err := base.RootfsLayers()
-		return err == nil && len(layers) > 0
-	}
-	if valid() {
-		return name, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(directory), 0o755); err != nil {
-		return "", err
-	}
-	lock, err := os.OpenFile(directory+".lock", os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return "", err
-	}
-	defer lock.Close()
-	var overlapped windows.Overlapped
-	if err := windows.LockFileEx(windows.Handle(lock.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &overlapped); err != nil {
-		return "", err
-	}
-	defer windows.UnlockFileEx(windows.Handle(lock.Fd()), 0, 1, 0, &overlapped)
-	if valid() {
-		return name, nil
-	}
-	if _, err := image.MaterializeLocal(ctx, manifest, name, directory, true, store, func(message string) {
-		fmt.Fprintln(log, message)
-	}); err != nil {
-		return "", err
-	}
-	return name, nil
 }

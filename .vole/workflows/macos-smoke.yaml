@@ -5,7 +5,7 @@ on:
 jobs:
   macos:
     guest: macos-arm64
-    image: tahoe-base
+    image-file: macos-base
     timeout: 30m
     steps:
       - name: system

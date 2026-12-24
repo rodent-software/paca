@@ -17,7 +17,7 @@ const pacafileSchema = `{
   "properties": {
     "version": {"type": "string", "const": "v1alpha2"},
     "name": {"type": "string", "description": "Image name; also the default local target name."},
-    "from": {"type": "string", "description": "Base image reference (paca:// or file://), or scratch with bootstrap."},
+    "from": {"type": "string", "description": "Local base image name built from its own Pacafile on this host, or scratch with bootstrap."},
     "bootstrap": {"$ref": "#/$defs/bootstrap"},
     "platform": {
       "type": "object",

@@ -25,7 +25,7 @@ func printBuildPlan(w io.Writer, plan pacafile.Plan, baseDigest string) error {
 	} else if baseDigest != "" {
 		fmt.Fprintf(w, "base       %s\n", baseDigest)
 	} else {
-		fmt.Fprintln(w, "base       (not in local store)")
+		fmt.Fprintln(w, "base       (not built locally)")
 	}
 	if definition.Image.Policy != "" {
 		data, source, err := pacafile.ResolvePolicy(definition)
@@ -132,9 +132,6 @@ func summarizePlanText(value string, limit int) string {
 func planWarnings(plan pacafile.Plan) []string {
 	var warnings []string
 	definition := plan.File
-	if plan.FloatingBase {
-		warnings = append(warnings, fmt.Sprintf("from %q is not digest-pinned; the lockfile will record the resolved digest", definition.From))
-	}
 	for index, step := range definition.Build.Steps {
 		if step.Cache && (len(step.Secrets) > 0 || len(step.Caches) > 0) {
 			warnings = append(warnings, fmt.Sprintf("step %d will not be cached because it references secrets or cache mounts", index+1))

@@ -1,0 +1,16 @@
+name: debian-bookworm-arm64
+from: scratch
+platform:
+  os: linux
+  arch: arm64
+bootstrap:
+  linux:
+    rootfs: debian-bookworm-arm64
+build:
+  steps:
+    - run: |
+        set -eu
+        rm -f /etc/resolv.conf
+        mkdir -p /etc
+        printf 'nameserver 192.168.127.1\n' > /etc/resolv.conf
+        cat /etc/debian_version

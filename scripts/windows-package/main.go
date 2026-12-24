@@ -140,12 +140,10 @@ Contents:
   uninstall-agent.ps1  remove the paca-agent service and its files (elevated)
   LICENSE, NOTICE      notices
 
-To prepare a Windows base VHDX, copy paca-agent.exe and install-agent.ps1 into
-an elevated guest PowerShell, run install-agent.ps1 (the default service path is
-C:\Program Files\Paca\paca-agent.exe), then shut the guest down and run:
+Build a Windows base image from installation media with a PacaFile, for example
+images/windows-11-enterprise-eval-amd64.Pacafile, on this Hyper-V host:
 
-  paca.exe image import <name> --os windows --arch amd64 --disk base.vhdx
-  paca.exe image prepare <name>
+  paca.exe build -f windows-11-enterprise-eval-amd64.Pacafile
 
 See docs/windows.md and docs/install.md for the full workflow.
 `, version)

@@ -3,8 +3,10 @@
 package cache
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,20 +19,38 @@ import (
 	"rodent.software/paca/internal/image"
 )
 
-// IncrementalRootfsSnapshotter stores a Linux rootfs as GNU tar
-// listed-incremental layers. The first layer for a parent is full; later layers
-// contain only changed files plus deletion records. Restore walks the parent
-// chain and applies each layer with `tar --incremental`.
-type IncrementalRootfsSnapshotter struct {
-	Store artifact.Store
-	Ref   artifact.Reference
+const incrementalMetadataName = "snapshot.json"
+
+type incrementalMetadata struct {
+	Version int             `json:"version"`
+	Kind    string          `json:"kind"`
+	Parent  artifact.Digest `json:"parent,omitempty"`
+	Digest  artifact.Digest `json:"digest"`
+	Layer   string          `json:"layer"`
+	Snar    string          `json:"snar"`
 }
 
-func (s IncrementalRootfsSnapshotter) ref() artifact.Reference {
-	if s.Ref.Scheme != "" {
-		return s.Ref
+// IncrementalRootfsSnapshotter stores Linux rootfs step snapshots as
+// GNU tar listed-incremental layers in a host-local directory tree under Root.
+// The first layer for a parent is full; later layers contain only changed files
+// plus deletion records. Restore walks the parent chain and applies each layer
+// with `tar --incremental`.
+type IncrementalRootfsSnapshotter struct {
+	Root string
+}
+
+func (s IncrementalRootfsSnapshotter) root() (string, error) {
+	if s.Root == "" {
+		return "", errors.New("incremental rootfs snapshotter has no snapshot root")
 	}
-	return artifact.Reference{Scheme: "paca", Name: "cache/rootfs"}
+	if err := os.MkdirAll(s.Root, 0o755); err != nil {
+		return "", err
+	}
+	return s.Root, nil
+}
+
+func (s IncrementalRootfsSnapshotter) snapshotDir(digest artifact.Digest) string {
+	return filepath.Join(s.Root, digest.Hex())
 }
 
 // Snapshot creates a full snapshot relative to no parent.
@@ -39,10 +59,14 @@ func (s IncrementalRootfsSnapshotter) Snapshot(ctx context.Context, directory st
 }
 
 // SnapshotChild creates a rootfs snapshot relative to parent. If the parent
-// has a stored tar state file, the new layer is incremental.
+// has a stored snapshot with tar state, the new layer is incremental.
 func (s IncrementalRootfsSnapshotter) SnapshotChild(ctx context.Context, directory string, parent artifact.Digest) (artifact.Digest, error) {
-	if s.Store == nil {
-		return "", errors.New("incremental snapshotter has no artifact store")
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	root, err := s.root()
+	if err != nil {
+		return "", err
 	}
 	img, err := image.Load(directory)
 	if err != nil {
@@ -55,116 +79,138 @@ func (s IncrementalRootfsSnapshotter) SnapshotChild(ctx context.Context, directo
 	if err != nil {
 		return "", err
 	}
-	configDescriptor, err := putBlob(ctx, s.Store, artifact.MediaTypeConfig, configData)
-	if err != nil {
-		return "", err
-	}
-	blobs := make([]artifact.Descriptor, 0, 3)
-	if agent, err := os.ReadFile(filepath.Join(directory, "agent.json")); err == nil {
-		descriptor, err := putBlob(ctx, s.Store, artifact.MediaTypeAgent, agent)
-		if err != nil {
-			return "", err
-		}
-		blobs = append(blobs, descriptor)
-	} else if !os.IsNotExist(err) {
-		return "", err
+	agentData, agentErr := os.ReadFile(filepath.Join(directory, "agent.json"))
+	if agentErr != nil && !errors.Is(agentErr, os.ErrNotExist) {
+		return "", agentErr
 	}
 
-	snar, err := s.parentSnar(ctx, parent)
-	if errors.Is(err, artifact.ErrNotFound) {
-		// A scratch bootstrap has a synthetic base digest that is not a stored
-		// artifact. Treat it as an external base: the first snapshot is full.
-		snar = nil
+	parentSnar, parentErr := s.parentSnar(parent)
+	if parentErr != nil && !errors.Is(parentErr, os.ErrNotExist) {
+		return "", parentErr
+	}
+	if parentErr != nil {
+		// A base image has no incremental state; the first layer is full.
 		parent = ""
-	} else if err != nil {
-		return "", err
+		parentSnar = nil
 	}
-	snarFile, err := os.CreateTemp("", "paca-snar-*")
+
+	temp, err := os.MkdirTemp(root, ".snapshot-*")
 	if err != nil {
 		return "", err
 	}
-	snarPath := snarFile.Name()
-	defer os.Remove(snarPath)
-	if len(snar) > 0 {
-		if _, err := snarFile.Write(snar); err != nil {
-			snarFile.Close()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(temp)
+		}
+	}()
+	snarPath := filepath.Join(temp, "tar.snar")
+	if len(parentSnar) > 0 {
+		if err := os.WriteFile(snarPath, parentSnar, 0o600); err != nil {
 			return "", err
 		}
 	}
-	if err := snarFile.Close(); err != nil {
+	layerName := "layer.tar.gz"
+	layerPath := filepath.Join(temp, layerName)
+	layerFile, err := os.Create(layerPath)
+	if err != nil {
 		return "", err
 	}
-
-	cmd := exec.Command("tar",
+	cmd := exec.CommandContext(ctx, "tar",
 		"--listed-incremental="+snarPath,
-		"-cf", "-",
+		"-czf", "-",
 		"-C", img.RootfsPath(),
 		".",
 	)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
+	cmd.Stdout = layerFile
+	var stderrBuilder limitedBuffer
+	cmd.Stderr = &stderrBuilder
+	runErr := cmd.Run()
+	closeErr := layerFile.Close()
+	if runErr != nil {
+		return "", fmt.Errorf("tar incremental snapshot: %w: %s", runErr, stderrBuilder.String())
 	}
-	if err := cmd.Start(); err != nil {
-		return "", err
-	}
-	layerChunks, chunkErr := image.WriteRootfsChunks(ctx, s.Store, stdout, artifact.MediaTypeRootfsIncrementalChunk, 0, nil)
-	if chunkErr != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return "", chunkErr
-	}
-	if err := cmd.Wait(); err != nil {
-		return "", fmt.Errorf("tar incremental snapshot: %w: %s", err, stderr.String())
+	if closeErr != nil {
+		return "", closeErr
 	}
 	snapshotClock := time.Now()
-	blobs = append(blobs, layerChunks...)
-
-	snarData, err := os.ReadFile(snarPath)
+	layerDigest, err := fileDigest(layerPath)
 	if err != nil {
 		return "", err
 	}
-	snarDescriptor, err := putBlob(ctx, s.Store, artifact.MediaTypeCacheSnar, snarData)
+	digest := artifact.FromBytes([]byte("paca-rootfs-snapshot\x00" + parent.String() + "\x00" + layerDigest.String() +
+		"\x00" + artifact.FromBytes(configData).String() + "\x00" + artifact.FromBytes(agentData).String()))
+	record := incrementalMetadata{
+		Version: 1,
+		Kind:    "rootfs-incremental",
+		Parent:  parent,
+		Digest:  digest,
+		Layer:   layerName,
+		Snar:    "tar.snar",
+	}
+	recordData, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	blobs = append(blobs, snarDescriptor)
-
-	annotations := map[string]string{
-		artifact.AnnotationSnapshotKind: "rootfs-incremental",
-		artifact.AnnotationSnapshotSnar: snarDescriptor.Digest.String(),
-		artifact.AnnotationChunking:     image.RootfsChunkingAlgorithm,
-		"org.paca.guest.os":             img.Config.OS,
-		"org.paca.guest.arch":           img.Config.Arch,
-	}
-	if parent != "" {
-		annotations[artifact.AnnotationSnapshotParent] = parent.String()
-	}
-	manifest := artifact.Manifest{
-		SchemaVersion: 1,
-		MediaType:     artifact.MediaTypeManifest,
-		Config:        configDescriptor,
-		Blobs:         blobs,
-		Annotations:   annotations,
-	}
-	digest, err := s.Store.PutManifest(ctx, s.ref(), manifest)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(temp, incrementalMetadataName), recordData, 0o644); err != nil {
 		return "", err
 	}
-	// GNU tar records the high-resolution wall clock time when a listed
-	// incremental dump starts, and later dumps skip existing files whose mtime
-	// is not newer than that timestamp. Filesystems with a coarse timestamp
-	// clock, such as tmpfs in the HCS Linux guest, can stamp a modification
-	// made immediately after the snapshot with a time earlier than the dump
-	// start, so the next snapshot would miss it. Do not return until the
-	// filesystem clock has advanced past the snapshot, ensuring every later
-	// modification is newer than the recorded state.
+	if err := os.WriteFile(filepath.Join(temp, "config.json"), configData, 0o644); err != nil {
+		return "", err
+	}
+	if len(agentData) > 0 {
+		if err := os.WriteFile(filepath.Join(temp, "agent.json"), agentData, 0o644); err != nil {
+			return "", err
+		}
+	}
+	target := s.snapshotDir(digest)
+	if _, err := os.Stat(target); err == nil {
+		return digest, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := os.Rename(temp, target); err != nil {
+		return "", err
+	}
+	committed = true
+	// GNU tar records the wall clock time when a listed incremental dump
+	// starts, and later dumps skip existing files whose mtime is not newer than
+	// that timestamp. Do not return until the filesystem clock has advanced
+	// past the snapshot.
 	if err := waitForFilesystemClock(ctx, filepath.Dir(img.RootfsPath()), snapshotClock); err != nil {
 		return "", fmt.Errorf("wait for filesystem clock after snapshot: %w", err)
 	}
 	return digest, nil
+}
+
+type limitedBuffer struct {
+	data []byte
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if len(b.data) < 4096 {
+		remaining := 4096 - len(b.data)
+		if len(p) < remaining {
+			remaining = len(p)
+		}
+		b.data = append(b.data, p[:remaining]...)
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string { return string(b.data) }
+
+func fileDigest(path string) (artifact.Digest, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return artifact.Digest("sha256:" + hex.EncodeToString(hash.Sum(nil))), nil
 }
 
 // waitForFilesystemClock waits until a file created in dir has a modification
@@ -226,140 +272,96 @@ func waitForFilesystemClock(ctx context.Context, dir string, after time.Time) er
 	}
 }
 
-func (s IncrementalRootfsSnapshotter) parentSnar(ctx context.Context, parent artifact.Digest) ([]byte, error) {
+func (s IncrementalRootfsSnapshotter) readMetadata(digest artifact.Digest) (incrementalMetadata, string, error) {
+	dir := s.snapshotDir(digest)
+	data, err := os.ReadFile(filepath.Join(dir, incrementalMetadataName))
+	if err != nil {
+		return incrementalMetadata{}, "", err
+	}
+	var record incrementalMetadata
+	if err := json.Unmarshal(data, &record); err != nil {
+		return incrementalMetadata{}, "", fmt.Errorf("decode snapshot %s: %w", digest, err)
+	}
+	if record.Version != 1 || record.Kind != "rootfs-incremental" || record.Digest != digest {
+		return incrementalMetadata{}, "", fmt.Errorf("snapshot %s has invalid metadata", digest)
+	}
+	return record, dir, nil
+}
+
+func (s IncrementalRootfsSnapshotter) parentSnar(parent artifact.Digest) ([]byte, error) {
 	if parent == "" {
 		return nil, nil
 	}
-	manifest, err := s.Store.GetManifest(ctx, parent)
+	record, dir, err := s.readMetadata(parent)
 	if err != nil {
 		return nil, err
 	}
-	if manifest.Annotations[artifact.AnnotationSnapshotKind] != "rootfs-incremental" {
-		// A base image has no incremental state; the first layer is full.
+	if record.Snar == "" {
 		return nil, nil
 	}
-	digestText := manifest.Annotations[artifact.AnnotationSnapshotSnar]
-	if digestText == "" {
-		return nil, fmt.Errorf("parent snapshot %s has no snar", parent)
-	}
-	digest, err := artifact.ParseDigest(digestText)
-	if err != nil {
-		return nil, err
-	}
-	info, err := s.Store.Stat(ctx, digest)
-	if err != nil {
-		return nil, err
-	}
-	return artifact.ReadAll(ctx, s.Store, digest, info.Size)
+	return os.ReadFile(filepath.Join(dir, record.Snar))
 }
 
 // Restore walks the parent chain and applies the rootfs layers.
 func (s IncrementalRootfsSnapshotter) Restore(ctx context.Context, snapshot artifact.Digest, directory string) error {
-	return s.restore(ctx, snapshot, directory, 0)
-}
-
-func (s IncrementalRootfsSnapshotter) restore(ctx context.Context, snapshot artifact.Digest, directory string, depth int) error {
-	if depth > 64 {
-		return errors.New("snapshot parent chain is too deep")
-	}
-	manifest, err := s.Store.GetManifest(ctx, snapshot)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if manifest.Annotations[artifact.AnnotationSnapshotKind] != "rootfs-incremental" {
-		_, err := image.Materialize(ctx, manifest, "cache-snapshot", directory, true, s.Store, func(string) {})
-		return err
-	}
-	if parentText := manifest.Annotations[artifact.AnnotationSnapshotParent]; parentText != "" {
-		parent, err := artifact.ParseDigest(parentText)
+	var chain []incrementalMetadata
+	var dirs []string
+	seen := map[artifact.Digest]bool{}
+	for current := snapshot; current != ""; {
+		if seen[current] {
+			return errors.New("snapshot parent chain contains a cycle")
+		}
+		seen[current] = true
+		if len(chain) > 64 {
+			return errors.New("snapshot parent chain is too deep")
+		}
+		record, dir, err := s.readMetadata(current)
 		if err != nil {
 			return err
 		}
-		if err := s.restore(ctx, parent, directory, depth+1); err != nil {
+		chain = append(chain, record)
+		dirs = append(dirs, dir)
+		current = record.Parent
+	}
+	if len(chain) == 0 {
+		return fmt.Errorf("snapshot %s has no rootfs layer", snapshot)
+	}
+	if err := os.RemoveAll(directory); err != nil {
+		return err
+	}
+	rootfs := filepath.Join(directory, "rootfs")
+	if err := os.MkdirAll(rootfs, 0o755); err != nil {
+		return err
+	}
+	// Apply oldest -> newest.
+	for index := len(chain) - 1; index >= 0; index-- {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-	} else if err := os.MkdirAll(filepath.Join(directory, "rootfs"), 0o755); err != nil {
-		return err
-	}
-	layers, _, err := image.CollectRootfsLayers(manifest, artifact.MediaTypeRootfsIncremental, artifact.MediaTypeRootfsIncrementalChunk)
-	if err != nil {
-		return err
-	}
-	if len(layers) == 0 {
-		return fmt.Errorf("snapshot %s has no incremental rootfs layer", snapshot)
-	}
-	layer := layers[0]
-	tmp, err := os.CreateTemp("", "paca-restore-*.tar.gz")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if layer.Descriptor != nil {
-		data, err := artifact.ReadAll(ctx, s.Store, layer.Descriptor.Digest, layer.Descriptor.Size)
-		if err != nil {
-			tmp.Close()
-			return err
-		}
-		if _, err := tmp.Write(data); err != nil {
-			tmp.Close()
-			return err
-		}
-	} else {
-		reader, err := layer.Open(ctx, s.Store)
-		if err != nil {
-			tmp.Close()
-			return err
-		}
-		_, copyErr := io.Copy(tmp, reader)
-		reader.Close()
-		if copyErr != nil {
-			tmp.Close()
-			return copyErr
+		layerPath := filepath.Join(dirs[index], chain[index].Layer)
+		cmd := exec.CommandContext(ctx, "tar", "--incremental", "-xzf", layerPath, "-C", rootfs)
+		var stderr limitedBuffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("apply incremental snapshot: %w: %s", err, stderr.String())
 		}
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	cmd := exec.Command("tar", "--incremental", "-xzf", tmpPath, "-C", filepath.Join(directory, "rootfs"))
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("apply incremental snapshot: %w: %s", err, stderr.String())
-	}
-	if err := writeSnapshotMetadata(ctx, s.Store, manifest, directory); err != nil {
-		return err
-	}
-	return nil
-}
-
-func writeSnapshotMetadata(ctx context.Context, store artifact.Store, manifest artifact.Manifest, directory string) error {
-	config, err := artifact.ReadAll(ctx, store, manifest.Config.Digest, manifest.Config.Size)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(directory, "config.json"), config, 0o644); err != nil {
-		return err
-	}
-	for _, descriptor := range manifest.Blobs {
-		if descriptor.MediaType != artifact.MediaTypeAgent {
+	// Copy metadata from the newest snapshot.
+	newestDir := dirs[0]
+	for _, name := range []string{"config.json", "agent.json"} {
+		data, err := os.ReadFile(filepath.Join(newestDir, name))
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		agent, err := artifact.ReadAll(ctx, store, descriptor.Digest, descriptor.Size)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(directory, "agent.json"), agent, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(directory, name), data, 0o644); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func putBlob(ctx context.Context, store artifact.Store, mediaType artifact.MediaType, data []byte) (artifact.Descriptor, error) {
-	digest := artifact.FromBytes(data)
-	if _, err := store.Put(ctx, digest, int64(len(data)), bytes.NewReader(data)); err != nil {
-		return artifact.Descriptor{}, err
-	}
-	return artifact.Descriptor{MediaType: mediaType, Digest: digest, Size: int64(len(data))}, nil
 }

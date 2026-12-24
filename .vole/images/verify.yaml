@@ -1,29 +1,40 @@
-# The image .vole/workflows/verify.yaml runs in. It carries the Go toolchain
-# (with gcc, so -race works), git and the ssh client, python3 for the link,
-# license, and installer checks, python3-venv for the docs environment, and
-# gnupg so the installer check compares the committed key's fingerprint.
-#
-# The base image carries Go 1.27.4. go.mod's toolchain directive selects
-# 1.27.5, which the job fetches through GOTOOLCHAIN=auto and caches under
-# /cache; the base image is pinned by digest so the compiler and scanner that
-# pass a push are the ones the release is built with.
-#
-# This is a Pacafile: Paca's authoring format, parsed by Paca's own package. The
-# policy Vole adds on top is in the Vole documentation, so the file is still
-# pinned by its exact bytes when a run is queued.
-#
-# Steps run as root in the Paca guest. The ci user is still present for tools
-# that call getpwuid().
+# The image .vole/workflows/verify.yaml runs in. The definition is
+# self-contained: it starts from the catalog's Ubuntu 24.04 rootfs and
+# installs Go 1.27.4 plus the packages the verify steps call. Vole stores no
+# images, so each capable runner builds it locally and caches it by definition
+# digest.
 
 name: verify
 platform:
   os: linux
   arch: amd64
-from: paca://rodent.software/paca/images/golang:1.27.4-bookworm-amd64@sha256:fa0aafc74e89bb9effb1de459f0a1c72636b255a30d3522591643f47154ef52a
+from: scratch
+bootstrap:
+  linux:
+    rootfs: ubuntu-24.04.5-amd64
 build:
   shell: /bin/sh -c
+  network: nat
   steps:
-    - run: apt-get update && apt-get install -y --no-install-recommends build-essential git openssh-client python3 python3-venv gnupg ca-certificates && rm -rf /var/lib/apt/lists/*
+    - run: |
+        set -eu
+        export DEBIAN_FRONTEND=noninteractive
+        rm -f /etc/resolv.conf
+        printf 'nameserver 192.168.127.1\n' > /etc/resolv.conf
+        apt-get update
+        apt-get install -y --no-install-recommends build-essential git git-lfs openssh-client python3 python3-venv python3-yaml gnupg ca-certificates curl xz-utils
+        rm -rf /var/lib/apt/lists/*
+        cd /tmp
+        curl -fsSLO https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+        expected=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' |
+          python3 -c 'import json,sys; print(next(f["sha256"] for r in json.load(sys.stdin) if r["version"] == "go1.27.4" for f in r["files"] if f["filename"] == "go1.27.4.linux-amd64.tar.gz"))')
+        echo "$expected  go1.27.4.linux-amd64.tar.gz" | sha256sum -c -
+        rm -rf /usr/local/go
+        tar --no-same-owner -C /usr/local -xzf go1.27.4.linux-amd64.tar.gz
+        rm -f go1.27.4.linux-amd64.tar.gz
+        ln -sf /usr/local/go/bin/go /usr/local/bin/go
+        ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+        go version
     - run: useradd --uid 1000 --create-home --shell /bin/sh ci
 image:
   env:

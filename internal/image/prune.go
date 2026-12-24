@@ -8,18 +8,16 @@ import (
 	"path/filepath"
 	"time"
 
-	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/run"
 )
 
 // PruneOptions bound what Prune removes.
 type PruneOptions struct {
-	// Images removes materialized or pulled image directories that no run
-	// references and that are older than Age. A local base that was imported
-	// from disk or a rootfs (source.json reference "import") and an older
-	// hand-built base without source.json are never removed by image pruning.
+	// Images removes built images that no run references and that are older
+	// than Age. Images built from a PacaFile can be rebuilt on the host, so
+	// they are safe to remove; hidden staging/build entries are never listed.
 	Images bool
-	// Age is the minimum age of an image or blob. Zero means any age.
+	// Age is the minimum age of an image. Zero means any age.
 	Age time.Duration
 	// DryRun reports what would be removed without removing it.
 	DryRun bool
@@ -31,19 +29,18 @@ type PruneOptions struct {
 
 // PruneResult describes what a prune reclaimed.
 type PruneResult struct {
-	BlobBytes  int64
 	ImageBytes int64
 	Images     []string
+	// LegacyStoreBytes is the size of an obsolete <home>/store directory that
+	// older Paca versions used for content-addressed image chunks, if removed.
+	LegacyStoreBytes int64
 }
 
 // Reclaimed is the total number of bytes removed.
-func (r PruneResult) Reclaimed() int64 { return r.BlobBytes + r.ImageBytes }
+func (r PruneResult) Reclaimed() int64 { return r.ImageBytes + r.LegacyStoreBytes }
 
-// Prune removes unreferenced artifact blobs and, with Images set, old pulled
-// or materialized VM images that no run references. Local base images imported
-// with `paca image import` (source.json reference "import") and older
-// hand-built bases without source.json are left alone because they cannot be
-// reproduced from a store.
+// Prune removes old built images that no run references. Images are host-local
+// and reproducible from their PacaFiles, so there is no blob store to sweep.
 func Prune(ctx context.Context, homeDir string, options PruneOptions) (PruneResult, error) {
 	if err := ctx.Err(); err != nil {
 		return PruneResult{}, err
@@ -74,10 +71,10 @@ func Prune(ctx context.Context, homeDir string, options PruneOptions) (PruneResu
 			inUse[state.ImageDirectory] = true
 		}
 		for _, img := range images {
-			if !materialized(img) || inUse[img.Name] || inUse[img.Dir] {
+			if !built(img) || inUse[img.Name] || inUse[img.Dir] {
 				continue
 			}
-			created := materializedAt(img)
+			created := builtAt(img)
 			if created.IsZero() || created.After(cutoff) {
 				continue
 			}
@@ -100,31 +97,42 @@ func Prune(ctx context.Context, homeDir string, options PruneOptions) (PruneResu
 		}
 	}
 
-	store, err := artifact.NewLocalStore(filepath.Join(homeDir, "store"))
-	if err != nil {
+	// Older Paca versions kept a content-addressed chunk store under
+	// <home>/store for Git LFS distribution. Host-local images no longer use
+	// it; reclaim it when it exists.
+	legacyStore := filepath.Join(homeDir, "store")
+	if info, err := os.Stat(legacyStore); err == nil && info.IsDir() {
+		size, sizeErr := directorySize(legacyStore)
+		if sizeErr != nil {
+			return result, sizeErr
+		}
+		if options.DryRun {
+			log(fmt.Sprintf("would remove legacy image store %s (%d bytes)", legacyStore, size))
+			result.LegacyStoreBytes += size
+		} else if err := os.RemoveAll(legacyStore); err != nil {
+			return result, err
+		} else {
+			log(fmt.Sprintf("removed legacy image store %s (%d bytes)", legacyStore, size))
+			result.LegacyStoreBytes += size
+		}
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return result, err
 	}
-	if options.DryRun {
-		// A dry run has no read-only prune, so let the caller see the age
-		// decision rather than pretend a write happened.
-		return result, nil
-	}
-	reclaimed, err := store.Prune(ctx, cutoff)
-	if err != nil {
-		return result, err
-	}
-	result.BlobBytes = reclaimed
 	return result, nil
 }
 
-// materialized reports whether an image can be reproduced from a Paca store.
-// Imported local bases cannot be, even though import records provenance in
-// source.json with the reference "import".
-func materialized(img Image) bool {
-	return img.Source != nil && img.Source.Reference != ImportReference
+// built reports whether an image was produced from a PacaFile and can
+// therefore be rebuilt on the host.
+func built(img Image) bool {
+	return img.Source != nil && img.Source.Definition != ""
 }
 
-func materializedAt(img Image) time.Time {
+func builtAt(img Image) time.Time {
+	if img.Source != nil && img.Source.BuiltAt != "" {
+		if parsed, err := time.Parse(time.RFC3339, img.Source.BuiltAt); err == nil {
+			return parsed
+		}
+	}
 	if img.Source != nil && img.Source.AssembledAt != "" {
 		if parsed, err := time.Parse(time.RFC3339, img.Source.AssembledAt); err == nil {
 			return parsed

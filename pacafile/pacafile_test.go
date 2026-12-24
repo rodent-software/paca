@@ -10,7 +10,7 @@ import (
 
 const validLinux = `version: v1alpha2
 name: alpine-base
-from: paca://forge.example.com/base/alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000
+from: base
 build:
   steps:
     - run: |
@@ -21,7 +21,7 @@ const macOSPacafile = `name: mac
 platform:
   os: macos
   arch: arm64
-from: paca://forge.example.com/base/macos@sha256:0000000000000000000000000000000000000000000000000000000000000000
+from: mac-base
 build:
   steps:
     - run: /usr/bin/true
@@ -62,16 +62,16 @@ func TestDefaultTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Target != "paca://local/alpine-base:latest" {
+	if plan.Target != "alpine-base" {
 		t.Fatalf("target = %q", plan.Target)
 	}
 	overridden, err := ResolveWithOptions(file, "linux", "amd64", ResolveOptions{
-		Target: "paca://forge.example.com/images/alpine:release",
+		Target: "custom-release",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overridden.Target != "paca://forge.example.com/images/alpine:release" {
+	if overridden.Target != "custom-release" {
 		t.Fatalf("target = %q", overridden.Target)
 	}
 }
@@ -96,9 +96,9 @@ func TestPlatformDerivedFromHost(t *testing.T) {
 
 func TestRejectOCIRef(t *testing.T) {
 	_, err := Parse([]byte(strings.Replace(validLinux,
-		"paca://forge.example.com/base/alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-		"oci://ghcr.io/library/alpine:latest", 1)))
-	if err == nil || !strings.Contains(err.Error(), "unsupported image reference scheme") {
+		"from: base",
+		"from: oci://ghcr.io/library/alpine:latest", 1)))
+	if err == nil || !strings.Contains(err.Error(), "must name a local base image") {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -140,7 +140,7 @@ metadata:
   name: old
 spec:
   from:
-    image: paca://local/base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: base
 `
 	_, err := Parse([]byte(legacy))
 	if err == nil || !strings.Contains(err.Error(), "old apiVersion/kind/spec envelope") {
@@ -236,62 +236,17 @@ func TestRejectCachedReboot(t *testing.T) {
 	}
 }
 
-func TestFloatingBasePolicy(t *testing.T) {
-	pinned, err := Parse([]byte(validLinux))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan, err := Resolve(pinned, "linux", "amd64"); err != nil {
-		t.Fatal(err)
-	} else if plan.FloatingBase {
-		t.Fatal("pinned base was reported as floating")
-	}
-
-	floatingText := strings.Replace(validLinux,
-		"paca://forge.example.com/base/alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-		"paca://forge.example.com/base/alpine:latest", 1)
-	floating, err := Parse([]byte(floatingText))
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := Resolve(floating, "linux", "amd64")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !plan.FloatingBase {
-		t.Fatal("floating base was not reported")
-	}
-	if _, err := ResolveWithOptions(floating, "linux", "amd64", ResolveOptions{RequirePinned: true}); err == nil || !strings.Contains(err.Error(), "not digest-pinned") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestPinFrom(t *testing.T) {
-	input := []byte(`# build recipe
-name: app
-from: paca://local/base:latest
-build:
-  steps:
-    - run: echo hello
-`)
-	digest := "sha256:4444444444444444444444444444444444444444444444444444444444444444"
-	out, err := PinFrom(input, "paca://local/base@"+digest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(out)
-	if !strings.Contains(text, "from: paca://local/base@"+digest) {
-		t.Fatalf("pinned output = %s", text)
-	}
-	if !strings.Contains(text, "# build recipe") {
-		t.Fatalf("comment was lost: %s", text)
-	}
-	file, err := Parse(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ResolveWithOptions(file, "linux", "amd64", ResolveOptions{RequirePinned: true}); err != nil {
-		t.Fatal(err)
+func TestRejectRemoteBaseReference(t *testing.T) {
+	for _, from := range []string{
+		"paca://forge.example.com/base/alpine:latest",
+		"file:///tmp/base",
+		"ssh://git@forge.example.com/paca.git/images/base:latest",
+		"team/base",
+	} {
+		text := strings.Replace(validLinux, "from: base", "from: "+from, 1)
+		if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "must name a local base image") {
+			t.Fatalf("from %q error = %v", from, err)
+		}
 	}
 }
 
@@ -366,7 +321,7 @@ func TestPlatformBootRemoved(t *testing.T) {
 
 func TestModifierNotValidOnAction(t *testing.T) {
 	copyStep := `name: x
-from: paca://local/b@sha256:0000000000000000000000000000000000000000000000000000000000000000
+from: base
 build:
   steps:
     - copy: {from: a, to: /a}
@@ -378,7 +333,7 @@ build:
 
 	rebootStep := `name: x
 platform: {os: macos, arch: arm64}
-from: paca://local/b@sha256:0000000000000000000000000000000000000000000000000000000000000000
+from: base
 build:
   steps:
     - reboot: {}
@@ -391,7 +346,7 @@ build:
 
 func TestMountMapForm(t *testing.T) {
 	text := `name: x
-from: paca://local/b@sha256:0000000000000000000000000000000000000000000000000000000000000000
+from: base
 build:
   secrets:
     token: /run/secrets/token
@@ -600,7 +555,7 @@ func TestLoadResolvesPathsRelativeToPacafile(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := `name: demo
-from: paca://local/base:latest
+from: base
 build:
   steps:
     - copy:

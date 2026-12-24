@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/windows"
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/home"
@@ -28,9 +27,9 @@ import (
 // Execute builds a Windows Paca image from a Pacafile. It boots a
 // differencing clone of the prepared base VHDX, runs each step through the
 // HvSocket agent, commits the disk, and saves the result as a Paca artifact.
-func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled, push bool, options Options) error {
+func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, cacheEnabled bool, options Options) error {
 	if plan.Platform.OS == "linux" {
-		return executeLinuxBuildWindows(plan, homeDir, secretSources, lockPath, cacheEnabled, push, options)
+		return executeLinuxBuildWindows(plan, homeDir, secretSources, lockPath, cacheEnabled, options)
 	}
 	if plan.Platform.OS != "windows" {
 		return fmt.Errorf("the windows builder only builds Windows and Linux guests, got %s", plan.Platform.OS)
@@ -50,10 +49,6 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	buildStart := time.Now()
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	store, err := artifact.NewLocalStore(home.Store(homeDir))
-	if err != nil {
-		return err
-	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
@@ -74,23 +69,11 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			return fmt.Errorf("load scratch base image: %w", err)
 		}
 	} else {
-		from, err := artifact.ParseReference(plan.File.From)
+		name, baseImage, digest, err := loadLocalBase(plan, homeDir)
 		if err != nil {
 			return err
 		}
-		manifest, err := store.Resolve(ctx, from)
-		if err != nil {
-			return fmt.Errorf("resolve base %s: %w", from, err)
-		}
-		baseName, err = ensureWindowsBaseImage(ctx, store, manifest, homeDir, log)
-		if err != nil {
-			return err
-		}
-		baseDigest = manifest.Digest
-		base, err = image.Load(home.ImageDir(homeDir, baseName))
-		if err != nil {
-			return fmt.Errorf("load base image: %w", err)
-		}
+		baseName, baseDigest, base = name, digest, baseImage
 	}
 	if base.Config.OS != "windows" {
 		return fmt.Errorf("base image %s is %s/%s, not windows", baseName, base.Config.OS, base.Config.Arch)
@@ -240,33 +223,9 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return err
 	}
-	out, err := artifact.ParseReference(plan.Target)
+	targetName, digest, err := publishBuild(plan, homeDir, built, policyData, baseDigest, contextDigest, log)
 	if err != nil {
 		return err
-	}
-	saveOptions := image.SaveOptions{
-		Log:         func(message string) { fmt.Fprintln(log, message) },
-		Annotations: buildAnnotations(plan, baseDigest, contextDigest),
-		Agent:       outputAgent(built),
-		Policy:      policyData,
-	}
-	digest, err := image.SaveWithOptions(ctx, built, out, store, saveOptions)
-	if err != nil {
-		return err
-	}
-	localName, err := materializeBuildTarget(ctx, homeDir, store, out, digest, log)
-	if err != nil {
-		return err
-	}
-	if push {
-		pushed, err := options.push(ctx, built, out, saveOptions)
-		if err != nil {
-			return err
-		}
-		if pushed != digest {
-			return fmt.Errorf("pushed digest %s differs from local digest %s", pushed, digest)
-		}
-		fmt.Fprintf(options.outputWriter(), "pushed %s (%s)\n", out.String(), pushed)
 	}
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
@@ -282,7 +241,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		return err
 	}
 	succeeded = true
-	reportBuildResult(options.outputWriter(), out, digest, localName)
+	reportBuildResult(options.outputWriter(), targetName, digest)
 	return nil
 }
 
@@ -332,48 +291,6 @@ func validateWindowsBuild(plan pacafile.Plan, secretSources map[string]string, h
 		}
 	}
 	return nil
-}
-
-// ensureWindowsBaseImage materializes a base artifact once and reuses it for
-// later builds under a hidden name that `paca image list` skips.
-func ensureWindowsBaseImage(ctx context.Context, store artifact.Store, manifest artifact.Manifest, homeDir string, log io.Writer) (string, error) {
-	name := ".paca-base-" + manifest.Digest.Hex()
-	directory := home.ImageDir(homeDir, name)
-	valid := func() bool {
-		base, err := image.Load(directory)
-		if err != nil || base.Source == nil || base.Source.Digest != manifest.Digest.String() {
-			return false
-		}
-		if _, err := os.Stat(base.DiskPath()); err != nil {
-			return false
-		}
-		return base.Agent != nil
-	}
-	if valid() {
-		return name, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(directory), 0o755); err != nil {
-		return "", err
-	}
-	lock, err := os.OpenFile(directory+".lock", os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return "", err
-	}
-	defer lock.Close()
-	var overlapped windows.Overlapped
-	if err := windows.LockFileEx(windows.Handle(lock.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &overlapped); err != nil {
-		return "", err
-	}
-	defer windows.UnlockFileEx(windows.Handle(lock.Fd()), 0, 1, 0, &overlapped)
-	if valid() {
-		return name, nil
-	}
-	if _, err := image.Materialize(ctx, manifest, name, directory, true, store, func(message string) {
-		fmt.Fprintln(log, message)
-	}); err != nil {
-		return "", err
-	}
-	return name, nil
 }
 
 type windowsBuild struct {

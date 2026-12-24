@@ -3,7 +3,6 @@
 package build
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,8 +16,6 @@ import (
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
-	"rodent.software/paca/internal/home"
-	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/run"
 	"rodent.software/paca/internal/runtime"
 	"rodent.software/paca/pacafile"
@@ -39,10 +36,6 @@ func checkLockPrebuild(plan pacafile.Plan, homeDir, lockPath string) error {
 	if err != nil {
 		return err
 	}
-	store, err := artifact.NewLocalStore(home.Store(homeDir))
-	if err != nil {
-		return err
-	}
 	base := ""
 	if plan.File.IsScratch() {
 		if plan.ScratchDigest == "" {
@@ -50,15 +43,11 @@ func checkLockPrebuild(plan pacafile.Plan, homeDir, lockPath string) error {
 		}
 		base = lockBase(plan, plan.ScratchDigest)
 	} else {
-		from, err := artifact.ParseReference(plan.File.From)
+		_, _, baseDigest, err := loadLocalBase(plan, homeDir)
 		if err != nil {
-			return fmt.Errorf("from: %w", err)
+			return err
 		}
-		manifest, err := store.Resolve(context.Background(), from)
-		if err != nil {
-			return fmt.Errorf("resolve base %s: %w", from, err)
-		}
-		base = manifest.Digest.String()
+		base = baseDigest.String()
 	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
@@ -363,24 +352,6 @@ func envPairs(base, step map[string]string) []string {
 	return out
 }
 
-// builderProvenance returns the builder name and version recorded in the
-// artifact and lockfile.
-func builderProvenance(plan pacafile.Plan) (name, version string) {
-	switch plan.Backend {
-	case "linux-rootfs":
-		if plan.HostOS == "windows" {
-			return plan.Backend, windowsHCSLinuxBuilderVersion
-		}
-		return plan.Backend, linuxBuilderVersion
-	case "macos-vz":
-		return plan.Backend, macosBuilderVersion
-	case "windows-hcs":
-		return plan.Backend, windowsBuilderVersion
-	default:
-		return plan.Backend, "unknown"
-	}
-}
-
 // buildContextDigest hashes the declared context when it can affect the build.
 // A build with no context and only absolute copy sources has no context input.
 func buildContextDigest(plan pacafile.Plan, lockPath string) (artifact.Digest, error) {
@@ -427,53 +398,4 @@ func buildContextDigest(plan pacafile.Plan, lockPath string) (artifact.Digest, e
 		fmt.Fprintf(hash, "%s\x00%s\n", item.label, digest)
 	}
 	return artifact.Digest("sha256:" + hex.EncodeToString(hash.Sum(nil))), nil
-}
-
-// outputPolicy resolves the default policy saved with a build. An explicit
-// image.policy in the Pacafile overrides any policy inherited from the base
-// image, and the policy is stored as a content-addressed artifact blob.
-func outputPolicy(plan pacafile.Plan, built image.Image) ([]byte, artifact.Digest, error) {
-	data, _, err := pacafile.ResolvePolicy(plan.File)
-	if err != nil {
-		return nil, "", err
-	}
-	if data == nil && len(built.Policy) > 0 {
-		data = built.Policy
-	}
-	var digest artifact.Digest
-	if len(data) > 0 {
-		digest = artifact.FromBytes(data)
-	}
-	return data, digest, nil
-}
-
-// buildAnnotations returns the provenance annotations written to the output
-// manifest.
-func buildAnnotations(plan pacafile.Plan, base, context artifact.Digest) map[string]string {
-	builder, version := builderProvenance(plan)
-	baseValue := base.String()
-	if plan.File.IsScratch() {
-		baseValue = "scratch:" + base.String()
-	}
-	annotations := map[string]string{
-		artifact.AnnotationPacafile:       plan.File.Digest.String(),
-		artifact.AnnotationBuilder:        builder,
-		artifact.AnnotationBuilderVersion: version,
-		artifact.AnnotationBase:           baseValue,
-	}
-	if context != "" {
-		annotations[artifact.AnnotationContext] = context.String()
-	}
-	return annotations
-}
-
-// outputAgent returns an agent marker without the local install timestamp, so
-// saving an unchanged build produces a stable artifact.
-func outputAgent(img image.Image) *image.AgentMarker {
-	if img.Agent == nil {
-		return nil
-	}
-	marker := *img.Agent
-	marker.InstalledAt = ""
-	return &marker
 }
