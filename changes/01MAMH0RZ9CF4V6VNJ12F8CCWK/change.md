@@ -1,11 +1,15 @@
 ---
 title: "Build all images from PacaFiles on the local host"
-state: open
+state: merged
 author: keenan
 base: main
 head: fe1b8a9b0e610f159fcc4b12f74d33f2413def1c
 head_ref: feat/local-pacafile-images
 created: 2026-12-24T17:19:13Z
+merged_base: 191518f6b8ebaf851211b084f974078a799d4681
+merged_head: fe1b8a9b0e610f159fcc4b12f74d33f2413def1c
+merged_by: keenan
+merged_at: 2026-12-24T18:10:05Z
 ---
 ## Summary
 
