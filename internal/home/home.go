@@ -24,8 +24,8 @@ func Dir() (string, error) {
 	return filepath.Join(userHome, ".paca"), nil
 }
 
-func VMs(dir string) string   { return filepath.Join(dir, "vms") }
-func Runs(dir string) string  { return filepath.Join(dir, "runs") }
+func VMs(dir string) string  { return filepath.Join(dir, "vms") }
+func Runs(dir string) string { return filepath.Join(dir, "runs") }
 func AuditNetwork(dir string) string {
 	return filepath.Join(dir, "audit", "network")
 }

@@ -192,16 +192,16 @@ func identityDigest(config Config, agent *AgentMarker, policy []byte, source Sou
 	// still covering every reproducible input: recipe, base, builder, config,
 	// agent marker and policy.
 	basis := struct {
-		Config           Config        `json:"config"`
-		Agent            *AgentMarker  `json:"agent,omitempty"`
-		Policy           string        `json:"policy,omitempty"`
-		Definition       string        `json:"definition,omitempty"`
-		DefinitionDigest string        `json:"definitionDigest,omitempty"`
-		Base             string        `json:"base,omitempty"`
-		Builder          string        `json:"builder,omitempty"`
-		BuilderVersion   string        `json:"builderVersion,omitempty"`
-		Context          string        `json:"context,omitempty"`
-		PolicyDigest     string        `json:"policyDigest,omitempty"`
+		Config           Config       `json:"config"`
+		Agent            *AgentMarker `json:"agent,omitempty"`
+		Policy           string       `json:"policy,omitempty"`
+		Definition       string       `json:"definition,omitempty"`
+		DefinitionDigest string       `json:"definitionDigest,omitempty"`
+		Base             string       `json:"base,omitempty"`
+		Builder          string       `json:"builder,omitempty"`
+		BuilderVersion   string       `json:"builderVersion,omitempty"`
+		Context          string       `json:"context,omitempty"`
+		PolicyDigest     string       `json:"policyDigest,omitempty"`
 	}{
 		Config:           config,
 		Agent:            marker,
@@ -224,25 +224,25 @@ func identityDigest(config Config, agent *AgentMarker, policy []byte, source Sou
 
 // Summary is the JSON shape `paca image inspect --json` exposes.
 type Summary struct {
-	Name         string     `json:"name"`
-	Reference    string     `json:"reference,omitempty"`
-	Digest       string     `json:"digest,omitempty"`
-	OS           string     `json:"os"`
-	Arch         string     `json:"arch"`
-	Driver       string     `json:"driver"`
-	DiskFormat   string     `json:"diskFormat"`
-	VTPM         bool       `json:"vtpm,omitempty"`
-	DiskBytes    int64      `json:"diskBytes"`
-	NVRAMBytes   int64      `json:"nvramBytes,omitempty"`
-	Prepared     bool       `json:"prepared"`
-	AgentPort    uint32     `json:"agentPort,omitempty"`
-	AgentProtocol int       `json:"agentProtocol,omitempty"`
-	InstalledAt  string     `json:"installedAt,omitempty"`
-	AssembledAt  string     `json:"assembledAt,omitempty"`
-	PolicyDigest string     `json:"policyDigest,omitempty"`
-	Definition   string     `json:"definition,omitempty"`
-	Base         string     `json:"base,omitempty"`
-	BuiltAt      string     `json:"builtAt,omitempty"`
+	Name          string `json:"name"`
+	Reference     string `json:"reference,omitempty"`
+	Digest        string `json:"digest,omitempty"`
+	OS            string `json:"os"`
+	Arch          string `json:"arch"`
+	Driver        string `json:"driver"`
+	DiskFormat    string `json:"diskFormat"`
+	VTPM          bool   `json:"vtpm,omitempty"`
+	DiskBytes     int64  `json:"diskBytes"`
+	NVRAMBytes    int64  `json:"nvramBytes,omitempty"`
+	Prepared      bool   `json:"prepared"`
+	AgentPort     uint32 `json:"agentPort,omitempty"`
+	AgentProtocol int    `json:"agentProtocol,omitempty"`
+	InstalledAt   string `json:"installedAt,omitempty"`
+	AssembledAt   string `json:"assembledAt,omitempty"`
+	PolicyDigest  string `json:"policyDigest,omitempty"`
+	Definition    string `json:"definition,omitempty"`
+	Base          string `json:"base,omitempty"`
+	BuiltAt       string `json:"builtAt,omitempty"`
 }
 
 // Driver returns the hypervisor driver name for this guest OS. The driver is a

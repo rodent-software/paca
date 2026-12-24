@@ -43,6 +43,7 @@ func (i Image) RootfsLayers() ([]string, error) {
 	}
 	return layers, nil
 }
+
 // NormalizeRootfsArchive rewrites a rootfs tar (gzip, xz or plain) as a
 // reproducible gzip layer: same content, modes, ownership and links, with
 // normalized names and mtimes. It validates entry names without extracting

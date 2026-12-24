@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"

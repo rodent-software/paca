@@ -169,7 +169,7 @@ on Windows), the embedded guest agents, and the Windows HCS runtime.`)
 
 func buildCommand(args []string) {
 	var (
-		file          = "Pacafile"
+		file       = "Pacafile"
 		checkOnly  bool
 		printPlan  bool
 		showSchema bool

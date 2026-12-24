@@ -16,10 +16,10 @@ import (
 // directory. Config, Agent and Policy override the corresponding files read
 // from the built image when set.
 type PublishOptions struct {
-	Config  *Config
-	Agent   *AgentMarker
-	Policy  []byte
-	Source  Source
+	Config *Config
+	Agent  *AgentMarker
+	Policy []byte
+	Source Source
 }
 
 // Publish writes a completed build directly to <home>/vms/<name>, replacing any
