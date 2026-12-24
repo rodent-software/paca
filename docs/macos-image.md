@@ -44,7 +44,7 @@ For a private mirror or a restore image not in the built-in catalog, replace
 the source name with an explicit `{url: ..., sha256: ...}` mapping.
 
 The first build downloads the multi-gigabyte restore image and installs macOS,
-so it takes substantially longer than a derived build. The host must have
+so it takes substantially longer than a build with package-only steps. The host must have
 Virtualization.framework and the `com.apple.security.virtualization` entitlement
 (the release binary and `scripts/build-agents.sh` host binary already do).
 `bootstrap.macos.diskSize` defaults to 64GiB. A `file://` URL can point at an

@@ -51,7 +51,7 @@ different edition/version, use an explicit `{url: ..., sha256: ...}` mapping.
 `bootstrap.windows.imageIndex` defaults to 1 and selects the image in the ISO;
 `productKey` is optional for unattended Setup. `bootstrap.windows.diskSize`
 defaults to 64GiB. The first build downloads the ISO (multi-gigabyte), installs
-Windows, reboots as needed, and takes substantially longer than a derived build.
+Windows, reboots as needed, and takes substantially longer than a build with package-only steps.
 Sources are cached under `<home>/cache/bootstrap/`. Windows evaluation media and
 licensing are the host operator's responsibility.
 
@@ -82,5 +82,5 @@ Run the following command on the host. The guest should print `hello`.
 paca run win-base -- cmd.exe /c echo hello
 ```
 
-Use the image to [start a named VM](runs.md) or [build a derived Windows
+Use the image to [start a named VM](runs.md) or [build a custom Windows
 image](build-image.md#windows-images).

@@ -107,6 +107,15 @@ func (b *Bootstrap) UnmarshalYAML(node *yaml.Node) error {
 		if err := checkKeys(node, keySet("linux", "macos", "windows"), "bootstrap"); err != nil {
 			return err
 		}
+		if err := checkKeys(mappingValue(node, "linux"), keySet("rootfs"), "bootstrap.linux"); err != nil {
+			return err
+		}
+		if err := checkKeys(mappingValue(node, "macos"), keySet("restoreImage", "diskSize"), "bootstrap.macos"); err != nil {
+			return err
+		}
+		if err := checkKeys(mappingValue(node, "windows"), keySet("iso", "diskSize", "imageIndex", "productKey"), "bootstrap.windows"); err != nil {
+			return err
+		}
 		type plain Bootstrap
 		var decoded plain
 		if err := node.Decode(&decoded); err != nil {

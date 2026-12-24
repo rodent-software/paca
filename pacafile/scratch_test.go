@@ -73,6 +73,7 @@ func TestScratchBootstrapValidation(t *testing.T) {
 		{"both platforms", base + "bootstrap:\n  linux:\n    rootfs: {url: https://example.test/a.tar.gz, sha256: " + testSHA + "}\n  windows:\n    iso: {url: https://example.test/a.iso, sha256: " + testSHA + "}\n", "exactly one"},
 		{"bad source scheme", base + "bootstrap:\n  linux:\n    rootfs: {url: oci://example.test/a, sha256: " + testSHA + "}\n", "must use https"},
 		{"bad checksum", base + "bootstrap:\n  linux:\n    rootfs: {url: https://example.test/a.tar.gz, sha256: nope}\n", "sha256"},
+		{"unknown nested field", base + "bootstrap:\n  linux:\n    rootfs: alpine-3.22.8-amd64\n    extra: true\n", "field extra not found"},
 	}
 	for _, tc := range tests {
 		if _, err := Parse([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {

@@ -277,16 +277,17 @@ actions/cache/secret/cache mounts, declared mounts, warnings, target, and the
 effective `shell`, `workdir`, `user`, `network`, `cpu` and `memory`. Combine
 `--check --print-plan` for full validation plus the plan.
 
-A Linux build runs a writable rootfs VM, executes the steps through the agent,
-and publishes the result directly into `<home>/vms/<target>`. A macOS build
-boots a clone of the prepared base, provisions it, commits the disk/NVRAM, and
-publishes the local image. A Windows build boots a differencing clone of the
-prepared VHDX base (with a vTPM and Secure Boot when `build.vtpm: true`), runs
-the steps through the HvSocket agent, flattens the committed disk, and publishes
-the local VHDX image. On Windows, a Linux plan runs in an HCS Linux guest:
-rootfs layers stay as gzip tar files on the host, are extracted into guest
-tmpfs, steps run through the product AF_VSOCK agent, and the committed rootfs is
-normalized and streamed back into the local image directory. See
+A Linux build imports the bootstrap rootfs archive, runs a writable disk-backed
+rootfs VM, executes the steps through the agent, and publishes the result
+directly into `<home>/vms/<target>`. A macOS build installs macOS from the
+restore image, provisions the guest, runs the steps, commits the disk/NVRAM,
+and publishes the local image. A Windows build installs Windows from the ISO
+(with a vTPM and Secure Boot when `build.vtpm: true`), runs the steps through the
+HvSocket agent, flattens the committed disk, and publishes the local VHDX image.
+On Windows, a Linux plan runs in an HCS Linux guest: rootfs layers stay as gzip
+tar files on the host, are extracted into guest tmpfs, steps run through the
+product AF_VSOCK agent, and the committed rootfs is normalized and streamed
+back into the local image directory. See
 [Install Paca](install.md#linux-guest-assets) for Linux guest assets.
 
 Build secrets use `--secret id=store:NAME`, `--secret id=env:VAR`,
