@@ -47,22 +47,34 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return err
 	}
-	from, err := artifact.ParseReference(plan.File.From)
-	if err != nil {
-		return err
-	}
-	manifest, err := store.Resolve(ctx, from)
-	if err != nil {
-		return fmt.Errorf("resolve base %s: %w", from, err)
-	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	baseName, err := ensureBaseImage(ctx, store, manifest, homeDir, log)
-	if err != nil {
-		return err
+	var baseName string
+	var baseDigest artifact.Digest
+	if plan.File.IsScratch() {
+		base, err := scratchMacOSBase(ctx, plan, homeDir, suffix, log)
+		if err != nil {
+			return err
+		}
+		baseName, baseDigest = base.Name, base.Digest
+		defer base.Cleanup()
+	} else {
+		from, err := artifact.ParseReference(plan.File.From)
+		if err != nil {
+			return err
+		}
+		manifest, err := store.Resolve(ctx, from)
+		if err != nil {
+			return fmt.Errorf("resolve base %s: %w", from, err)
+		}
+		baseName, err = ensureBaseImage(ctx, store, manifest, homeDir, log)
+		if err != nil {
+			return err
+		}
+		baseDigest = manifest.Digest
 	}
 
 	secretTargets := map[string]string{}
@@ -85,7 +97,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		snapshotter := macossnapshot.New(filepath.Join(homeDir, "cache", "build", "snapshots"), homeDir, func(message string) {
 			fmt.Fprintln(log, message)
 		})
-		stepCache = newMacStepCache(cacheStore, snapshotter, manifest.Digest,
+		stepCache = newMacStepCache(cacheStore, snapshotter, baseDigest,
 			plan.Platform.OS+"/"+plan.Platform.Arch)
 	}
 	cacheShares := make([]run.Share, 0, len(plan.File.Build.Caches))
@@ -179,7 +191,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 	saveOptions := image.SaveOptions{
 		Log:         func(message string) { fmt.Fprintln(log, message) },
-		Annotations: buildAnnotations(plan, manifest.Digest, contextDigest),
+		Annotations: buildAnnotations(plan, baseDigest, contextDigest),
 		Agent:       outputAgent(built),
 		Policy:      policyData,
 	}
@@ -204,7 +216,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           manifest.Digest.String(),
+		Base:           lockBase(plan, baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,

@@ -61,6 +61,16 @@ type VZConfig struct {
 	// the filehandle network attachment. It is only read when spec.Network is
 	// "filehandle".
 	NetworkFD int
+	// Provisioning configures a freshly installed macOS guest's first boot.
+	Provisioning *GuestProvisioning
+}
+
+// GuestProvisioning describes first-boot guest account setup for a freshly
+// installed macOS image.
+type GuestProvisioning struct {
+	FullName string
+	Username string
+	Password string
 }
 
 // HCSConfig holds Hyper-V/HCS guest options.
