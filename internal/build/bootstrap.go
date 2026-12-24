@@ -110,14 +110,9 @@ func resolveBootstrapSource(ctx context.Context, homeDir string, source pacafile
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
 		return "", fmt.Errorf("%s URL must use https://, http:// or file://", label)
 	}
-	base := filepath.Base(parsed.Path)
-	if base == "" || base == "." || base == "/" {
-		base = "source"
-	}
 	dir := filepath.Join(homeDir, "cache", "bootstrap", expected.Hex())
-	target := filepath.Join(dir, base)
-	if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() {
-		return target, nil
+	if cached, ok := cachedBootstrapFile(dir); ok {
+		return cached, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -159,11 +154,36 @@ func resolveBootstrapSource(ctx context.Context, homeDir string, source pacafile
 	if artifact.Digest("sha256:"+actual) != expected {
 		return "", fmt.Errorf("%s checksum mismatch: got sha256:%s, want %s", label, actual, expected)
 	}
+	base := filepath.Base(response.Request.URL.Path)
+	if base == "" || base == "." || base == "/" {
+		base = "source"
+	}
+	target := filepath.Join(dir, base)
+	if cached, ok := cachedBootstrapFile(dir); ok {
+		return cached, nil
+	}
 	if err := os.Rename(tmpName, target); err != nil {
 		return "", err
 	}
 	logf("fetched %s (%d bytes in %s)", label, written, time.Since(start).Round(time.Second))
 	return target, nil
+}
+
+func cachedBootstrapFile(dir string) (string, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path, true
+		}
+	}
+	return "", false
 }
 
 func fileURLPath(parsed *url.URL) (string, error) {
