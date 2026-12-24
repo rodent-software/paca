@@ -515,12 +515,32 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 }
 
 func configureNetwork(_ context.Context, client *guest.Client, state run.State, policyRun bool) error {
-	address := staticAddress("run:" + state.Name)
-	gateway := "192.168.64.1"
-	if policyRun {
-		address = guestNetworkIP
-		gateway = guestGatewayIP
+	if !policyRun {
+		var output strings.Builder
+		status, err := client.Exec(protocol.ExecRequest{
+			Command: []string{"/bin/sh", "-c", macOSDHCPNetworkScript()},
+		}, guest.ExecOptions{
+			Timeout:  90 * time.Second,
+			OnStdout: func(data []byte) { output.Write(data) },
+		})
+		if err != nil || status != 0 {
+			return fmt.Errorf("could not configure guest networking: %v %s", err, output.String())
+		}
+		var address string
+		for _, line := range strings.Split(output.String(), "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				address = line
+			}
+		}
+		if net.ParseIP(address) == nil {
+			return fmt.Errorf("could not configure guest networking: guest returned no IPv4 address: %q", output.String())
+		}
+		state.GuestIP = &address
+		_ = state.Save()
+		return nil
 	}
+	address := guestNetworkIP
+	gateway := guestGatewayIP
 	script := macOSNetworkScript(address, gateway)
 	var output strings.Builder
 	status, err := client.Exec(protocol.ExecRequest{Command: []string{"/bin/sh", "-c", script}}, guest.ExecOptions{
@@ -531,12 +551,30 @@ func configureNetwork(_ context.Context, client *guest.Client, state run.State, 
 		return fmt.Errorf("could not configure guest networking: %v %s", err, output.String())
 	}
 	state.GuestIP = &address
-	if policyRun {
-		state.GuestGateway = gateway
-		state.GuestPrefix = 24
-	}
+	state.GuestGateway = gateway
+	state.GuestPrefix = 24
 	_ = state.Save()
 	return nil
+}
+
+// macOSDHCPNetworkScript waits for VZ's NAT DHCP lease and reports the address.
+// Letting macOS configure the interface through DHCP keeps mDNSResponder's DNS
+// resolver in sync; overriding en0 with ifconfig races the lease and leaves
+// hostnames unresolvable even though the address is correct.
+func macOSDHCPNetworkScript() string {
+	return `set -eu
+addr=""
+for i in $(seq 1 600); do
+  addr=$(/sbin/ifconfig en0 2>/dev/null | /usr/bin/awk '/inet /{print $2; exit}')
+  if [ -n "$addr" ]; then break; fi
+  sleep 0.1
+done
+if [ -z "$addr" ]; then
+  echo "en0 did not get a DHCP address" >&2
+  exit 1
+fi
+sleep 1
+printf '%s\n' "$addr"`
 }
 
 func macOSNetworkScript(address, gateway string) string {
