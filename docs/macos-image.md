@@ -14,16 +14,14 @@ The host downloads and verifies media with the restore image's SHA-256 before
 installing. Sources are cached under `<home>/cache/bootstrap/`.
 
 ```yaml
-name: macos-base
+name: macos-27.3.1-arm64
 from: scratch
 platform:
   os: macos
   arch: arm64
 bootstrap:
   macos:
-    restoreImage:
-      url: https://updates.cdn-apple.com/2026FallFCS/b4fd2908-58c9-4027-b19b-0a631089ba22/UniversalMac_27.3.1_26C91_Restore.ipsw
-      sha256: sha256:92b0957141a4685d6beed7c9b8c58b2384ca18c28c3bac627b0aa9e0c45845e8
+    restoreImage: macos-27.3.1-arm64
     diskSize: 64GiB
 build:
   steps:
@@ -31,9 +29,13 @@ build:
 ```
 
 ```sh
-paca build -f Pacafile --check
-paca build -f Pacafile -t paca://rodent.software/paca/images/macos:27.3.1-arm64 --push
+paca image bootstrap macos-27.3.1-arm64
+# or generate and edit the recipe yourself:
+paca init --scratch macos Pacafile  # then edit/run with paca build -f Pacafile
 ```
+
+For a private mirror or a restore image not in the built-in catalog, replace
+the source name with an explicit `{url: ..., sha256: ...}` mapping.
 
 The first build downloads the multi-gigabyte restore image and installs macOS,
 so it takes substantially longer than a derived build. The host must have

@@ -21,9 +21,7 @@ from: paca://forge.example.com/base/macos@sha256:...   # required; or scratch wi
 
 bootstrap:               # required only when from: scratch; pick the platform
   macos:                 # linux | macos | windows
-    restoreImage:        # platform installation media, verified by SHA-256
-      url: https://example.com/Restore.ipsw
-      sha256: sha256:...
+    restoreImage: macos-27.3.1-arm64  # built-in catalog name, or {url, sha256}
     diskSize: 64GiB      # macos/windows optional, default 64GiB
 
 platform:                # optional; defaults to the host
@@ -172,9 +170,7 @@ platform:
   arch: arm64
 bootstrap:
   macos:
-    restoreImage:
-      url: https://updates.cdn-apple.com/.../Restore.ipsw
-      sha256: sha256:...
+    restoreImage: macos-27.3.1-arm64
     diskSize: 64GiB
 build:
   steps:
@@ -189,9 +185,7 @@ platform:
   arch: amd64
 bootstrap:
   windows:
-    iso:
-      url: https://example.com/windows.iso
-      sha256: sha256:...
+    iso: windows-11-enterprise-eval-amd64
     diskSize: 64GiB
     imageIndex: 1                # optional, default 1
 build:
@@ -208,21 +202,36 @@ platform:
   arch: amd64
 bootstrap:
   linux:
-    rootfs:
-      url: https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.8-x86_64.tar.gz
-      sha256: sha256:...
+    rootfs: alpine-3.22.8-amd64
 build:
   steps:
     - run: cat /etc/alpine-release
 ```
 
-Source URLs accept `https://`, `http://` and `file://`. Every source requires a
+`restoreImage`, `iso` and `rootfs` normally name a **built-in catalog source**
+such as `macos-27.3.1-arm64`, `windows-11-enterprise-eval-amd64`, or
+`ubuntu-24.04.5-amd64`. The catalog stores the official media URL and pinned
+SHA-256 in Paca; run `paca image bootstrap --list` to see the available names,
+or `paca image bootstrap macos-27.3.1-arm64` to build one directly. For a
+private mirror or a version not in the catalog, write an explicit mapping
+instead:
+
+```yaml
+bootstrap:
+  macos:
+    restoreImage:
+      url: https://mirror.example.com/Restore.ipsw
+      sha256: sha256:...
+```
+
+Explicit source URLs accept `https://`, `http://` and `file://` and require a
 `sha256` checksum. Remote media is downloaded once to
-`<home>/cache/bootstrap/<sha256>/` and reused; a local `file://` source is
-verified in place. Paca does not download or verify media during `--check`; it
-validates the declarations. `--pin` does not apply to a scratch base: the source
-checksums are the pinned inputs, and the lockfile records `base:
-scratch:<bootstrap-digest>`.
+`<home>/cache/bootstrap/<sha256>/` and reused; interrupted downloads resume,
+and a local `file://` source is verified in place. `paca source list`,
+`paca source verify <catalog-name>` and `paca source prune` manage the cache.
+Paca does not download or verify media during `--check`; it validates the
+declarations. `--pin` does not apply to a scratch base: the source checksums are
+the pinned inputs, and the lockfile records `base: scratch:<bootstrap-digest>`.
 
 Platform bootstraps:
 
@@ -246,6 +255,10 @@ Platform bootstraps:
 
 ```sh
 paca init                                   # write a starter Pacafile
+paca init --scratch macos-27.3.1-arm64      # starter Pacafile from the catalog
+paca image bootstrap macos-27.3.1-arm64     # download, install, and build by name
+paca image bootstrap --list                 # available catalog media
+paca source list | paca source prune        # inspect or clear cached media
 paca build -f Pacafile --check              # validate, no VM
 paca build -f Pacafile --print-plan         # validate files and show the plan
 paca build -f Pacafile -t paca://forge.example.com/images/macos:latest

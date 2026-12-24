@@ -15,16 +15,14 @@ through HCS, installs the selected image onto a new VHDX, installs the
 Windows guest.
 
 ```yaml
-name: windows-base
+name: windows-11-enterprise-eval-amd64
 from: scratch
 platform:
   os: windows
   arch: amd64
 bootstrap:
   windows:
-    iso:
-      url: https://go.microsoft.com/fwlink/p/?linkid=2289031
-      sha256: sha256:755a90d43e826a74b9e1932a34788b898e028272439b777e5593dee8d53622ae
+    iso: windows-11-enterprise-eval-amd64
     diskSize: 64GiB
     imageIndex: 1
 build:
@@ -34,9 +32,15 @@ build:
 ```
 
 ```powershell
-paca.exe build -f Pacafile --check
-paca.exe build -f Pacafile -t paca://rodent.software/paca/images/windows:11-amd64 --push
+paca.exe image bootstrap windows-11-enterprise-eval-amd64
+# or generate and edit the recipe:
+paca.exe init --scratch windows Pacafile
+paca.exe build -f Pacafile
 ```
+
+`--source C:\path\to\Win11.iso` uses a local installation ISO instead of
+downloading from the catalog (the catalog's SHA-256 is still verified). For a
+different edition/version, use an explicit `{url: ..., sha256: ...}` mapping.
 
 `bootstrap.windows.imageIndex` defaults to 1 and selects the image in the ISO;
 `productKey` is optional for unattended Setup. `bootstrap.windows.diskSize`

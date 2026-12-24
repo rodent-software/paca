@@ -144,8 +144,16 @@ installation media without an existing Paca image:
   ISO with an unattended answer file and the embedded guest agent on a
   Hyper-V/HCS host.
 
-All bootstrap sources are verified by SHA-256 and cached under
-`<home>/cache/bootstrap/`. See [Scratch builds](pacafile.md#scratch-builds),
+The built-in catalog (`images/catalog.yaml`) maps names such as
+`alpine-3.22.8-amd64`, `macos-27.3.1-arm64`, and
+`windows-11-enterprise-eval-amd64` to official media URLs, pinned SHA-256
+values, and default sizes. Build one directly with
+`paca image bootstrap <name>` (or `paca init --scratch <name>` to generate an
+editable Pacafile); use an explicit `url`/`sha256` mapping for a private mirror
+or another version. All bootstrap sources are verified by SHA-256 and cached
+under `<home>/cache/bootstrap/`; `paca source list`, `paca source verify`, and
+`paca source prune` inspect or clean the cache. See
+[Scratch builds](pacafile.md#scratch-builds),
 [Prepare a macOS image](macos-image.md), and
 [Prepare a Windows image](windows.md) for examples and host requirements.
 

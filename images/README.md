@@ -64,18 +64,30 @@ is the matching recipe for an arm64 host.
 
 ## Build from scratch
 
-The `alpine-*.Pacafile` and `ubuntu-*.Pacafile` recipes under this directory
-declare `from: scratch`. They download the distribution's own rootfs archive,
-verify its pinned SHA-256, install Paca's agent, and then run the listed build
-steps. A runner that lacks an image built from one of these recipes can build
-it without any prebuilt Paca base:
+The `alpine-*.Pacafile`, `ubuntu-*.Pacafile`, `macos-*.Pacafile`, and
+`windows-*.Pacafile` recipes declare `from: scratch` and reference a named
+source from the built-in [catalog](catalog.yaml), so recipes do not spell out
+vendor URLs. Build one directly without choosing a URL:
+
+```sh
+paca image bootstrap --list
+paca image bootstrap alpine-3.22.8-amd64
+paca image bootstrap alpine-3.22.8-amd64 -t paca://rodent.software/paca/images/alpine:3.22.8-amd64 --push
+paca image bootstrap macos-27.3.1-arm64
+paca image bootstrap windows-11-enterprise-eval-amd64 --source C:\path\to\Win11.iso
+```
+
+Or build an editable recipe:
 
 ```sh
 paca build -f images/alpine-3.22.8-amd64.Pacafile \
   -t paca://rodent.software/paca/images/alpine:3.22.8-amd64 --push
-paca build -f images/ubuntu-24.04.5-amd64.Pacafile \
-  -t paca://rodent.software/paca/images/ubuntu:24.04.5-amd64 --push
 ```
+
+The catalog holds only metadata (official URLs, pinned SHA-256 values, default
+disk sizes, and a probe command); OS media is downloaded and verified locally,
+cached under `<home>/cache/bootstrap/`, and never committed here. `paca source
+list`, `paca source verify <name>`, and `paca source prune` manage the cache.
 
 The matching arm64 recipes use the arm64 rootfs archives. Build recipes for the
 host architecture or let a matching runner build and push them. The Linux
@@ -85,11 +97,11 @@ See [Scratch builds](../docs/pacafile.md#scratch-builds).
 
 The macOS and Windows base recipes also build from installation media:
 
-- `macos-27.3.1-arm64.Pacafile` downloads Apple's universal restore image and
+- `macos-27.3.1-arm64.Pacafile` uses the catalog's Apple restore image and
   installs it with Virtualization.framework on an Apple silicon Mac running
   macOS 27 or newer.
-- `windows-11-enterprise-eval-amd64.Pacafile` installs Windows 11 Enterprise
-  Evaluation from Microsoft's evaluation ISO on a Windows Hyper-V/HCS host.
+- `windows-11-enterprise-eval-amd64.Pacafile` uses the catalog's Windows 11
+  Enterprise Evaluation ISO on a Windows Hyper-V/HCS host.
 
 Both verify the media's pinned SHA-256 and cache it under
 `<home>/cache/bootstrap/`. The image artifacts themselves are not committed
