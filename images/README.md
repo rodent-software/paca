@@ -83,6 +83,20 @@ scratch path uses a disk-backed overlay, so its build steps can install packages
 with `apt` or `apk`; it does not use Paca's internal `cache: true` step cache.
 See [Scratch builds](../docs/pacafile.md#scratch-builds).
 
+The macOS and Windows base recipes also build from installation media:
+
+- `macos-27.3.1-arm64.Pacafile` downloads Apple's universal restore image and
+  installs it with Virtualization.framework on an Apple silicon Mac running
+  macOS 27 or newer.
+- `windows-11-enterprise-eval-amd64.Pacafile` installs Windows 11 Enterprise
+  Evaluation from Microsoft's evaluation ISO on a Windows Hyper-V/HCS host.
+
+Both verify the media's pinned SHA-256 and cache it under
+`<home>/cache/bootstrap/`. The image artifacts themselves are not committed
+here; build them on a matching host and push by digest when needed. macOS
+restore images and Windows installation media remain subject to their owners'
+licences.
+
 ## Rebuild
 
 Publish to this repository's `paca` branch:
@@ -105,6 +119,6 @@ Update the table above and every workflow pin when a rebuild changes a digest.
 The `paca` branch is metadata and Git LFS pointers; the images themselves are
 Git LFS objects.
 
-macOS base images are not published here. A macOS guest is built from an Apple
-installer or a local disk image and carries the Xcode and licensing state of the
-host that runs it. Build one with Paca and keep it on that host.
+macOS base image artifacts are not published here because they carry Apple
+licensing and host-specific state. Their Pacafile recipe builds one from Apple's
+restore image on a matching Mac; see [Scratch builds](../docs/pacafile.md#scratch-builds).
