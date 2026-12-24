@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/image"
@@ -113,6 +114,7 @@ func (s IncrementalRootfsSnapshotter) SnapshotChild(ctx context.Context, directo
 	if err := cmd.Wait(); err != nil {
 		return "", fmt.Errorf("tar incremental snapshot: %w: %s", err, stderr.String())
 	}
+	snapshotClock := time.Now()
 	blobs = append(blobs, layerChunks...)
 
 	snarData, err := os.ReadFile(snarPath)
@@ -142,7 +144,81 @@ func (s IncrementalRootfsSnapshotter) SnapshotChild(ctx context.Context, directo
 		Blobs:         blobs,
 		Annotations:   annotations,
 	}
-	return s.Store.PutManifest(ctx, s.ref(), manifest)
+	digest, err := s.Store.PutManifest(ctx, s.ref(), manifest)
+	if err != nil {
+		return "", err
+	}
+	// GNU tar records the high-resolution wall clock time when a listed
+	// incremental dump starts, and later dumps skip existing files whose mtime
+	// is not newer than that timestamp. Filesystems with a coarse timestamp
+	// clock, such as tmpfs in the HCS Linux guest, can stamp a modification
+	// made immediately after the snapshot with a time earlier than the dump
+	// start, so the next snapshot would miss it. Do not return until the
+	// filesystem clock has advanced past the snapshot, ensuring every later
+	// modification is newer than the recorded state.
+	if err := waitForFilesystemClock(ctx, filepath.Dir(img.RootfsPath()), snapshotClock); err != nil {
+		return "", fmt.Errorf("wait for filesystem clock after snapshot: %w", err)
+	}
+	return digest, nil
+}
+
+// waitForFilesystemClock waits until a file created in dir has a modification
+// time strictly after after. It uses a file in dir (outside the rootfs) so the
+// probe observes the timestamp granularity of the same filesystem.
+func waitForFilesystemClock(ctx context.Context, dir string, after time.Time) error {
+	probeDir := dir
+	fallback := false
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	delay := 100 * time.Microsecond
+	for {
+		probe, err := os.CreateTemp(probeDir, ".paca-clock-*")
+		if err != nil {
+			if !fallback {
+				probeDir = os.TempDir()
+				fallback = true
+				continue
+			}
+			return err
+		}
+		name := probe.Name()
+		closeErr := probe.Close()
+		var modTime time.Time
+		var statErr error
+		if closeErr == nil {
+			var info os.FileInfo
+			info, statErr = os.Stat(name)
+			if statErr == nil {
+				modTime = info.ModTime()
+			}
+		}
+		removeErr := os.Remove(name)
+		if closeErr != nil {
+			return closeErr
+		}
+		if statErr != nil {
+			return statErr
+		}
+		if removeErr != nil {
+			return removeErr
+		}
+		if modTime.After(after) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("filesystem clock at %s did not advance past %s", modTime, after)
+		case <-time.After(delay):
+		}
+		if delay < 2*time.Millisecond {
+			delay *= 2
+			if delay > 2*time.Millisecond {
+				delay = 2 * time.Millisecond
+			}
+		}
+	}
 }
 
 func (s IncrementalRootfsSnapshotter) parentSnar(ctx context.Context, parent artifact.Digest) ([]byte, error) {
