@@ -3,7 +3,7 @@ title: "Build all images from PacaFiles on the local host"
 state: open
 author: keenan
 base: main
-head: 5ff7ac11f8a5d52f327b88455ce708326c1b22eb
+head: a257f99cc2ad5022d62ef0c0744f1a9b6fad1841
 head_ref: feat/local-pacafile-images
 created: 2026-12-24T17:19:13Z
 ---
