@@ -26,8 +26,11 @@ import (
 // provisioning it through the agent, committing the disk/NVRAM, and saving the
 // result as a Paca artifact.
 func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string, lockPath string, useCache bool, options Options) error {
+	if plan.Platform.OS == "linux" {
+		return executeLinuxBuildDarwin(plan, homeDir, secretSources, lockPath, useCache, options)
+	}
 	if plan.Platform.OS != "macos" {
-		return fmt.Errorf("the darwin builder only builds macOS guests, got %s", plan.Platform.OS)
+		return fmt.Errorf("the darwin builder only builds macOS and Linux guests, got %s", plan.Platform.OS)
 	}
 	if err := preflightBuild(plan, secretSources, homeDir); err != nil {
 		return err

@@ -155,7 +155,10 @@ func TestResolveRejectsWrongHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Resolve(file, "darwin", "arm64"); err == nil {
-		t.Fatal("linux build accepted on darwin")
+		t.Fatal("linux/amd64 build accepted on darwin/arm64")
+	}
+	if plan, err := Resolve(file, "darwin", "amd64"); err != nil || plan.Backend != "linux-rootfs" {
+		t.Fatalf("linux/amd64 build on darwin/amd64 = %+v, %v", plan, err)
 	}
 	plan, err := Resolve(file, "windows", "amd64")
 	if err != nil {
