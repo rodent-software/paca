@@ -43,13 +43,22 @@ func checkLockPrebuild(plan pacafile.Plan, homeDir, lockPath string) error {
 	if err != nil {
 		return err
 	}
-	from, err := artifact.ParseReference(plan.File.From)
-	if err != nil {
-		return fmt.Errorf("from: %w", err)
-	}
-	manifest, err := store.Resolve(context.Background(), from)
-	if err != nil {
-		return fmt.Errorf("resolve base %s: %w", from, err)
+	base := ""
+	if plan.File.IsScratch() {
+		if plan.ScratchDigest == "" {
+			return errors.New("scratch Pacafile has no bootstrap digest; resolve it with pacafile.Resolve")
+		}
+		base = lockBase(plan, plan.ScratchDigest)
+	} else {
+		from, err := artifact.ParseReference(plan.File.From)
+		if err != nil {
+			return fmt.Errorf("from: %w", err)
+		}
+		manifest, err := store.Resolve(context.Background(), from)
+		if err != nil {
+			return fmt.Errorf("resolve base %s: %w", from, err)
+		}
+		base = manifest.Digest.String()
 	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
@@ -58,7 +67,7 @@ func checkLockPrebuild(plan pacafile.Plan, homeDir, lockPath string) error {
 	builder, builderVersion := builderProvenance(plan)
 	desired := pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           manifest.Digest.String(),
+		Base:           base,
 		Policy:         existing.Policy,
 		Builder:        builder,
 		BuilderVersion: builderVersion,
@@ -442,11 +451,15 @@ func outputPolicy(plan pacafile.Plan, built image.Image) ([]byte, artifact.Diges
 // manifest.
 func buildAnnotations(plan pacafile.Plan, base, context artifact.Digest) map[string]string {
 	builder, version := builderProvenance(plan)
+	baseValue := base.String()
+	if plan.File.IsScratch() {
+		baseValue = "scratch:" + base.String()
+	}
 	annotations := map[string]string{
 		artifact.AnnotationPacafile:       plan.File.Digest.String(),
 		artifact.AnnotationBuilder:        builder,
 		artifact.AnnotationBuilderVersion: version,
-		artifact.AnnotationBase:           base.String(),
+		artifact.AnnotationBase:           baseValue,
 	}
 	if context != "" {
 		annotations[artifact.AnnotationContext] = context.String()

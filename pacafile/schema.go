@@ -17,7 +17,8 @@ const pacafileSchema = `{
   "properties": {
     "version": {"type": "string", "const": "v1alpha2"},
     "name": {"type": "string", "description": "Image name; also the default local target name."},
-    "from": {"type": "string", "description": "Base image reference, paca:// or file://."},
+    "from": {"type": "string", "description": "Base image reference (paca:// or file://), or scratch with bootstrap."},
+    "bootstrap": {"$ref": "#/$defs/bootstrap"},
     "platform": {
       "type": "object",
       "additionalProperties": false,
@@ -82,6 +83,48 @@ const pacafileSchema = `{
     }
   },
   "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "sha256"],
+      "properties": {
+        "url": {"type": "string", "description": "https://, http:// or file:// installation media URL."},
+        "sha256": {"type": "string", "pattern": "^(sha256:)?[0-9a-fA-F]{64}$"}
+      }
+    },
+    "bootstrap": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [{"required": ["linux"]}, {"required": ["macos"]}, {"required": ["windows"]}],
+      "properties": {
+        "linux": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rootfs"],
+          "properties": {"rootfs": {"$ref": "#/$defs/source"}}
+        },
+        "macos": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["restoreImage"],
+          "properties": {
+            "restoreImage": {"$ref": "#/$defs/source"},
+            "diskSize": {"type": "string", "description": "Guest disk size, for example 64GiB."}
+          }
+        },
+        "windows": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["iso"],
+          "properties": {
+            "iso": {"$ref": "#/$defs/source"},
+            "diskSize": {"type": "string", "description": "Guest VHDX size, for example 64GiB."},
+            "imageIndex": {"type": "integer", "minimum": 1, "description": "Windows image index in the ISO, default 1."},
+            "productKey": {"type": "string", "description": "Optional product key for unattended Windows Setup."}
+          }
+        }
+      }
+    },
     "mounts": {
       "oneOf": [
         {"type": "object", "additionalProperties": {"type": "string"}, "description": "Map of id to guest target."},

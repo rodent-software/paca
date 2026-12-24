@@ -42,27 +42,39 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return err
 	}
-	from, err := artifact.ParseReference(plan.File.From)
-	if err != nil {
-		return err
-	}
-	baseManifest, err := store.Resolve(ctx, from)
-	if err != nil {
-		return fmt.Errorf("resolve base %s: %w", from, err)
-	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	baseName := "build-work-" + suffix
-	baseDir := home.ImageDir(homeDir, baseName)
-	if _, err := image.Materialize(ctx, baseManifest, baseName, baseDir, true, store, func(message string) {
-		fmt.Fprintln(log, message)
-	}); err != nil {
-		return err
+	var baseName, baseDir string
+	var baseDigest artifact.Digest
+	if plan.File.IsScratch() {
+		base, err := scratchLinuxBase(ctx, plan, homeDir, suffix, log)
+		if err != nil {
+			return err
+		}
+		baseName, baseDir, baseDigest = base.Name, base.Dir, base.Digest
+		defer base.Cleanup()
+	} else {
+		from, err := artifact.ParseReference(plan.File.From)
+		if err != nil {
+			return err
+		}
+		baseManifest, err := store.Resolve(ctx, from)
+		if err != nil {
+			return fmt.Errorf("resolve base %s: %w", from, err)
+		}
+		baseName = "build-work-" + suffix
+		baseDir = home.ImageDir(homeDir, baseName)
+		if _, err := image.Materialize(ctx, baseManifest, baseName, baseDir, true, store, func(message string) {
+			fmt.Fprintln(log, message)
+		}); err != nil {
+			return err
+		}
+		baseDigest = baseManifest.Digest
+		defer os.RemoveAll(baseDir)
 	}
-	defer os.RemoveAll(baseDir)
 
 	secretTargets := map[string]string{}
 	for _, secret := range plan.File.Build.Secrets {
@@ -117,7 +129,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		}
 	}()
 	succeeded := false
-	parent := baseManifest.Digest
+	parent := baseDigest
 	dirty := false
 	startRun := func() error {
 		if runName != "" {
@@ -281,7 +293,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 	saveOptions := image.SaveOptions{
 		Log:         func(message string) { fmt.Fprintln(log, message) },
-		Annotations: buildAnnotations(plan, baseManifest.Digest, contextDigest),
+		Annotations: buildAnnotations(plan, baseDigest, contextDigest),
 		Agent:       outputAgent(built),
 		Policy:      policyData,
 	}
@@ -306,7 +318,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           baseManifest.Digest.String(),
+		Base:           lockBase(plan, baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,

@@ -374,6 +374,9 @@ func buildCommand(args []string) {
 // artifact store so --check fails before a later build rather than after the
 // user believes the Pacafile is ready.
 func checkBaseAvailable(plan pacafile.Plan, homeDir string) error {
+	if plan.File.IsScratch() {
+		return nil
+	}
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
 	if err != nil {
 		return err
@@ -392,6 +395,9 @@ func checkBaseAvailable(plan pacafile.Plan, homeDir string) error {
 }
 
 func resolveBaseForPlan(plan pacafile.Plan, homeDir string) (string, error) {
+	if plan.File.IsScratch() {
+		return plan.ScratchDigest.String(), nil
+	}
 	store, err := artifact.NewLocalStore(home.Store(homeDir))
 	if err != nil {
 		return "", err
@@ -444,6 +450,9 @@ func effectiveMemory(platform pacafile.Platform, memory pacafile.Memory) string 
 }
 
 func pinBase(file, flagHome string, definition pacafile.File) {
+	if definition.IsScratch() {
+		fail(errors.New("from: scratch has no base to pin; pin each bootstrap source sha256 instead"))
+	}
 	dir, err := homeDir(flagHome)
 	if err != nil {
 		fail(err)

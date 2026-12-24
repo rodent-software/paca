@@ -51,26 +51,43 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	if err != nil {
 		return err
 	}
-	from, err := artifact.ParseReference(plan.File.From)
-	if err != nil {
-		return err
-	}
-	baseManifest, err := store.Resolve(ctx, from)
-	if err != nil {
-		return fmt.Errorf("resolve base %s: %w", from, err)
-	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	baseName, err := ensureLinuxBaseImageWindows(ctx, store, baseManifest, homeDir, log)
-	if err != nil {
-		return err
-	}
-	base, err := image.Load(home.ImageDir(homeDir, baseName))
-	if err != nil {
-		return fmt.Errorf("load base image: %w", err)
+	var baseName string
+	var baseDigest artifact.Digest
+	var base image.Image
+	if plan.File.IsScratch() {
+		scratch, err := scratchLinuxBase(ctx, plan, homeDir, suffix, log)
+		if err != nil {
+			return err
+		}
+		baseName, baseDigest = scratch.Name, scratch.Digest
+		defer scratch.Cleanup()
+		base, err = image.Load(scratch.Dir)
+		if err != nil {
+			return fmt.Errorf("load scratch base image: %w", err)
+		}
+	} else {
+		from, err := artifact.ParseReference(plan.File.From)
+		if err != nil {
+			return err
+		}
+		baseManifest, err := store.Resolve(ctx, from)
+		if err != nil {
+			return fmt.Errorf("resolve base %s: %w", from, err)
+		}
+		baseName, err = ensureLinuxBaseImageWindows(ctx, store, baseManifest, homeDir, log)
+		if err != nil {
+			return err
+		}
+		baseDigest = baseManifest.Digest
+		base, err = image.Load(home.ImageDir(homeDir, baseName))
+		if err != nil {
+			return fmt.Errorf("load base image: %w", err)
+		}
 	}
 	if base.Config.OS != "linux" {
 		return fmt.Errorf("base image %s is %s/%s, not linux", baseName, base.Config.OS, base.Config.Arch)
@@ -189,7 +206,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 		}
 	}()
 
-	parent := baseManifest.Digest
+	parent := baseDigest
 	dirty := false
 	totalSteps := len(plan.File.Build.Steps)
 	cacheHits := 0
@@ -321,7 +338,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	}
 	saveOptions := image.SaveOptions{
 		Log:         func(message string) { fmt.Fprintln(log, message) },
-		Annotations: buildAnnotations(plan, baseManifest.Digest, contextDigest),
+		Annotations: buildAnnotations(plan, baseDigest, contextDigest),
 		Agent:       outputAgent(built),
 		Policy:      policyData,
 	}
@@ -346,7 +363,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           baseManifest.Digest.String(),
+		Base:           lockBase(plan, baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,

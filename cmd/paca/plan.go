@@ -16,7 +16,13 @@ func printBuildPlan(w io.Writer, plan pacafile.Plan, baseDigest string) error {
 	fmt.Fprintf(w, "platform   %s/%s\n", plan.Platform.OS, plan.Platform.Arch)
 	fmt.Fprintf(w, "boot       %s\n", plan.Platform.Boot)
 	fmt.Fprintf(w, "from       %s\n", definition.From)
-	if baseDigest != "" {
+	if definition.IsScratch() {
+		if baseDigest != "" {
+			fmt.Fprintf(w, "base       scratch (%s)\n", baseDigest)
+		} else {
+			fmt.Fprintln(w, "base       scratch (bootstrap on build)")
+		}
+	} else if baseDigest != "" {
 		fmt.Fprintf(w, "base       %s\n", baseDigest)
 	} else {
 		fmt.Fprintln(w, "base       (not in local store)")
