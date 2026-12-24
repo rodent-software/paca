@@ -93,6 +93,10 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 
 	runName := "build-" + suffix
 	committedName := "build-committed-" + suffix
+	// A freshly installed macOS image can take longer than the default boot
+	// timeout to bring up launchd and the guest agent on its first normal boot.
+	// Give build VMs a longer window; the other builders use the runtime default.
+	const buildBootTimeout = 10 * time.Minute
 	finished := make(chan struct{})
 	go func() {
 		select {
@@ -111,6 +115,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		Name:          runName,
 		Network:       plan.File.Build.Network,
 		NoImagePolicy: true,
+		BootTimeout:   buildBootTimeout,
 		CPUCount:      plan.File.Resources.CPU,
 		MemoryMiB:     memory,
 		Shares:        cacheShares,

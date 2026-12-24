@@ -218,6 +218,27 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		stopDaemon(pid)
 		return run.State{}, err
 	}
+	secretSpecs, err = loadSecretSources(runDir, state.Secrets)
+	if err != nil {
+		stopDaemon(pid)
+		return run.State{}, err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "darwin", state.Shares)
+	if err != nil {
+		stopDaemon(pid)
+		return run.State{}, err
+	}
+	if err := syncDarwinSharesIn(homeDir, name, state.Shares); err != nil {
+		cleanupSecretStaging(runDir)
+		stopDaemon(pid)
+		return run.State{}, err
+	}
+	if err := installDarwinSecrets(homeDir, name, secretMounts); err != nil {
+		cleanupSecretStaging(runDir)
+		stopDaemon(pid)
+		return run.State{}, err
+	}
+	cleanupSecretStaging(runDir)
 	cleanup = false
 	latest, err := run.Load(runDir)
 	if err == nil {
@@ -322,31 +343,11 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	if state.MemoryMiB != nil && *state.MemoryMiB > 0 {
 		memory = uint64(*state.MemoryMiB) << 20
 	}
-	secretSpecs, err := loadSecretSources(runDir, state.Secrets)
-	if err != nil {
-		return err
-	}
-	secretMounts, err := prepareSecretMounts(homeDir, runDir, secretSpecs, "darwin", state.Shares)
-	if err != nil {
-		return err
-	}
-	defer cleanupSecretStaging(runDir)
-	secretShares := secretShareList(secretMounts)
-	shares := make([]hypervisor.Share, 0, len(state.Shares)+len(secretShares))
-	for _, share := range state.Shares {
-		shares = append(shares, hypervisor.Share{
-			HostPath: share.HostPath, Tag: share.Tag, ReadOnly: share.ReadOnly,
-		})
-	}
-	for _, share := range secretShares {
-		shares = append(shares, hypervisor.Share{HostPath: share.HostPath, Tag: share.Tag, ReadOnly: true})
-	}
 	machine, err := vz.NewMachine(hypervisor.Spec{
 		Directory:   runDir,
 		CPUCount:    cpu,
 		MemoryBytes: memory,
 		Network:     networkMode,
-		Shares:      shares,
 		SerialLog:   filepath.Join(runDir, "serial.log"),
 		VZ: &hypervisor.VZConfig{
 			DiskPath:      filepath.Join(runDir, filepath.Base(img.DiskPath())),
@@ -429,12 +430,17 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 		fmt.Fprintf(os.Stderr, "paca: restored snapshot state in %d ms, resumed in %d ms\n",
 			restoreDuration.Milliseconds(), time.Since(resumeStart).Milliseconds())
 	} else {
+		start := time.Now()
+		fmt.Fprintf(os.Stderr, "paca: starting macOS VM %s\n", state.Name)
 		if err := machine.Start(ctx); err != nil {
 			return err
 		}
+		fmt.Fprintf(os.Stderr, "paca: macOS VM %s started in %s; waiting for the guest agent\n",
+			state.Name, time.Since(start).Round(time.Millisecond))
 		if err := waitForAgent(ctx, machine, state.AgentPort, bootTimeout); err != nil {
 			return err
 		}
+		fmt.Fprintf(os.Stderr, "paca: guest agent ready after %s\n", time.Since(start).Round(time.Millisecond))
 	}
 	if restoreStatePath != "" {
 		// Connecting to set the clock also proves the restored agent answers.
@@ -471,7 +477,6 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			}
 		}()
 	}
-	allShares := append(append([]run.Share(nil), state.Shares...), secretShares...)
 	if restoreStatePath == "" {
 		agent, err := connectAgent(ctx, machine, state.AgentPort)
 		if err != nil {
@@ -483,31 +488,10 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 			return err
 		}
 	}
-	if len(allShares) > 0 {
-		agent, err := connectAgent(ctx, machine, state.AgentPort)
-		if err != nil {
-			return err
-		}
-		err = mountShares(agent, allShares)
-		agent.Close()
-		if err != nil {
-			return err
-		}
-	}
-	if len(secretMounts) > 0 {
-		if err := installSecretTargets(ctx, machine, state.AgentPort, secretMounts); err != nil {
-			return err
-		}
-	}
-
 	_ = os.Remove(filepath.Join(runDir, run.ReadyName))
 	_ = os.Remove(filepath.Join(runDir, run.ControlName))
-	if err := os.WriteFile(filepath.Join(runDir, run.ReadyName), nil, 0o644); err != nil {
-		return err
-	}
 	control, err := net.Listen("unix", filepath.Join(runDir, run.ControlName))
 	if err != nil {
-		_ = os.Remove(filepath.Join(runDir, run.ReadyName))
 		return err
 	}
 	listenerMu.Lock()
@@ -516,6 +500,9 @@ func Daemon(runDir string, bootTimeout time.Duration) error {
 	defer control.Close()
 	defer os.Remove(filepath.Join(runDir, run.ReadyName))
 	defer os.Remove(filepath.Join(runDir, run.ControlName))
+	if err := os.WriteFile(filepath.Join(runDir, run.ReadyName), nil, 0o644); err != nil {
+		return err
+	}
 
 	for {
 		conn, err := control.Accept()
@@ -669,6 +656,11 @@ func Stop(homeDir, name string, force bool) error {
 		return err
 	}
 	if state.IsAlive() {
+		if state.IsReady() {
+			if err := syncDarwinSharesOut(homeDir, name, state); err != nil {
+				fmt.Fprintf(os.Stderr, "paca: syncing shares for %s: %v\n", name, err)
+			}
+		}
 		cleanupGuestSecretTargets(homeDir, name, state)
 		stopped := false
 		if state.IsReady() {
@@ -782,6 +774,27 @@ func Start(homeDir, name string) error {
 		_ = killDaemon(pid)
 		return err
 	}
+	secretSpecs, err := loadSecretSources(state.RunDirectory, state.Secrets)
+	if err != nil {
+		_ = killDaemon(pid)
+		return err
+	}
+	secretMounts, err := prepareSecretMounts(homeDir, state.RunDirectory, secretSpecs, "darwin", state.Shares)
+	if err != nil {
+		_ = killDaemon(pid)
+		return err
+	}
+	if err := syncDarwinSharesIn(homeDir, name, state.Shares); err != nil {
+		cleanupSecretStaging(state.RunDirectory)
+		_ = killDaemon(pid)
+		return err
+	}
+	if err := installDarwinSecrets(homeDir, name, secretMounts); err != nil {
+		cleanupSecretStaging(state.RunDirectory)
+		_ = killDaemon(pid)
+		return err
+	}
+	cleanupSecretStaging(state.RunDirectory)
 	return nil
 }
 
@@ -864,7 +877,9 @@ func copyIn(homeDir, name, guestPath, hostPath string, timeout time.Duration) er
 	var tar *exec.Cmd
 	var tarOutput io.ReadCloser
 	if info.IsDir() {
-		tar = exec.Command("/usr/bin/tar", "-C", hostPath, "-cf", "-", ".")
+		tar = exec.Command("/usr/bin/tar",
+			"--exclude", ".fseventsd", "--exclude", ".Spotlight-V100", "--exclude", ".Trashes",
+			"-C", hostPath, "-cf", "-", ".")
 		stdout, err := tar.StdoutPipe()
 		if err != nil {
 			return err
@@ -934,7 +949,9 @@ func copyOut(homeDir, name, guestPath, hostPath string, timeout time.Duration) e
 	}
 	defer client.Close()
 	parent, base := filepath.Dir(guestPath), filepath.Base(guestPath)
-	command := []string{"/usr/bin/tar", "-cf", "-", "-C", guestPath, "."}
+	command := []string{"/usr/bin/tar",
+		"--exclude", ".fseventsd", "--exclude", ".Spotlight-V100", "--exclude", ".Trashes",
+		"-cf", "-", "-C", guestPath, "."}
 	if !isDir {
 		command = []string{"/usr/bin/tar", "-cf", "-", "-C", parent, base}
 	}
@@ -993,6 +1010,9 @@ func Shutdown(homeDir, name string) error {
 	}
 	if !state.IsAlive() {
 		return nil
+	}
+	if err := syncDarwinSharesOut(homeDir, name, state); err != nil {
+		return fmt.Errorf("sync shares before shutdown: %w", err)
 	}
 	shutdownGuest(state)
 	latest, err := Find(homeDir, name)
