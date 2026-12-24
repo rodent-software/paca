@@ -113,7 +113,8 @@ build:
 `
 	explicit := strings.Replace(alias, "restoreImage: macos-27.3.1-arm64", `restoreImage:
       url: https://updates.cdn-apple.com/2026FallFCS/b4fd2908-58c9-4027-b19b-0a631089ba22/UniversalMac_27.3.1_26C91_Restore.ipsw
-      sha256: 92b0957141a4685d6beed7c9b8c58b2384ca18c28c3bac627b0aa9e0c45845e8`, 1)
+      sha256: 92b0957141a4685d6beed7c9b8c58b2384ca18c28c3bac627b0aa9e0c45845e8
+    diskSize: 64GiB`, 1)
 	aliasFile, err := Parse([]byte(alias))
 	if err != nil {
 		t.Fatal(err)
