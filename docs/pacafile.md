@@ -5,9 +5,10 @@ a new Paca image. Follow [Build images with Pacafiles](build-image.md) to write 
 and try it in a VM.
 
 `name` sets the default output reference, `paca://local/<name>:latest`.
-Override it with `-t` on the command line. `from` selects the base, and
-`build.steps` lists the changes to apply. Paca records the resolved base
-and output digests in `Pacafile.lock`.
+Override it with `-t` on the command line. `from` selects the base, or `scratch`
+selects a platform bootstrap from installation media, and `build.steps` lists
+the changes to apply. Paca records the resolved base and output digests in
+`Pacafile.lock`.
 
 ## Full shape
 
@@ -16,7 +17,14 @@ version: v1alpha2        # optional; this is the only accepted value
 
 name: ci-macos           # required; also names the default local target
 
-from: paca://forge.example.com/base/macos@sha256:...   # required
+from: paca://forge.example.com/base/macos@sha256:...   # required; or scratch with bootstrap
+
+bootstrap:               # required only when from: scratch; pick the platform
+  macos:                 # linux | macos | windows
+    restoreImage:        # platform installation media, verified by SHA-256
+      url: https://example.com/Restore.ipsw
+      sha256: sha256:...
+    diskSize: 64GiB      # macos/windows optional, default 64GiB
 
 platform:                # optional; defaults to the host
   os: macos              # linux | macos | windows (darwin, mac and osx are aliases)
@@ -70,12 +78,13 @@ takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
 
 ## Rules
 
-- `from` must use `paca://` or `file://`. OCI references are rejected.
+- `from` must use `paca://` or `file://`, or be `scratch` with a matching
+  `bootstrap` block. OCI references are rejected.
 - A tag is allowed. Paca resolves it and writes the resolved digest to
   `Pacafile.lock`; release builds that must not depend on a mutable tag pass
   `--require-pinned`.
-- The base must be a Paca artifact. A macOS or Windows base must already be
-  prepared with Paca's agent.
+- A normal base must be a Paca artifact. A scratch build creates the starting
+  image from installation media instead; see [Scratch builds](#scratch-builds).
 - `name` is a reference name: no `:`, `@` or whitespace. It seeds the default
   local target.
 - `platform` is optional. When omitted, Paca uses the host OS and
@@ -149,6 +158,87 @@ commands. Missing copy sources, secret sources, invalid mount IDs/targets,
 materializes the base or boots a VM. Combining `--check` and `--print-plan`
 runs full validation and then prints the plan.
 
+## Scratch builds
+
+Set `from: scratch` to build the starting image from installation media rather
+than an existing Paca artifact. Exactly one platform bootstrap must match
+`platform.os`:
+
+```yaml
+name: macos-base
+from: scratch
+platform:
+  os: macos
+  arch: arm64
+bootstrap:
+  macos:
+    restoreImage:
+      url: https://updates.cdn-apple.com/.../Restore.ipsw
+      sha256: sha256:...
+    diskSize: 64GiB
+build:
+  steps:
+    - run: sw_vers
+```
+
+```yaml
+name: windows-base
+from: scratch
+platform:
+  os: windows
+  arch: amd64
+bootstrap:
+  windows:
+    iso:
+      url: https://example.com/windows.iso
+      sha256: sha256:...
+    diskSize: 64GiB
+    imageIndex: 1                # optional, default 1
+build:
+  shell: "powershell.exe -NoProfile -Command"
+  steps:
+    - run: Get-ComputerInfo | Select-Object WindowsProductName
+```
+
+```yaml
+name: alpine-base
+from: scratch
+platform:
+  os: linux
+  arch: amd64
+bootstrap:
+  linux:
+    rootfs:
+      url: https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.8-x86_64.tar.gz
+      sha256: sha256:...
+build:
+  steps:
+    - run: cat /etc/alpine-release
+```
+
+Source URLs accept `https://`, `http://` and `file://`. Every source requires a
+`sha256` checksum. Remote media is downloaded once to
+`<home>/cache/bootstrap/<sha256>/` and reused; a local `file://` source is
+verified in place. Paca does not download or verify media during `--check`; it
+validates the declarations. `--pin` does not apply to a scratch base: the source
+checksums are the pinned inputs, and the lockfile records `base:
+scratch:<bootstrap-digest>`.
+
+Platform bootstraps:
+
+- **linux** installs the guest agent and imports the rootfs tar archive (plain,
+  gzip or xz). Steps then run in the normal Linux builder.
+- **macos** installs the restore image with Virtualization.framework on an Apple
+  silicon Mac, provisions an `admin` account with Remote Login enabled on first
+  boot, installs the agent, and continues with the normal macOS build steps.
+  Unattended provisioning requires macOS 27 or newer on the host. See
+  [Build a macOS image](macos-image.md).
+- **windows** installs the selected Windows image from the ISO with an
+  unattended answer file and the embedded guest agent on a Windows Hyper-V/HCS
+  host, then continues with the normal Windows build steps. The ISO must be a
+  Windows installation image the host can install. See
+  [Build a Windows image](windows.md).
+
 ## Commands
 
 ```sh
@@ -160,7 +250,7 @@ paca build -f Pacafile --no-cache
 paca build -f Pacafile -t paca://... --push # publish to -t
 paca build -f Pacafile --require-pinned     # reject a tag base (release CI)
 paca build -f Pacafile --locked             # fail if Pacafile.lock is missing or stale
-paca build -f Pacafile --pin                # rewrite from to a digest
+paca build -f Pacafile --pin                # rewrite from to a digest (not scratch)
 paca build --schema                         # print the JSON Schema
 ```
 
@@ -220,7 +310,7 @@ and in CI.
 
 A successful build writes `<Pacafile>.lock` with:
 
-- the resolved base digest;
+- the resolved base digest, or `scratch:<bootstrap-digest>` for a scratch build;
 - the output digest;
 - the default policy digest when `image.policy` is set;
 - the builder name and version;
