@@ -1,0 +1,13 @@
+name: alpine-3.22.8-amd64
+from: scratch
+platform:
+  os: linux
+  arch: amd64
+bootstrap:
+  linux:
+    rootfs:
+      url: https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.8-x86_64.tar.gz
+      sha256: 2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5
+build:
+  steps:
+    - run: cat /etc/alpine-release

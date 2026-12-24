@@ -1,0 +1,13 @@
+name: ubuntu-24.04.5-arm64
+from: scratch
+platform:
+  os: linux
+  arch: arm64
+bootstrap:
+  linux:
+    rootfs:
+      url: https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz
+      sha256: a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2
+build:
+  steps:
+    - run: cat /etc/os-release
