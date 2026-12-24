@@ -1,6 +1,6 @@
 ---
 title: "Support from-scratch Pacafile bootstraps for Linux, macOS, and Windows images"
-state: open
+state: closed
 author: keenan
 created: 2026-12-24T05:22:31Z
 labels:

@@ -1,6 +1,6 @@
 ---
 title: "Support from-scratch Pacafile bootstraps and catalog UX"
-state: open
+state: merged
 author: keenan
 base: main
 head: af5c24a4ae09a15d141065fd8ee22860e81515ff
@@ -8,6 +8,10 @@ head_ref: feat/scratch-images
 closes:
   - 01MAK80EW6PPGHB48DY6Q64DJE
 created: 2026-12-24T05:22:46Z
+merged_base: cc2b8b84f01fd3cd3294053eb1280fb8c5c62cc5
+merged_head: 299779c8ad7517c38709ac073e84d9581d627d3b
+merged_by: keenan
+merged_at: 2026-12-24T06:20:55Z
 ---
 Adds from-scratch Pacafile bootstraps across Linux, macOS, and Windows, with a catalog-first UX so users type a source name instead of vendor URLs.
 
