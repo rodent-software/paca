@@ -19,11 +19,12 @@ Paca has two build environments:
   `install.sh` and `install.ps1`, generates a CycloneDX SBOM, and writes and
   signs `SHA256SUMS`. Windows is built here, reproducibly, and does not need a
   separate Windows job.
-- **macOS** (`macos`) runs on an Apple silicon runner in a prepared guest. The
-  Darwin host is a cgo bridge to Virtualization.framework, so it needs the macOS
-  SDK and cannot be cross-compiled on Linux. This job builds
-  `paca-darwin-arm64` and `paca-darwin-amd64`, ad-hoc signs both with
-  `packaging/macos.entitlements`, and writes `SHA256SUMS.darwin`.
+- **macOS** (`macos`) runs on an Apple silicon runner in the macOS guest built
+  by `.vole/images/macos-release.yaml`. The Darwin host is a cgo bridge to
+  Virtualization.framework, so it needs the macOS SDK and cannot be
+  cross-compiled on Linux. This job builds `paca-darwin-arm64` and
+  `paca-darwin-amd64`, ad-hoc signs both with `packaging/macos.entitlements`,
+  and writes `SHA256SUMS.darwin`.
 
 Vole has no job graph and no shared artifacts between jobs, so the Linux job
 cannot fold the Darwin binaries into its `SHA256SUMS`. The release therefore has
@@ -31,34 +32,44 @@ two checksum lists: `SHA256SUMS` for everything built on Linux, and
 `SHA256SUMS.darwin` for the macOS binaries. `install.sh` reads the Darwin list
 on macOS, and the Homebrew formula pins the binary's checksum in Git.
 
-The macOS job requires an Apple silicon runner with the prepared `tahoe-base`
-image in its local Paca store. Vole resolves `image: tahoe-base` as a local
-prepared image before any workflow step runs, so a missing image fails during
-Set up runner. Run the preflight on that runner before pushing a release tag:
+The macOS job uses `image-file: macos-release`
+(`.vole/images/macos-release.yaml`): it declares a macOS arm64 scratch build
+from the pinned built-in restore image catalog, then installs the Command Line
+Tools and grants `admin` passwordless sudo for the workflow's Go install step.
+Vole pins the definition's bytes when the run is queued. If the runner does not
+have the digest-named local image yet, it runs `paca build` before the job's
+steps: Paca downloads and verifies the restore image into
+`<PACA_HOME>/cache/bootstrap/`, installs macOS through
+Virtualization.framework, runs the definition's build steps, and commits the
+image under the definition digest. Later jobs and releases reuse that image.
+
+The macOS runner therefore needs:
+
+- an Apple silicon host running macOS 27 or newer;
+- Paca 0.4.0 or newer with the `com.apple.security.virtualization` entitlement
+  (the release binaries have it);
+- network access for the first restore image download and the Go modules;
+- enough free disk for the restore image cache and macOS disk (the preflight
+  requires 120 GiB by default; raise or lower it with
+  `PACA_MACOS_MIN_FREE_GIB`).
+
+Run the preflight on that runner before pushing a release tag:
 
 ```sh
 scripts/check-macos-release.sh
 ```
 
-It checks that `tahoe-base` exists, is prepared, and is a darwin/arm64 image
-with its disk and NVRAM. If the image is missing, provision it from an existing
-macOS disk and NVRAM (see [Prepare a macOS image](docs/macos-image.md)):
+It checks the host architecture, macOS version, free disk, Paca binary, and
+validates the image definition with `paca build --check --print-plan`. It does
+not require the image to exist: the first job builds it. The runner's
+`--image-max-age` prune (default 168h) can reclaim the digest-named image after
+it goes unused, so a dedicated release runner that should avoid another full
+bootstrap can set `--image-max-age 0`.
 
-```sh
-paca image import tahoe-base --os macos --arch arm64 --disk disk.img --nvram nvram.bin
-PACA_GUEST_PASSWORD=<admin-password> paca image prepare tahoe-base
-```
-
-An imported local base is preserved by `paca image prune --images`, so the
-runner's periodic image pruning does not remove it. If you instead pull a
-prepared image from a shared Paca store with `paca image pull <reference>
---name tahoe-base`, it is an artifact cache and the runner's `--image-max-age`
-prune can reclaim it after it goes unused; re-run the preflight before tagging.
-
-When no Apple silicon runner is available or the image cannot be provisioned,
-the tag still triggers the macOS job but it waits in the queue or fails at setup.
-Build the same two binaries on any Mac from the tag, write the Darwin checksum
-list, attach the directory to the release, and cancel the queued job:
+When no Apple silicon runner is available or the from-scratch build cannot run,
+the tag still triggers the macOS job but it waits in the queue or fails at
+setup. Build the same two binaries on any Mac from the tag, write the Darwin
+checksum list, attach the directory to the release, and cancel the queued job:
 
 ```sh
 scripts/build-release.sh 0.2.0 dist-darwin
@@ -69,7 +80,7 @@ vole run cancel <queued-macos-run-id>
 
 The release job requires bridge networking to download Go modules and pinned
 build tools, and the `RELEASE_GPG_KEY` repository secret. The macOS job's first
-step installs the pinned Go toolchain into the prepared `tahoe-base` guest.
+step installs the pinned Go toolchain into the macOS release guest.
 
 Reproduce the Linux half from a tagged checkout:
 

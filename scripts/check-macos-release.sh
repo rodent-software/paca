@@ -1,49 +1,61 @@
 #!/bin/sh
 # Preflight the macOS release runner before a Paca tag is pushed.
 #
-# Vole resolves `image: tahoe-base` in .vole/workflows/release-macos.yaml as a
-# local prepared Paca image under PACA_HOME. If it is missing, the job fails
-# during Set up runner before any workflow step can run. This script mirrors
-# that resolution and fails early with the provisioning and manual-build
-# commands to fix it.
+# .vole/workflows/release-macos.yaml uses image-file: macos-release. A Vole
+# runner builds that Pacafile automatically from scratch when its digest-named
+# local image is absent, using Paca's built-in macOS restore image catalog.
+# This script checks that this host and Paca binary can perform that first
+# build and that the definition validates; it does not require the image to
+# exist yet.
 set -eu
 
-IMAGE=${PACA_MACOS_IMAGE:-tahoe-base}
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+DEFINITION=${PACA_MACOS_DEFINITION:-"$ROOT/.vole/images/macos-release.yaml"}
 PACA=${PACA:-${PACA_BIN:-paca}}
 PACA_DIR=${PACA_HOME:-$HOME/.paca}
+MIN_FREE_GIB=${PACA_MACOS_MIN_FREE_GIB:-120}
 
 usage() {
   cat <<'EOF'
-usage: scripts/check-macos-release.sh [--image <name>] [--home <path>] [--paca <path>]
+usage: scripts/check-macos-release.sh [--definition <path>] [--paca <path>] [--home <path>]
 
-Checks that this Apple silicon host has the prepared macOS image the release
-workflow names (default tahoe-base) in PACA_HOME (default ~/.paca).
-PACA, PACA_BIN, PACA_HOME, and PACA_MACOS_IMAGE override the defaults.
+Checks that this Apple silicon host can build the macOS release image from
+scratch when the Vole runner cannot find it:
+  - host is darwin/arm64 and macOS 27 or newer
+  - Paca is installed and validates the image definition with --check
+  - free disk is at least PACA_MACOS_MIN_FREE_GIB (default 120 GiB)
+  - the restore image catalog entry in the definition exists
 
-On a missing image the script prints how to import and prepare one, how to pull
-one from a Paca store, and how to build and attach the Darwin release binaries
-manually instead.
+--definition, --paca, and --home override the defaults. PACA, PACA_BIN,
+PACA_HOME, PACA_MACOS_DEFINITION, and PACA_MACOS_MIN_FREE_GIB are also read
+from the environment.
+
+On failure the script prints the manual Darwin build and attach fallback from
+RELEASING.md.
+EOF
+}
+
+fallback_guidance() {
+  cat >&2 <<'EOF'
+If the runner cannot build the image from scratch, build the Darwin binaries on
+any Mac from the tag and attach the directory to the release:
+  scripts/build-release.sh <version> dist-darwin
+  ( cd dist-darwin && shasum -a 256 paca-darwin-arm64 paca-darwin-amd64 > SHA256SUMS.darwin )
+  vole release attach v<version> dist-darwin
+  vole run cancel <queued-macos-run-id>
+See RELEASING.md for the full procedure.
 EOF
 }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-  --image)
-    [ "$#" -ge 2 ] || { echo "check-macos-release: --image needs a value" >&2; exit 2; }
-    IMAGE=$2
+  --definition)
+    [ "$#" -ge 2 ] || { echo "check-macos-release: --definition needs a value" >&2; exit 2; }
+    DEFINITION=$2
     shift 2
     ;;
-  --image=*)
-    IMAGE=${1#*=}
-    shift
-    ;;
-  --home)
-    [ "$#" -ge 2 ] || { echo "check-macos-release: --home needs a value" >&2; exit 2; }
-    PACA_DIR=$2
-    shift 2
-    ;;
-  --home=*)
-    PACA_DIR=${1#*=}
+  --definition=*)
+    DEFINITION=${1#*=}
     shift
     ;;
   --paca)
@@ -53,6 +65,15 @@ while [ "$#" -gt 0 ]; do
     ;;
   --paca=*)
     PACA=${1#*=}
+    shift
+    ;;
+  --home)
+    [ "$#" -ge 2 ] || { echo "check-macos-release: --home needs a value" >&2; exit 2; }
+    PACA_DIR=$2
+    shift 2
+    ;;
+  --home=*)
+    PACA_DIR=${1#*=}
     shift
     ;;
   -h | --help)
@@ -67,89 +88,80 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ -z "$IMAGE" ]; then
-  echo "check-macos-release: image name is empty" >&2
+if [ -z "$DEFINITION" ]; then
+  echo "check-macos-release: definition path is empty" >&2
   exit 2
 fi
-
-fallback_guidance() {
-  cat >&2 <<EOF
-Provision the image on this runner:
-  # Recommended: import a macOS disk and NVRAM. An imported local base is
-  # preserved by \`paca image prune --images\`.
-  PACA_HOME="$PACA_DIR" paca image import $IMAGE --os macos --arch arm64 --disk <disk.img> --nvram <nvram.bin>
-  PACA_HOME="$PACA_DIR" PACA_GUEST_PASSWORD=<admin-password> paca image prepare $IMAGE
-
-  # Or pull a prepared image from a shared Paca store:
-  PACA_HOME="$PACA_DIR" paca image pull <paca://... or ssh://...git/images/...> --name $IMAGE
-  # A pulled image is an artifact cache, so the runner's --image-max-age prune
-  # can reclaim it after it goes unused. Import it from disk or re-run this
-  # preflight before tagging the next release.
-
-Then re-run this preflight on the runner:
-  scripts/check-macos-release.sh --image $IMAGE
-
-If the runner cannot be provisioned, use the manual macOS fallback from
-RELEASING.md:
-  scripts/build-release.sh <version> dist-darwin
-  ( cd dist-darwin && shasum -a 256 paca-darwin-arm64 paca-darwin-amd64 > SHA256SUMS.darwin )
-  vole release attach v<version> dist-darwin
-  vole run cancel <queued-macos-run-id>
-EOF
-}
 
 host_os=$(uname -s 2>/dev/null || true)
 host_arch=$(uname -m 2>/dev/null || true)
 if [ "$host_os" != Darwin ] || [ "$host_arch" != arm64 ]; then
-  echo "check-macos-release: macOS release jobs need an Apple silicon runner (darwin/arm64); this host is ${host_os:-unknown}/${host_arch:-unknown}" >&2
+  echo "check-macos-release: the macOS release runner must be an Apple silicon Mac (Darwin/arm64); this host is ${host_os:-unknown}/${host_arch:-unknown}" >&2
+  exit 1
+fi
+
+macos_version=$(sw_vers -productVersion 2>/dev/null || true)
+macos_major=${macos_version%%.*}
+case "$macos_major" in
+'' | *[!0-9]*)
+  echo "check-macos-release: could not determine the macOS version with sw_vers -productVersion" >&2
+  exit 1
+  ;;
+esac
+if [ "$macos_major" -lt 27 ]; then
+  echo "check-macos-release: building the macOS release image from scratch needs macOS 27 or newer; this host is $macos_version" >&2
   exit 1
 fi
 
 if [ ! -x "$PACA" ] && ! command -v "$PACA" >/dev/null 2>&1; then
-  echo "check-macos-release: paca binary '$PACA' was not found; install Paca or set PACA/PACA_BIN" >&2
+  echo "check-macos-release: paca binary '$PACA' was not found; install a release with scratch macOS bootstrap support or set PACA/PACA_BIN" >&2
   exit 1
 fi
 
-if ! output=$("$PACA" image inspect "$IMAGE" --home "$PACA_DIR" 2>&1); then
-  echo "check-macos-release: image '$IMAGE' is not a local prepared Paca image in $PACA_DIR" >&2
+if [ ! -f "$DEFINITION" ]; then
+  echo "check-macos-release: image definition '$DEFINITION' was not found" >&2
+  exit 1
+fi
+
+case "$MIN_FREE_GIB" in
+'' | *[!0-9]*)
+  echo "check-macos-release: PACA_MACOS_MIN_FREE_GIB must be a whole number of GiB" >&2
+  exit 2
+  ;;
+esac
+# Vole names an image-file build from the digest of the definition bytes and
+# then the digest string itself. If that prepared image exists, the runner does
+# not need room for another full bootstrap.
+definition_sha=$(shasum -a 256 "$DEFINITION" | awk '{ print $1 }')
+image_hash=$(printf '%s' "$definition_sha" | shasum -a 256 | awk '{ print substr($1, 1, 16) }')
+cached_image="$PACA_DIR/vms/vole-image-$image_hash"
+if [ -s "$cached_image/agent.json" ]; then
+  echo "check-macos-release: using cached prepared image $cached_image"
+else
+  avail_kb=$(df -Pk "$ROOT" | awk 'NR == 2 { print $4 }')
+  case "$avail_kb" in
+  '' | *[!0-9]*)
+    echo "check-macos-release: could not determine free disk space under $ROOT" >&2
+    exit 1
+    ;;
+  esac
+  need_kb=$((MIN_FREE_GIB * 1024 * 1024))
+  if [ "$avail_kb" -lt "$need_kb" ]; then
+    avail_gib=$((avail_kb / 1024 / 1024))
+    echo "check-macos-release: need at least ${MIN_FREE_GIB} GiB free for the restore image cache and macOS disk; $ROOT has about ${avail_gib} GiB free" >&2
+    exit 1
+  fi
+fi
+
+if ! output=$("$PACA" build -f "$DEFINITION" --home "$PACA_DIR" --check --print-plan 2>&1); then
+  echo "check-macos-release: Paca could not validate '$DEFINITION' for a from-scratch build" >&2
   if [ -n "$output" ]; then
     printf '%s\n' "$output" | sed 's/^/  /' >&2
   fi
+  echo "check-macos-release: make sure Paca is 0.4.0 or newer and its built-in restore image catalog has the definition's source" >&2
   fallback_guidance
   exit 1
 fi
 
-platform=$(printf '%s\n' "$output" | sed -n 's/^platform[[:space:]]*//p' | head -n 1)
-agent=$(printf '%s\n' "$output" | sed -n 's/^agent[[:space:]]*//p' | head -n 1)
-reference=$(printf '%s\n' "$output" | sed -n 's/^reference[[:space:]]*//p' | head -n 1)
-
-if [ "$platform" != "darwin/arm64" ]; then
-  echo "check-macos-release: image '$IMAGE' is '${platform:-unknown}', but the release workflow needs darwin/arm64" >&2
-  fallback_guidance
-  exit 1
-fi
-
-case "$agent" in
-prepared*) ;;
-*)
-  echo "check-macos-release: image '$IMAGE' is not prepared; run:" >&2
-  echo "  PACA_HOME=\"$PACA_DIR\" PACA_GUEST_PASSWORD=<admin-password> paca image prepare $IMAGE" >&2
-  fallback_guidance
-  exit 1
-  ;;
-esac
-
-image_dir="$PACA_DIR/vms/$IMAGE"
-for file in config.json agent.json disk.img nvram.bin; do
-  if [ ! -s "$image_dir/$file" ]; then
-    echo "check-macos-release: image '$IMAGE' is missing or has an empty $file under $image_dir" >&2
-    fallback_guidance
-    exit 1
-  fi
-done
-
-if [ -n "$reference" ] && [ "$reference" != "import" ]; then
-  echo "check-macos-release: note: '$IMAGE' came from $reference; the runner's --image-max-age prune can reclaim pulled images after they go unused" >&2
-fi
-
-echo "ok: macOS release image '$IMAGE' is prepared for darwin/arm64 in $PACA_DIR"
+echo "ok: macOS release image definition '$DEFINITION' can be built from scratch on this runner"
+echo "note: the first job downloads and verifies the restore image, installs macOS and the Command Line Tools, then reuses the cached image"

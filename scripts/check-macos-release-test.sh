@@ -1,10 +1,10 @@
 #!/bin/sh
-# Check the macOS release preflight without needing a Mac or a real image.
+# Check the macOS release preflight without needing a Mac or a real image build.
 #
-# A fake uname makes this host look like an Apple silicon Mac and a fake paca
-# returns controlled `paca image inspect` output. The script must accept a
-# complete prepared imported base and fail with actionable guidance for a
-# missing, unprepared, wrong-platform, or incomplete image.
+# Fake uname/sw_vers/df/paca make the preflight see controlled host, disk, and
+# Paca validation results. The script must accept a complete host and validate
+# the definition through Paca, and fail clearly when the host, OS version, disk,
+# Paca binary, or definition cannot support the from-scratch build.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -33,127 +33,135 @@ case "$1" in
 *) exec /usr/bin/uname "$@" ;;
 esac
 EOF
+cat >"$fakebin/sw_vers" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-productVersion" ]; then
+  printf '%s\n' "${FAKE_MACOS_VERSION:-27.3.1}"
+  exit 0
+fi
+exit 1
+EOF
+cat >"$fakebin/df" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+printf 'fixture 200000000 1 %s 1%% /\n' "${FAKE_FREE_KB:-150000000}"
+EOF
 cat >"$fakebin/paca" <<'EOF'
 #!/bin/sh
-if [ "${FAKE_PACA_FAIL:-0}" = 1 ]; then
-  printf '%s\n' "${FAKE_PACA_ERROR:-image not found}"
+if [ -n "${FAKE_PACA_ARGS:-}" ]; then
+  printf '%s\n' "$*" >"$FAKE_PACA_ARGS"
+fi
+if [ "${FAKE_PACA_CHECK_FAIL:-0}" = 1 ]; then
+  printf '%s\n' "${FAKE_PACA_ERROR:-bootstrap.macos.restoreImage: unknown catalog source}" >&2
   exit 1
 fi
-cat "$FAKE_PACA_OUTPUT"
+printf '%s\n' "plan: macos/arm64 from scratch"
 EOF
-chmod +x "$fakebin/uname" "$fakebin/paca"
+chmod +x "$fakebin/uname" "$fakebin/sw_vers" "$fakebin/df" "$fakebin/paca"
 
-make_image() { # home [image]
-  home=$1
-  image=${2:-tahoe-base}
-  dir="$home/vms/$image"
-  mkdir -p "$dir"
-  for file in config.json agent.json disk.img nvram.bin; do
-    printf 'fixture\n' >"$dir/$file"
-  done
+run_preflight() {
+  PATH="$fakebin:$PATH" PACA_HOME="$tmp/paca-home" "$SCRIPT" "$@"
 }
 
-prepared_output() { # path [reference] [platform]
-  path=$1
-  reference=${2:-import}
-  platform=${3:-darwin/arm64}
-  cat >"$path" <<EOF
-image      tahoe-base
-reference  $reference
-platform   $platform
-agent      prepared, protocol 1, port 8080
-EOF
+# The Vole image name for an image-file definition: sha256 of the definition
+# file bytes, then sha256 of that hex digest string, first 16 hex characters.
+image_name_for_definition() {
+  digest=$(shasum -a 256 "$1" | awk '{ print $1 }')
+  hash=$(printf '%s' "$digest" | shasum -a 256 | awk '{ print substr($1, 1, 16) }')
+  printf 'vole-image-%s\n' "$hash"
 }
 
-run_preflight() { # home output...
-  home=$1
-  shift
-  PATH="$fakebin:$PATH" PACA_HOME="$home" FAKE_PACA_OUTPUT="$tmp/inspect.txt" \
-    "$SCRIPT" "$@"
-}
+# A capable Apple silicon host, enough disk, and a definition Paca validates
+# passes without requiring an existing image.
+argsfile="$tmp/paca-args.txt"
+out=$(FAKE_PACA_ARGS="$argsfile" run_preflight)
+printf '%s\n' "$out" | grep -Fq "ok: macOS release image definition" ||
+  fail "valid runner did not pass: $out"
+printf '%s\n' "$out" | grep -Fq "macos-release.yaml" ||
+  fail "success output does not name the definition: $out"
+grep -Fq "build -f $ROOT/.vole/images/macos-release.yaml --home $tmp/paca-home --check --print-plan" "$argsfile" ||
+  fail "preflight did not validate the definition with Paca: $(cat "$argsfile")"
 
-# A complete imported darwin/arm64 image passes.
-home="$tmp/ok"
-make_image "$home"
-prepared_output "$tmp/inspect.txt"
-out=$(run_preflight "$home")
-printf '%s\n' "$out" | grep -q "ok: macOS release image 'tahoe-base' is prepared for darwin/arm64" ||
-  fail "complete image did not pass: $out"
+# A non-macOS host fails and explains the Apple silicon requirement.
+if FAKE_UNAME_S=Linux PATH="$fakebin:$PATH" PACA_HOME="$tmp/paca-home" \
+  "$SCRIPT" >"$tmp/host.log" 2>&1; then
+  fail "non-macOS host was accepted"
+fi
+grep -Fq "Apple silicon Mac" "$tmp/host.log" ||
+  fail "non-macOS host did not explain the Apple silicon requirement"
 
-# A pulled image passes but notes that pruning can reclaim it.
-prepared_output "$tmp/inspect.txt" "paca://example/paca/images/tahoe-base:latest"
-out=$(run_preflight "$home" 2>&1)
-printf '%s\n' "$out" | grep -q "prune can reclaim pulled images" ||
-  fail "pulled image did not warn about pruning: $out"
+# An Intel Mac fails too.
+if FAKE_UNAME_M=x86_64 PATH="$fakebin:$PATH" PACA_HOME="$tmp/paca-home" \
+  "$SCRIPT" >"$tmp/intel.log" 2>&1; then
+  fail "Intel Mac was accepted"
+fi
+grep -Fq "Darwin/arm64" "$tmp/intel.log" ||
+  fail "Intel host did not name Darwin/arm64"
 
-# A missing image fails and prints provisioning plus manual fallback guidance.
-missing="$tmp/missing"
-if FAKE_PACA_FAIL=1 FAKE_PACA_ERROR="no local images" PATH="$fakebin:$PATH" PACA_HOME="$missing" \
-  FAKE_PACA_OUTPUT="$tmp/inspect.txt" "$SCRIPT" >"$tmp/missing.log" 2>&1; then
-  fail "missing image was accepted"
+# macOS 26 is too old for guest provisioning.
+if FAKE_MACOS_VERSION=26.7.3 run_preflight >"$tmp/old.log" 2>&1; then
+  fail "macOS 26 host was accepted"
+fi
+grep -Fq "macOS 27 or newer" "$tmp/old.log" ||
+  fail "old macOS host did not name the minimum version"
+
+# Insufficient free disk fails.
+if FAKE_FREE_KB=1024 run_preflight >"$tmp/disk.log" 2>&1; then
+  fail "low disk host was accepted"
+fi
+grep -Fq "120 GiB" "$tmp/disk.log" ||
+  fail "low disk failure did not name the threshold"
+
+# A cached prepared image passes even when the disk is nearly full.
+cached_home="$tmp/cached-home"
+cached_image="$cached_home/vms/$(image_name_for_definition "$ROOT/.vole/images/macos-release.yaml")"
+mkdir -p "$cached_image"
+printf '{}\n' >"$cached_image/agent.json"
+if ! FAKE_FREE_KB=1024 run_preflight --home "$cached_home" >"$tmp/cached.log" 2>&1; then
+  cat "$tmp/cached.log" >&2
+  fail "cached image was rejected on a full disk"
+fi
+grep -Fq "using cached prepared image" "$tmp/cached.log" ||
+  fail "cached image was not reported"
+
+# A Paca that cannot validate the definition fails with the error and manual
+# fallback guidance.
+if FAKE_PACA_CHECK_FAIL=1 FAKE_PACA_ERROR="unknown catalog source macos-27.3.1-arm64" \
+  run_preflight >"$tmp/check.log" 2>&1; then
+  fail "definition validation failure was accepted"
 fi
 for needle in \
-  "paca image import tahoe-base" \
-  "paca image prepare tahoe-base" \
-  "paca image pull" \
+  "unknown catalog source macos-27.3.1-arm64" \
+  "Paca is 0.4.0 or newer" \
   "scripts/build-release.sh" \
   "vole release attach" \
   "vole run cancel"; do
-  grep -Fq "$needle" "$tmp/missing.log" ||
-    fail "missing image guidance does not mention $needle"
+  grep -Fq "$needle" "$tmp/check.log" ||
+    fail "validation failure guidance does not mention $needle"
 done
 
-# An unprepared image fails with the prepare command.
-home="$tmp/unprepared"
-make_image "$home"
-cat >"$tmp/inspect.txt" <<'EOF'
-image      tahoe-base
-platform   darwin/arm64
-agent      not prepared
-EOF
-if run_preflight "$home" >"$tmp/unprepared.log" 2>&1; then
-  fail "unprepared image was accepted"
+# A missing Paca binary fails.
+if PACA=/nonexistent/paca PATH="$fakebin:$PATH" PACA_HOME="$tmp/paca-home" \
+  "$SCRIPT" >"$tmp/paca.log" 2>&1; then
+  fail "missing paca was accepted"
 fi
-grep -Fq "paca image prepare tahoe-base" "$tmp/unprepared.log" ||
-  fail "unprepared image did not print the prepare command"
+grep -Fq "was not found" "$tmp/paca.log" ||
+  fail "missing paca did not explain the failure"
 
-# An image for the wrong guest fails.
-home="$tmp/wrong"
-make_image "$home"
-prepared_output "$tmp/inspect.txt" import "linux/amd64"
-if run_preflight "$home" >"$tmp/wrong.log" 2>&1; then
-  fail "wrong-platform image was accepted"
+# A missing definition fails.
+if run_preflight --definition "$tmp/no-such.yaml" >"$tmp/definition.log" 2>&1; then
+  fail "missing definition was accepted"
 fi
-grep -Fq "needs darwin/arm64" "$tmp/wrong.log" ||
-  fail "wrong-platform image did not name darwin/arm64"
+grep -Fq "was not found" "$tmp/definition.log" ||
+  fail "missing definition did not explain the failure"
 
-# A prepared image with a missing disk or NVRAM fails.
-home="$tmp/incomplete"
-make_image "$home"
-prepared_output "$tmp/inspect.txt"
-rm "$home/vms/tahoe-base/nvram.bin"
-if run_preflight "$home" >"$tmp/incomplete.log" 2>&1; then
-  fail "image without NVRAM was accepted"
-fi
-grep -Fq "nvram.bin" "$tmp/incomplete.log" ||
-  fail "incomplete image did not name the missing file"
-
-# The script checks for an Apple silicon host.
-if FAKE_UNAME_S=Linux PATH="$fakebin:$PATH" PACA_HOME="$home" \
-  FAKE_PACA_OUTPUT="$tmp/inspect.txt" "$SCRIPT" >"$tmp/host.log" 2>&1; then
-  fail "non-macOS host was accepted"
-fi
-grep -Fq "Apple silicon runner" "$tmp/host.log" ||
-  fail "wrong host did not explain the Apple silicon requirement"
-
-# --image and --home select a non-default image and store.
-other="$tmp/other"
-make_image "$other" "macos-release"
-sed 's/^image      tahoe-base$/image      macos-release/' "$tmp/inspect.txt" >"$tmp/other-inspect.txt"
-PATH="$fakebin:$PATH" FAKE_PACA_OUTPUT="$tmp/other-inspect.txt" \
-  "$SCRIPT" --home "$other" --image macos-release >"$tmp/other.log"
-grep -Fq "image 'macos-release' is prepared" "$tmp/other.log" ||
-  fail "--image/--home did not select the requested image"
+# --definition and --home select non-default paths and reach Paca.
+custom="$tmp/custom.yaml"
+printf '%s\n' 'name: custom' >"$custom"
+argsfile="$tmp/custom-args.txt"
+FAKE_PACA_ARGS="$argsfile" run_preflight --definition "$custom" --home "$tmp/other-home" >/dev/null
+grep -Fq "build -f $custom --home $tmp/other-home --check --print-plan" "$argsfile" ||
+  fail "--definition/--home did not reach Paca: $(cat "$argsfile")"
 
 sh "$SCRIPT" --help >/dev/null || fail "--help failed"
 

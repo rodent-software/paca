@@ -1,20 +1,24 @@
-# Builds the Darwin host binaries on an Apple silicon runner in the prepared
-# tahoe-base guest. The Darwin host links Virtualization.framework through cgo,
-# so it needs the macOS SDK and cannot be cross-compiled on Linux.
+# Builds the Darwin host binaries on an Apple silicon runner. The Darwin host
+# links Virtualization.framework through cgo, so it needs the macOS SDK and
+# cannot be cross-compiled on Linux.
 #
-# The runner must have the prepared tahoe-base image in its local Paca store.
+# The job uses image-file: macos-release (.vole/images/macos-release.yaml). A
+# runner that does not have the digest-named image yet builds it from Apple's
+# restore image catalog through Paca, installs the Command Line Tools, and
+# caches the result for later releases. The runner needs macOS 27 or newer, the
+# Virtualization.framework entitlement in Paca, network access for the first
+# build and Go modules, and room for the restore image cache plus the disk.
 # Run `scripts/check-macos-release.sh` on the runner before pushing a tag; it
-# fails early with import/prepare, store-pull, and manual-build guidance when
-# the image is missing. An imported local base is preserved by `paca image
-# prune --images`; a pulled image is only an artifact cache.
+# checks those requirements and validates the definition without requiring the
+# image to already exist.
 #
 # Vole has no job graph and no shared artifacts, so the Linux release job cannot
 # fold the Darwin binaries into its SHA256SUMS. This workflow writes its own
 # SHA256SUMS.darwin and attaches both binaries beside the Linux release files.
 #
 # A tag push triggers it alongside the Linux job. When no Apple silicon runner
-# is available or its tahoe-base image cannot be provisioned, build the same
-# two binaries on any Mac with `scripts/build-release.sh <version>`, write
+# is available or the from-scratch build cannot run, build the same two binaries
+# on any Mac with `scripts/build-release.sh <version>`, write
 # SHA256SUMS.darwin, and attach the directory with
 # `vole release attach <tag> <dir>`; cancel the queued macOS job with
 # `vole run cancel <run-id>`. It can also be dispatched by hand against a tag.
@@ -29,10 +33,11 @@ on:
 jobs:
   macos:
     # The Darwin host links Virtualization.framework through cgo. It is built
-    # where the SDK is: an Apple silicon runner, in the prepared tahoe-base
-    # guest, which has the Command Line Tools but not Go.
+    # where the SDK is: an Apple silicon runner, in the macOS guest built by
+    # .vole/images/macos-release.yaml, which has the Command Line Tools but not
+    # Go.
     guest: macos-arm64
-    image: tahoe-base
+    image-file: macos-release
     network: bridge
     env:
       PATH: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin

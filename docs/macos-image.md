@@ -72,9 +72,16 @@ Paca prepares `/workspace` and `/cache` as writable paths in the guest.
 
 An image created with `paca image import` is a local base: `paca image prune
 --images` preserves it even when it is older than the age limit. Images pulled
-from a store are cached copies and can be reclaimed after the age limit. On a
-macOS runner used for releases, verify `tahoe-base` with
-`scripts/check-macos-release.sh` before pushing a tag.
+from a store are cached copies and can be reclaimed after the age limit.
+
+Vole can build a macOS guest automatically from a repository `image-file`
+definition whose `from` is `scratch`. Paca's release workflow uses
+`.vole/images/macos-release.yaml`, which installs the Command Line Tools after
+bootstrapping from the built-in restore image catalog. A runner that does not
+have the definition's digest-named image yet builds it on the first job and
+reuses it afterward. Before pushing a release tag on that runner, run
+`scripts/check-macos-release.sh`; it checks the host, disk space, and definition
+without requiring the image to already exist.
 
 ## Add Xcode
 
