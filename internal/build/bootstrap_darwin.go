@@ -74,13 +74,28 @@ func scratchMacOSBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix s
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	fmt.Fprintf(log, "paca: installing macOS from %s into %s (%s disk)\n", source, name, formatBytes(diskSize))
 	start := time.Now()
-	if err := runtime.BootstrapMacOS(homeDir, name, runtime.MacOSBootstrapOptions{
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				fmt.Fprintf(log, "paca: macOS scratch bootstrap still running (%s elapsed)\n", time.Since(start).Round(time.Second))
+			}
+		}
+	}()
+	err = runtime.BootstrapMacOS(homeDir, name, runtime.MacOSBootstrapOptions{
 		RestoreImagePath: source,
 		DiskSizeBytes:    diskSize,
 		CPUCount:         cpu,
 		MemoryBytes:      memory,
 		Context:          ctx,
-	}); err != nil {
+	})
+	close(done)
+	if err != nil {
 		cleanup()
 		return scratchBase{}, err
 	}
