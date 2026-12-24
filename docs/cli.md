@@ -81,6 +81,7 @@ digest. See [Find and manage images](images.md) and [Share images](share-images.
 | `paca image list` | List local runnable images. |
 | `paca image inspect <image> [--json]` | Show an image's configuration and source information. |
 | `paca image import <name> <source-option>` | Create a local image using one of `--rootfs <dir>`, `--rootfs-tar <file>`, or `--disk <file>`. Set the guest platform with `--os` and `--arch`. Pass `--nvram <file>` with a macOS disk, or `--vtpm` to enable vTPM by default for a Windows guest. |
+| `paca image bootstrap <catalog-name>` | Build a scratch base image from a named official-media entry in the built-in catalog (`--list` shows names). `--source <file>` uses local media, `--push`/`-t` publishes the result, and `--check` validates without downloading. |
 | `paca image prepare <image>` | Prepare the image's guest agent. The steps differ for [macOS](macos-image.md) and [Windows](windows.md). |
 | `paca image commit <run> <image> [--force]` | Save a VM's changes as a new local image on supported platforms. |
 | `paca image store` | Print the local artifact store path. |
@@ -101,12 +102,15 @@ persistent remote configuration.
 
 | Command | Purpose |
 | --- | --- |
-| `paca init [path]` | Write a starter Pacafile. Uses `--from <reference>` or a single local image when available; prints next steps. |
+| `paca init [path]` | Write a starter Pacafile. Uses `--from <reference>` or a single local image when available, or `--scratch <catalog-name>` to generate a from-scratch recipe; prints next steps. |
 | `paca build -f <file>` | Build an image from the given Pacafile. |
 | `paca build -f <file> --check` | Validate the Pacafile, its local inputs, secrets, and that the base resolves locally without starting a VM. |
 | `paca build -f <file> --print-plan` | Validate local files and print the selected platform, resources, resolved base, context, numbered steps, policy, warnings, and target. |
 | `paca build -f <file> --pin` | Resolve `from` in the local store or a configured remote and rewrite it with the resolved digest. |
 | `paca build --schema` | Print the Pacafile JSON schema. |
+| `paca source list` | List cached bootstrap installation media with catalog names, sizes, and paths. |
+| `paca source verify <catalog-name>` | Hash a cached catalog source and verify its pinned SHA-256. |
+| `paca source prune` | Remove all cached bootstrap installation media and report reclaimed space. |
 
 | Build option | Purpose |
 | --- | --- |
