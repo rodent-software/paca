@@ -72,6 +72,11 @@ type HCSConfig struct {
 	EnableTPM        bool
 	GuestStatePath   string
 	RuntimeStatePath string
+	// ISOPaths attaches ISO media to the primary SCSI controller as
+	// optical drives (HCS attachment Type "Iso").
+	ISOPaths []string
+	// BootFromISO selects the first ISO attachment as the UEFI boot device.
+	BootFromISO bool
 }
 
 // Machine is one booted (or bootable) guest.

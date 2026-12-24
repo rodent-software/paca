@@ -174,8 +174,19 @@ func (m *machine) Start(ctx context.Context) error {
 				return fmt.Errorf("hcs: scratch disk %s is a directory", linuxCfg.ScratchDiskPath)
 			}
 		}
-	} else if _, err := os.Stat(hcsCfg.DiskPath); err != nil {
-		return fmt.Errorf("hcs: disk: %w", err)
+	} else {
+		if _, err := os.Stat(hcsCfg.DiskPath); err != nil {
+			return fmt.Errorf("hcs: disk: %w", err)
+		}
+		for _, media := range hcsCfg.ISOPaths {
+			info, err := os.Stat(media)
+			if err != nil {
+				return fmt.Errorf("hcs: ISO media: %w", err)
+			}
+			if info.IsDir() {
+				return fmt.Errorf("hcs: ISO media %s is a directory", media)
+			}
+		}
 	}
 	if err := os.MkdirAll(m.spec.Directory, 0o755); err != nil {
 		return err
@@ -203,6 +214,8 @@ func (m *machine) Start(ctx context.Context) error {
 		KernelCmdline:    linuxCfg.KernelCmdline,
 		SerialPipe:       serialPipe,
 		ScratchDiskPath:  linuxCfg.ScratchDiskPath,
+		ISOPaths:         hcsCfg.ISOPaths,
+		BootFromISO:      hcsCfg.BootFromISO,
 	}
 	opts.setDefaults()
 	if err := opts.validate(); err != nil {
@@ -249,6 +262,14 @@ func (m *machine) Start(ctx context.Context) error {
 	if m.linux && linuxCfg.ScratchDiskPath != "" {
 		if err := hcsGrantVmAccess(m.id, linuxCfg.ScratchDiskPath); err != nil {
 			return fmt.Errorf("hcs: grant scratch disk access %s: %w", linuxCfg.ScratchDiskPath, err)
+		}
+	}
+	if !m.linux {
+		accessPaths := append([]string{hcsCfg.DiskPath}, hcsCfg.ISOPaths...)
+		for _, path := range accessPaths {
+			if err := hcsGrantVmAccess(m.id, path); err != nil {
+				return fmt.Errorf("hcs: grant guest access %s: %w", path, err)
+			}
 		}
 	}
 

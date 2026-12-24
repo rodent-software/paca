@@ -54,26 +54,43 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return err
 	}
-	from, err := artifact.ParseReference(plan.File.From)
-	if err != nil {
-		return err
-	}
-	manifest, err := store.Resolve(ctx, from)
-	if err != nil {
-		return fmt.Errorf("resolve base %s: %w", from, err)
-	}
 	contextDigest, err := buildContextDigest(plan, lockPath)
 	if err != nil {
 		return err
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	baseName, err := ensureWindowsBaseImage(ctx, store, manifest, homeDir, log)
-	if err != nil {
-		return err
-	}
-	base, err := image.Load(home.ImageDir(homeDir, baseName))
-	if err != nil {
-		return fmt.Errorf("load base image: %w", err)
+	var baseName string
+	var baseDigest artifact.Digest
+	var base image.Image
+	if plan.File.IsScratch() {
+		scratch, err := scratchWindowsBase(ctx, plan, homeDir, suffix, log)
+		if err != nil {
+			return err
+		}
+		baseName, baseDigest = scratch.Name, scratch.Digest
+		defer scratch.Cleanup()
+		base, err = image.Load(scratch.Dir)
+		if err != nil {
+			return fmt.Errorf("load scratch base image: %w", err)
+		}
+	} else {
+		from, err := artifact.ParseReference(plan.File.From)
+		if err != nil {
+			return err
+		}
+		manifest, err := store.Resolve(ctx, from)
+		if err != nil {
+			return fmt.Errorf("resolve base %s: %w", from, err)
+		}
+		baseName, err = ensureWindowsBaseImage(ctx, store, manifest, homeDir, log)
+		if err != nil {
+			return err
+		}
+		baseDigest = manifest.Digest
+		base, err = image.Load(home.ImageDir(homeDir, baseName))
+		if err != nil {
+			return fmt.Errorf("load base image: %w", err)
+		}
 	}
 	if base.Config.OS != "windows" {
 		return fmt.Errorf("base image %s is %s/%s, not windows", baseName, base.Config.OS, base.Config.Arch)
@@ -140,7 +157,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			return err
 		}
 		buildCache, err = newWindowsBuildCache(homeDir, windowsCacheProfile{
-			Base:        manifest.Digest,
+			Base:        baseDigest,
 			Image:       baseName,
 			Fingerprint: fingerprint,
 			Host:        pacaRuntime.WindowsHostIdentity(),
@@ -186,7 +203,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 		network:       network,
 		vtpm:          vtpm,
 		cache:         buildCache,
-		parent:        manifest.Digest,
+		parent:        baseDigest,
 		buildStart:    buildStart,
 	}
 	if err := build.runSteps(ctx); err != nil {
@@ -229,7 +246,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	}
 	saveOptions := image.SaveOptions{
 		Log:         func(message string) { fmt.Fprintln(log, message) },
-		Annotations: buildAnnotations(plan, manifest.Digest, contextDigest),
+		Annotations: buildAnnotations(plan, baseDigest, contextDigest),
 		Agent:       outputAgent(built),
 		Policy:      policyData,
 	}
@@ -254,7 +271,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	builder, builderVersion := builderProvenance(plan)
 	if err := writeBuildLock(lockPath, pacafile.Lock{
 		APIVersion:     pacafile.APIVersion,
-		Base:           manifest.Digest.String(),
+		Base:           lockBase(plan, baseDigest),
 		Output:         digest.String(),
 		Policy:         policyDigest.String(),
 		Builder:        builder,
