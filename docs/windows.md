@@ -1,8 +1,49 @@
 # Prepare a Windows image
 
-Import a Windows VHDX to use it as the base for new Paca VMs. First
+Build a prepared Windows VHDX from an installation ISO with a Pacafile, or import
+an existing VHDX to use as the base for new Paca VMs. First
 [install Paca on the Hyper-V host](install.md#install-on-windows). The
 installer puts the guest agent and its service scripts next to `paca.exe`.
+
+## Build from scratch with a Pacafile
+
+On a Windows Hyper-V/HCS host, a Pacafile can install Windows from an
+installation ISO with an unattended answer file and the embedded Paca guest
+agent. The host downloads and verifies the ISO by SHA-256, boots Windows Setup
+through HCS, installs the selected image onto a new VHDX, installs the
+`paca-agent` service, and then runs the normal Paca build steps in the new
+Windows guest.
+
+```yaml
+name: windows-base
+from: scratch
+platform:
+  os: windows
+  arch: amd64
+bootstrap:
+  windows:
+    iso:
+      url: https://go.microsoft.com/fwlink/p/?linkid=2289031
+      sha256: sha256:755a90d43e826a74b9e1932a34788b898e028272439b777e5593dee8d53622ae
+    diskSize: 64GiB
+    imageIndex: 1
+build:
+  shell: "powershell.exe -NoProfile -Command"
+  steps:
+    - run: (Get-CimInstance Win32_OperatingSystem).Caption
+```
+
+```powershell
+paca.exe build -f Pacafile --check
+paca.exe build -f Pacafile -t paca://rodent.software/paca/images/windows:11-amd64 --push
+```
+
+`bootstrap.windows.imageIndex` defaults to 1 and selects the image in the ISO;
+`productKey` is optional for unattended Setup. `bootstrap.windows.diskSize`
+defaults to 64GiB. The first build downloads the ISO (multi-gigabyte), installs
+Windows, reboots as needed, and takes substantially longer than a derived build.
+Sources are cached under `<home>/cache/bootstrap/`. Windows evaluation media and
+licensing are the host operator's responsibility.
 
 <a id="base-image-path"></a>
 

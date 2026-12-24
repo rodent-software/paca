@@ -1,8 +1,46 @@
 # Prepare a macOS image
 
 A macOS image contains the guest disk and its matching NVRAM file. Use an
-Apple silicon Mac with [Paca installed](install.md#install-on-macos). Start
-with an existing macOS guest disk and its NVRAM file.
+Apple silicon Mac with [Paca installed](install.md#install-on-macos). You can
+build the base from an Apple restore image (IPSW) with a Pacafile, or import an
+existing macOS guest disk and its NVRAM file.
+
+## Build from scratch with a Pacafile
+
+On an Apple silicon Mac running macOS 27 or newer, a Pacafile can install macOS
+from a local or downloaded restore image, create the disk and NVRAM, provision
+the `admin` account with Remote Login enabled, and install Paca's guest agent.
+The host downloads and verifies media with the restore image's SHA-256 before
+installing. Sources are cached under `<home>/cache/bootstrap/`.
+
+```yaml
+name: macos-base
+from: scratch
+platform:
+  os: macos
+  arch: arm64
+bootstrap:
+  macos:
+    restoreImage:
+      url: https://updates.cdn-apple.com/2026FallFCS/b4fd2908-58c9-4027-b19b-0a631089ba22/UniversalMac_27.3.1_26C91_Restore.ipsw
+      sha256: sha256:92b0957141a4685d6beed7c9b8c58b2384ca18c28c3bac627b0aa9e0c45845e8
+    diskSize: 64GiB
+build:
+  steps:
+    - run: sw_vers
+```
+
+```sh
+paca build -f Pacafile --check
+paca build -f Pacafile -t paca://rodent.software/paca/images/macos:27.3.1-arm64 --push
+```
+
+The first build downloads the multi-gigabyte restore image and installs macOS,
+so it takes substantially longer than a derived build. The host must have
+Virtualization.framework and the `com.apple.security.virtualization` entitlement
+(the release binary and `scripts/build-agents.sh` host binary already do).
+`bootstrap.macos.diskSize` defaults to 64GiB. A `file://` URL can point at an
+already downloaded IPSW; the SHA-256 is still verified.
 
 ## Import and prepare the image
 
