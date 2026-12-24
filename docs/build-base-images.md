@@ -127,9 +127,27 @@ The script stops with a message if a required tool is missing. It prints one
 `paca://` reference per image with its manifest digest. Update the catalog
 table and the workflow pins when a rebuild changes a digest.
 
-macOS and Windows bases are disk images. Follow
-[Prepare a macOS image](macos-image.md) or
-[Prepare a Windows image](windows.md).
+## Build from installation media with a Pacafile
+
+A Pacafile can also start from `from: scratch` and build the base image from
+installation media without an existing Paca image:
+
+- Linux: `bootstrap.linux.rootfs` downloads a plain, gzip or xz rootfs tar
+  archive. The recipes under `images/` (`alpine-*.Pacafile` and
+  `ubuntu-*.Pacafile`) are working examples. The Linux scratch builder uses a
+  disk-backed overlay so package managers can install packages, then exports
+  the committed rootfs.
+- macOS: `bootstrap.macos.restoreImage` installs an Apple restore image (IPSW)
+  with Virtualization.framework, creates the disk/NVRAM pair, and provisions
+  the guest agent. This requires an Apple silicon Mac running macOS 27 or newer.
+- Windows: `bootstrap.windows.iso` installs a Windows image from an installation
+  ISO with an unattended answer file and the embedded guest agent on a
+  Hyper-V/HCS host.
+
+All bootstrap sources are verified by SHA-256 and cached under
+`<home>/cache/bootstrap/`. See [Scratch builds](pacafile.md#scratch-builds),
+[Prepare a macOS image](macos-image.md), and
+[Prepare a Windows image](windows.md) for examples and host requirements.
 
 ## If the image fails to start
 
