@@ -1,6 +1,6 @@
 ---
 title: "release-macos fails when the macOS runner lacks the prepared tahoe-base image"
-state: open
+state: closed
 author: keenan
 created: 2026-12-23T19:01:08Z
 labels:
