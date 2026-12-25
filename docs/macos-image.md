@@ -88,7 +88,7 @@ Paca also caches the freshly installed macOS base under
 only build steps or the embedded guest agent clones that installed base with an
 APFS clone and prepares a fresh clone instead of running the Apple installer
 again. The build steps still run against the clone, so the Command Line Tools
-are reinstalled only when the definition changes its steps or the base cache is
+are reinstalled only when a new image definition is built or the base cache is
 missing.
 
 ## Add Xcode
