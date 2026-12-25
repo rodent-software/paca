@@ -186,7 +186,7 @@ func replaceStateFile(tmp, target string) error {
 	if err == nil || runtime.GOOS != "windows" {
 		return err
 	}
-	for attempt := 0; attempt < 50; attempt++ {
+	for attempt := 0; attempt < 300; attempt++ {
 		time.Sleep(10 * time.Millisecond)
 		if err = os.Rename(tmp, target); err == nil {
 			return nil
