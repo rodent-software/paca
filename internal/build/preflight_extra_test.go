@@ -129,8 +129,12 @@ func TestBootstrapSourceHelpers(t *testing.T) {
 	if _, err := fileURLPath(&url.URL{Scheme: "https", Host: "example.test", Path: "/x"}); err == nil {
 		t.Fatal("https URL accepted as a local file URL")
 	}
-	if got, err := fileURLPath(&url.URL{Scheme: "file", Path: "/tmp/a b"}); err != nil || got != "/tmp/a b" {
-		t.Fatalf("fileURLPath = %q, %v", got, err)
+	wantPath := "/tmp/a b"
+	if runtime.GOOS == "windows" {
+		wantPath = filepath.FromSlash("tmp/a b")
+	}
+	if got, err := fileURLPath(&url.URL{Scheme: "file", Path: "/tmp/a b"}); err != nil || got != wantPath {
+		t.Fatalf("fileURLPath = %q, %v; want %q", got, err, wantPath)
 	}
 	if err := os.WriteFile(file, content, 0o644); err != nil {
 		t.Fatal(err)
