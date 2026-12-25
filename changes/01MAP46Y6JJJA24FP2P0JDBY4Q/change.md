@@ -1,11 +1,15 @@
 ---
 title: "quality: remove spikes and test every platform"
-state: open
+state: merged
 author: keenan
 base: main
 head: d575195c8e9f620ff42442615798d92324f4318a
 head_ref: quality/remove-spikes-and-platform-ci
 created: 2026-12-25T08:13:52Z
+merged_base: 1e45f6d411029f0a69722b65e4d08fc8dbdcc1ed
+merged_head: d575195c8e9f620ff42442615798d92324f4318a
+merged_by: keenan
+merged_at: 2026-12-25T08:23:21Z
 ---
 Remove the obsolete `spike/` harnesses and make the verify workflow run tests on every supported host, on every push and change request.
 
