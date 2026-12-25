@@ -30,6 +30,7 @@ on:
 jobs:
   release:
     guest: linux-amd64
+    runs-on: linux-kvm
     image-file: release
     network: bridge
     secrets: [RELEASE_GPG_KEY]

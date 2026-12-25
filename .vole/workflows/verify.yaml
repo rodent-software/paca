@@ -26,6 +26,7 @@ on:
 jobs:
   verify:
     guest: linux-amd64
+    runs-on: linux-kvm
     image-file: verify
     network: bridge
     steps:

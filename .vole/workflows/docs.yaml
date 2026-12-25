@@ -19,6 +19,7 @@ jobs:
   docs:
     name: Build and publish the site
     guest: linux-amd64
+    runs-on: linux-kvm
     # The verify image carries python3 and python3-venv, and the same base digest
     # and toolchain a passing push used. See .vole/images/verify.yaml.
     image-file: verify
