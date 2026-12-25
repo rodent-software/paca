@@ -1,11 +1,15 @@
 ---
 title: "build: keep Windows VHDX chains instead of flattening"
-state: open
+state: merged
 author: keenan
 base: main
 head: 396806ed9627ca3c1c9f644828ae34bd4d6446ac
 head_ref: quality/windows-chain-rebuilds
 created: 2026-12-25T16:41:11Z
+merged_base: 75d48e54d89bb48a4ee823f6f6731074b3750333
+merged_head: 396806ed9627ca3c1c9f644828ae34bd4d6446ac
+merged_by: keenan
+merged_at: 2026-12-25T16:43:53Z
 ---
 Keep Windows image builds on the cached base chain and fix the slow toolchain setup step.
 
