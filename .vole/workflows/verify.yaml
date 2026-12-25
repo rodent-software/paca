@@ -210,6 +210,7 @@ jobs:
     timeout: 60m
     env:
       PATH: 'C:\Go\bin;C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0'
+      GOTOOLCHAIN: local
     steps:
       - name: toolchain
         run: '& ''C:\Go\bin\go.exe'' version'
