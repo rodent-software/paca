@@ -112,6 +112,9 @@ func TestParseCreateArgs(t *testing.T) {
 }
 
 func TestParseShareStandalone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix share syntax; Windows has TestParseShareWindows")
+	}
 	dir := t.TempDir()
 	if _, err := parseShare("relative:tag", 0); err == nil {
 		t.Fatal("parseShare accepted a relative path")
