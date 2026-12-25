@@ -50,7 +50,11 @@ func runSession(conn *protocol.Conn, process Process) error {
 		}(output.reader, output.frame)
 	}
 
-	go s.readFrames(stdin, closeStdin)
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		s.readFrames(stdin, closeStdin)
+	}()
 
 	status := process.Wait()
 	s.finished.Store(true)
@@ -65,6 +69,15 @@ func runSession(conn *protocol.Conn, process Process) error {
 		if err := conn.WriteJSON(protocol.FrameExit, protocol.ExitMessage{Status: status}); err != nil {
 			return err
 		}
+	}
+	// Do not close the connection while the host may still be writing stdin
+	// frames. On HvSocket (and TCP), closing a socket with unread data resets
+	// it and can discard the FrameExit the host has not read yet. The host
+	// closes after reading FrameExit; wait briefly for that or for the reader
+	// to drain the remaining frames.
+	select {
+	case <-readDone:
+	case <-time.After(250 * time.Millisecond):
 	}
 	s.closed.Store(true)
 	return nil

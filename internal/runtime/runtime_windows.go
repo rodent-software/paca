@@ -1395,7 +1395,15 @@ func Copy(homeDir, source, destination string, timeout time.Duration) error {
 	if linuxRun(homeDir, destRun) {
 		return linuxCopyInWindows(homeDir, destRun, destPath, source, timeout)
 	}
-	return windowsCopyIn(homeDir, destRun, destPath, source, timeout)
+	var err error
+	for attempt := 1; attempt <= 3; attempt++ {
+		err = windowsCopyIn(homeDir, destRun, destPath, source, timeout)
+		if err == nil || !strings.Contains(err.Error(), "hvsock") {
+			return err
+		}
+		time.Sleep(time.Duration(attempt) * 250 * time.Millisecond)
+	}
+	return err
 }
 
 func windowsSplitRunPath(homeDir, value string) (string, string, bool) {
