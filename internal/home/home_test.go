@@ -8,13 +8,14 @@ import (
 )
 
 func TestDirUsesPacaHome(t *testing.T) {
-	t.Setenv("PACA_HOME", "/tmp/paca-home-test")
+	home := filepath.Join(t.TempDir(), "paca-home-test")
+	t.Setenv("PACA_HOME", home)
 	got, err := Dir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != filepath.Clean("/tmp/paca-home-test") {
-		t.Fatalf("Dir() = %q", got)
+	if got != filepath.Clean(home) {
+		t.Fatalf("Dir() = %q, want %q", got, filepath.Clean(home))
 	}
 }
 

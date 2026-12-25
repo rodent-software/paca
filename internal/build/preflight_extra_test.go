@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -56,6 +57,7 @@ func TestPreflightSecretValidation(t *testing.T) {
 	if err := os.WriteFile(secretFile, []byte("value"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	hardenTestSecretFile(t, secretFile)
 	if err := Preflight(plan, map[string]string{"token": "file:" + secretFile}, home); err != nil {
 		t.Fatalf("file secret preflight = %v", err)
 	}
@@ -86,6 +88,9 @@ func TestBootstrapSourceHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := pacafile.Source{URL: "file://" + filepath.ToSlash(file), SHA256: digest.String()}
+	if runtime.GOOS == "windows" {
+		source.URL = "file:///" + strings.TrimPrefix(filepath.ToSlash(file), "/")
+	}
 	got, err := resolveBootstrapSource(ctx, home, source, "rootfs", nil)
 	if err != nil || got != file {
 		t.Fatalf("local bootstrap source = %q, %v", got, err)

@@ -69,9 +69,7 @@ func TestResolveSources(t *testing.T) {
 	}
 	t.Setenv("PACA_TEST_SECRET", "from-env")
 	filePath := filepath.Join(home, "secret.txt")
-	if err := os.WriteFile(filePath, []byte("from-file"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestSecretFile(t, filePath, []byte("from-file"))
 	ctx := context.Background()
 	for spec, want := range map[string]string{
 		"store:stored":         "from-store",

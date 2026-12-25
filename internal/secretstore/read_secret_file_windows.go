@@ -89,7 +89,21 @@ func validateSecretACL(handle windows.Handle) error {
 	if err != nil || owner == nil {
 		return errors.New("secret file ACL has no owner")
 	}
-	if !windows.EqualSid(owner, current.User.Sid) {
+	systemSID, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		return fmt.Errorf("inspect secret file ACL: %w", err)
+	}
+	adminsSID, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return fmt.Errorf("inspect secret file ACL: %w", err)
+	}
+	// An elevated Administrator process creates files owned by the
+	// Administrators group by default. That owner is part of the trusted set
+	// the DACL check below permits, so accept it alongside the token user;
+	// any other owner is still refused.
+	if !windows.EqualSid(owner, current.User.Sid) &&
+		!windows.EqualSid(owner, systemSID) &&
+		!windows.EqualSid(owner, adminsSID) {
 		return errors.New("secret file must be owned by the current user")
 	}
 	dacl, _, err := absolute.DACL()
@@ -101,14 +115,6 @@ func validateSecretACL(handle windows.Handle) error {
 	}
 	if dacl == nil {
 		return errors.New("secret file ACL grants everyone access")
-	}
-	systemSID, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
-	if err != nil {
-		return fmt.Errorf("inspect secret file ACL: %w", err)
-	}
-	adminsSID, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
-	if err != nil {
-		return fmt.Errorf("inspect secret file ACL: %w", err)
 	}
 	for index := 0; index < int(dacl.AceCount); index++ {
 		var ace *windows.ACCESS_ALLOWED_ACE

@@ -322,7 +322,7 @@ func TestWindowsBuildCacheMissThenHitSkipsStep(t *testing.T) {
 	if secondExec != 0 || secondEnsure != 0 || secondCapture != 0 {
 		t.Fatalf("cache hit executed work: exec=%d ensure=%d capture=%d", secondExec, secondEnsure, secondCapture)
 	}
-	if strings.Count(log.String(), "cache hit") != 2 {
+	if strings.Count(log.String(), ": cache hit") != 2 {
 		t.Fatalf("second build log = %s", log.String())
 	}
 	if second.parent != first.parentSnapshot.ID || second.parentSnapshot == nil || second.parentSnapshot.ID != first.parentSnapshot.ID {

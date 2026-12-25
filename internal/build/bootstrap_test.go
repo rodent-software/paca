@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,8 +24,12 @@ func TestResolveBootstrapSourceFileURL(t *testing.T) {
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
+	fileURL := "file://" + filepath.ToSlash(media)
+	if runtime.GOOS == "windows" {
+		fileURL = "file:///" + strings.TrimPrefix(filepath.ToSlash(media), "/")
+	}
 	got, err := resolveBootstrapSource(context.Background(), dir, pacafile.Source{
-		URL:    "file://" + filepath.ToSlash(media),
+		URL:    fileURL,
 		SHA256: digest,
 	}, "test rootfs", nil)
 	if err != nil {
@@ -34,7 +39,7 @@ func TestResolveBootstrapSourceFileURL(t *testing.T) {
 		t.Fatalf("source path = %q, want %q", got, media)
 	}
 	_, err = resolveBootstrapSource(context.Background(), dir, pacafile.Source{
-		URL:    "file://" + filepath.ToSlash(media),
+		URL:    fileURL,
 		SHA256: strings.Repeat("0", 64),
 	}, "test rootfs", nil)
 	if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {

@@ -47,9 +47,12 @@ func TestLoggerRotatesAndHandlesNil(t *testing.T) {
 	if err := logger.Close(); err != nil {
 		t.Fatalf("second close = %v", err)
 	}
-	if _, err := OpenLogger(filepath.Join(dir, "missing", "network.jsonl"), "r", "p"); err != nil {
-		// MkdirAll creates the parent; only an impossible path would fail.
+	nested, err := OpenLogger(filepath.Join(dir, "missing", "network.jsonl"), "r", "p")
+	if err != nil {
 		t.Fatalf("OpenLogger nested = %v", err)
+	}
+	if err := nested.Close(); err != nil {
+		t.Fatalf("nested close = %v", err)
 	}
 }
 

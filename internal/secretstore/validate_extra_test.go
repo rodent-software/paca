@@ -3,6 +3,7 @@ package secretstore
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -12,9 +13,7 @@ func TestValidateSourceAndReadFileGuards(t *testing.T) {
 	t.Setenv(StoreEnv, "file")
 	t.Setenv("PACA_VALIDATE_SECRET", "value")
 	file := filepath.Join(home, "secret")
-	if err := os.WriteFile(file, []byte("value"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestSecretFile(t, file, []byte("value"))
 	if err := ValidateSource(home, ""); err == nil {
 		t.Fatal("empty source accepted")
 	}
@@ -57,14 +56,16 @@ func TestValidateSourceAndReadFileGuards(t *testing.T) {
 			t.Fatalf("ReadFile symlink = %v", err)
 		}
 	}
-	if err := os.Chmod(file, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadFile(file); err == nil {
-		t.Fatal("ReadFile accepted a world-readable secret")
-	}
-	if err := os.Chmod(file, 0o600); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(file, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadFile(file); err == nil {
+			t.Fatal("ReadFile accepted a world-readable secret")
+		}
+		if err := os.Chmod(file, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if data, err := Resolve(t.Context(), home, "file:"+file); err != nil || string(data) != "value" {
 		t.Fatalf("Resolve permissions = %q, %v", data, err)

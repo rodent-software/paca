@@ -86,9 +86,10 @@ func TestValidateLinuxBuildWindows(t *testing.T) {
 		t.Fatalf("unset secret error = %v", err)
 	}
 	input := filepath.Join(t.TempDir(), "secret.txt")
-	if err := os.WriteFile(input, []byte("value"), 0o644); err != nil {
+	if err := os.WriteFile(input, []byte("value"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	hardenTestSecretFile(t, input)
 	if err := validateLinuxBuildWindows(secretPlan, map[string]string{"token": "file:" + input}); err != nil {
 		t.Fatalf("valid secret rejected: %v", err)
 	}

@@ -61,6 +61,7 @@ func TestSecretFingerprintCoversAllSources(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	hardenTestSecretFile(t, filePath)
 	fileOne := secretInputDigest(t, homeDir, "file:"+filePath)
 	if err := os.WriteFile(filePath, []byte("two"), 0o600); err != nil {
 		t.Fatal(err)
