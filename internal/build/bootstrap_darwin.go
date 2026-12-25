@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"rodent.software/paca/internal/agentbin"
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/runtime"
 	"rodent.software/paca/pacafile"
@@ -66,7 +67,35 @@ func scratchMacOSBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix s
 	if err != nil {
 		return scratchBase{}, err
 	}
+	agent, err := agentbin.Darwin.Binary()
+	if err != nil {
+		return scratchBase{}, fmt.Errorf("no embedded Darwin agent for scratch bootstrap: %w", err)
+	}
+	if len(agent) == 0 {
+		return scratchBase{}, fmt.Errorf("embedded Darwin agent is empty")
+	}
+	password := os.Getenv("PACA_GUEST_PASSWORD")
+	if password == "" {
+		password = "admin"
+	}
 	baseDir := macOSInstalledBaseDir(homeDir, plan)
+	preparedDir := macOSPreparedBaseDir(homeDir, plan, agent, password)
+	name := ".paca-scratch-" + suffix
+	dir := home.ImageDir(homeDir, name)
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	if validCachedMacOSPreparedBase(preparedDir) {
+		fmt.Fprintln(log, "paca: using cached prepared macOS base")
+		if err := runtime.CloneImageDirectory(preparedDir, dir); err != nil {
+			cleanup()
+			return scratchBase{}, fmt.Errorf("clone cached prepared macOS base: %w", err)
+		}
+		return scratchBase{
+			Name:    name,
+			Dir:     dir,
+			Digest:  plan.ScratchDigest,
+			Cleanup: cleanup,
+		}, nil
+	}
 	if !validCachedMacOSInstall(baseDir) {
 		source, err := resolveBootstrapSource(ctx, homeDir, plan.File.Bootstrap.MacOS.RestoreImage, "macOS restore image", log)
 		if err != nil {
@@ -114,25 +143,70 @@ func scratchMacOSBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix s
 	} else {
 		fmt.Fprintln(log, "paca: using cached installed macOS base")
 	}
-	name := ".paca-scratch-" + suffix
-	dir := home.ImageDir(homeDir, name)
-	cleanup := func() { _ = os.RemoveAll(dir) }
 	if err := runtime.CloneImageDirectory(baseDir, dir); err != nil {
 		cleanup()
 		return scratchBase{}, fmt.Errorf("clone cached macOS installed base: %w", err)
 	}
 	prepareStart := time.Now()
-	if err := runtime.Prepare(homeDir, name, runtime.PrepareOptions{Fresh: true, Context: ctx}); err != nil {
+	if err := runtime.Prepare(homeDir, name, runtime.PrepareOptions{Password: password, Fresh: true, Context: ctx}); err != nil {
 		cleanup()
 		return scratchBase{}, fmt.Errorf("prepare freshly installed macOS image: %w", err)
 	}
 	fmt.Fprintf(log, "paca: macOS scratch image prepared in %s\n", time.Since(prepareStart).Round(time.Second))
+	if err := cacheMacOSPreparedBase(dir, preparedDir, log); err != nil {
+		cleanup()
+		return scratchBase{}, err
+	}
 	return scratchBase{
 		Name:    name,
 		Dir:     dir,
 		Digest:  plan.ScratchDigest,
 		Cleanup: cleanup,
 	}, nil
+}
+
+// cacheMacOSPreparedBase clones a prepared scratch image into the prepared
+// base cache. A concurrent builder may have populated the cache first, in
+// which case its copy is kept.
+func cacheMacOSPreparedBase(dir, preparedDir string, log io.Writer) error {
+	if validCachedMacOSPreparedBase(preparedDir) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(preparedDir), 0o755); err != nil {
+		return fmt.Errorf("cache prepared macOS base: %w", err)
+	}
+	tmpDir := filepath.Join(filepath.Dir(preparedDir), fmt.Sprintf(".prepare-%d", time.Now().UnixNano()))
+	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+	start := time.Now()
+	if err := runtime.CloneImageDirectory(dir, tmpDir); err != nil {
+		cleanup()
+		return fmt.Errorf("cache prepared macOS base: %w", err)
+	}
+	if !validCachedMacOSPreparedBase(tmpDir) {
+		cleanup()
+		return fmt.Errorf("cache prepared macOS base: cloned image is incomplete")
+	}
+	if err := os.Rename(tmpDir, preparedDir); err != nil {
+		if validCachedMacOSPreparedBase(preparedDir) {
+			cleanup()
+			return nil
+		}
+		if removeErr := os.RemoveAll(preparedDir); removeErr != nil {
+			cleanup()
+			return fmt.Errorf("cache prepared macOS base: %w", removeErr)
+		}
+		if retryErr := os.Rename(tmpDir, preparedDir); retryErr != nil {
+			cleanup()
+			if validCachedMacOSPreparedBase(preparedDir) {
+				return nil
+			}
+			return fmt.Errorf("cache prepared macOS base: %w", retryErr)
+		}
+	}
+	if log != nil {
+		fmt.Fprintf(log, "paca: macOS prepared base cached in %s\n", time.Since(start).Round(time.Second))
+	}
+	return nil
 }
 
 func formatBytes(bytes uint64) string {

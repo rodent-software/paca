@@ -83,13 +83,17 @@ reuses it afterward. Before pushing a release tag on that runner, run
 `scripts/check-macos-release.sh`; it checks the host, disk space, and definition
 without requiring the image to already exist.
 
-Paca also caches the freshly installed macOS base under
-`<home>/cache/base/macos/`, keyed by the bootstrap inputs and disk size. Changing
-only build steps or the embedded guest agent clones that installed base with an
-APFS clone and prepares a fresh clone instead of running the Apple installer
-again. The build steps still run against the clone, so the Command Line Tools
-are reinstalled only when a new image definition is built or the base cache is
-missing.
+Paca also caches the macOS base in two layers under `<home>/cache/base/macos/`,
+using APFS clones. The freshly installed base is keyed by the bootstrap inputs
+and disk size, so changing the guest agent or build steps does not rerun the
+Apple installer. A prepared copy — installed macOS with the guest agent and
+admin account — is keyed by the bootstrap inputs, embedded guest agent, and
+guest password; changing only build steps or the definition text clones that
+prepared base directly and skips the preparation boot. Changing the agent or
+password prepares a fresh clone of the installed base. The build steps still
+run against the clone, so the definition's tools (for example the Command Line
+Tools) are installed only when a new image definition is built or the relevant
+base cache is missing.
 
 ## Add Xcode
 

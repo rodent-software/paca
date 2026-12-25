@@ -57,6 +57,30 @@ func TestMacOSInstalledBaseDir(t *testing.T) {
 	}
 }
 
+func TestMacOSPreparedBaseDir(t *testing.T) {
+	homeDir := t.TempDir()
+	plan := baseCachePlan("media-a")
+	first := macOSPreparedBaseDir(homeDir, plan, []byte("agent-a"), "admin")
+	if first != macOSPreparedBaseDir(homeDir, plan, []byte("agent-a"), "admin") {
+		t.Fatal("macOSPreparedBaseDir is not deterministic")
+	}
+	if !strings.HasPrefix(first, filepath.Join(homeDir, "cache", "base", "macos")+string(filepath.Separator)) {
+		t.Fatalf("macOSPreparedBaseDir = %q, want under cache/base/macos", first)
+	}
+	if first == macOSInstalledBaseDir(homeDir, plan) {
+		t.Fatal("macOSPreparedBaseDir collided with the installed base")
+	}
+	if first == macOSPreparedBaseDir(homeDir, plan, []byte("agent-b"), "admin") {
+		t.Fatal("macOSPreparedBaseDir ignored the agent")
+	}
+	if first == macOSPreparedBaseDir(homeDir, plan, []byte("agent-a"), "other") {
+		t.Fatal("macOSPreparedBaseDir ignored the guest password")
+	}
+	if first == macOSPreparedBaseDir(homeDir, baseCachePlan("media-b"), []byte("agent-a"), "admin") {
+		t.Fatal("macOSPreparedBaseDir ignored the bootstrap digest")
+	}
+}
+
 func TestWindowsScratchBaseName(t *testing.T) {
 	plan := baseCachePlan("media-a")
 	first := windowsScratchBaseName(plan, []byte("agent-a"))
@@ -148,6 +172,62 @@ func TestValidCachedMacOSInstall(t *testing.T) {
 	})
 	if validCachedMacOSInstall(bad) {
 		t.Fatal("macOS install without ECID was accepted")
+	}
+}
+
+func TestValidCachedMacOSPreparedBase(t *testing.T) {
+	config := image.Config{
+		Version:       1,
+		OS:            "darwin",
+		Arch:          "arm64",
+		Boot:          "disk",
+		DiskFormat:    "raw",
+		HardwareModel: "hardware",
+		ECID:          "ecid",
+	}
+	agent := &image.AgentMarker{
+		ProtocolVersion: 1,
+		Port:            17360,
+		User:            "root",
+		AgentPath:       "/usr/local/bin/paca-agent",
+		GuestOS:         "darwin",
+	}
+	dir := t.TempDir()
+	writeImageFiles(t, dir, config, agent, map[string][]byte{
+		"disk.img":  []byte("prepared disk"),
+		"nvram.bin": []byte("nvram"),
+	})
+	if !validCachedMacOSPreparedBase(dir) {
+		t.Fatal("valid prepared macOS base was rejected")
+	}
+	if validCachedMacOSPreparedBase(filepath.Join(dir, "missing")) {
+		t.Fatal("missing prepared macOS base was accepted")
+	}
+
+	installed := t.TempDir()
+	writeImageFiles(t, installed, config, nil, map[string][]byte{
+		"disk.img":  []byte("installed disk"),
+		"nvram.bin": []byte("nvram"),
+	})
+	if validCachedMacOSPreparedBase(installed) {
+		t.Fatal("prepared base without agent marker was accepted")
+	}
+
+	noDisk := t.TempDir()
+	writeImageFiles(t, noDisk, config, agent, map[string][]byte{"nvram.bin": []byte("nvram")})
+	if validCachedMacOSPreparedBase(noDisk) {
+		t.Fatal("prepared base without disk was accepted")
+	}
+
+	wrongOS := *agent
+	wrongOS.GuestOS = "linux"
+	bad := t.TempDir()
+	writeImageFiles(t, bad, config, &wrongOS, map[string][]byte{
+		"disk.img":  []byte("prepared disk"),
+		"nvram.bin": []byte("nvram"),
+	})
+	if validCachedMacOSPreparedBase(bad) {
+		t.Fatal("prepared base with non-Darwin agent marker was accepted")
 	}
 }
 
