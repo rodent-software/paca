@@ -1,3 +1,5 @@
+# Keep the build steps minimal; bump this comment when the embedded guest agent
+# changes so runners rebuild the image from scratch instead of reusing an old agent.
 # The Windows 11 amd64 guest the windows jobs in Paca and Vole verify workflows
 # run in. Kept byte-for-byte identical in both repositories so the runner on a
 # Windows host builds and caches one image for both. Built from the catalog ISO,

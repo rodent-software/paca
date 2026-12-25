@@ -1398,12 +1398,25 @@ func Copy(homeDir, source, destination string, timeout time.Duration) error {
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
 		err = windowsCopyIn(homeDir, destRun, destPath, source, timeout)
-		if err == nil || !strings.Contains(err.Error(), "hvsock") {
+		if err == nil || !transientWindowsCopyError(err) {
 			return err
 		}
-		time.Sleep(time.Duration(attempt) * 250 * time.Millisecond)
+		time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
 	}
 	return err
+}
+
+func transientWindowsCopyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	for _, token := range []string{"hvsock", "control.sock", "wsarecv", "forcibly closed", "i/o timeout", "broken pipe", "eof"} {
+		if strings.Contains(message, token) {
+			return true
+		}
+	}
+	return false
 }
 
 func windowsSplitRunPath(homeDir, value string) (string, string, bool) {
