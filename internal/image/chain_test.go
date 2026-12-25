@@ -107,8 +107,13 @@ func TestPublishPreservesDiskChainAndRefusesToBreakDependents(t *testing.T) {
 	if len(published.Chain.Parents) != 1 || published.Chain.Parents[0] != parentDisk {
 		t.Fatalf("published chain = %+v", published.Chain)
 	}
-	if data, err := os.ReadFile(filepath.Join(published.Dir, DiskChainFile)); err != nil || !strings.Contains(string(data), parentDisk) {
-		t.Fatalf("chain file = %q, %v", data, err)
+	data, err := os.ReadFile(filepath.Join(published.Dir, DiskChainFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored DiskChain
+	if err := json.Unmarshal(data, &stored); err != nil || len(stored.Parents) != 1 || stored.Parents[0] != parentDisk {
+		t.Fatalf("chain file = %q (%+v), %v", data, stored, err)
 	}
 
 	// The published image is now a possible parent; replacing or pruning it is
