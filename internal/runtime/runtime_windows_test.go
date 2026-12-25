@@ -169,7 +169,7 @@ func TestWindowsGuestSharesScriptHidesHostPaths(t *testing.T) {
 	if strings.Contains(script, `C:\secret-host-path`) {
 		t.Fatalf("share script leaked host path")
 	}
-	for _, want := range []string{"PacaVsmb", "BfSetupFilter", "LanmanWorkstation", "must be empty"} {
+	for _, want := range []string{"PacaVsmb", "BfSetupFilter", "LanmanWorkstation", "must be empty", "-EncodedCommand"} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("share script missing %q", want)
 		}
@@ -184,6 +184,23 @@ func TestWindowsGuestSharesScriptHidesHostPaths(t *testing.T) {
 	}
 	if len(specs) != 1 || specs[0].Tag != "work" || specs[0].MountPath != `C:\workspace` || !specs[0].ReadOnly {
 		t.Fatalf("share specs = %+v", specs)
+	}
+}
+
+func TestWindowsShareKeepaliveScript(t *testing.T) {
+	script := windowsShareKeepaliveScript([]string{`C:\workspace`, `C:\paca\O'Brien`})
+	for _, want := range []string{`'C:\workspace'`, `'C:\paca\O''Brien'`, "GetFileSystemEntries", "Start-Sleep -Milliseconds 4000"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("keepalive script missing %q: %s", want, script)
+		}
+	}
+	encoded := windowsPowershellEncoded("Write-Output 'ok'")
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded) < 2 || decoded[0] != 'W' || decoded[1] != 0 {
+		t.Fatalf("encoded PowerShell is not UTF-16LE: %x", decoded[:2])
 	}
 }
 

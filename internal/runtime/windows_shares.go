@@ -5,12 +5,14 @@ package runtime
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"rodent.software/paca/internal/guest"
 	"rodent.software/paca/internal/hypervisor"
@@ -226,17 +228,27 @@ func windowsWriteGuestScript(machine hypervisor.Machine, agentPort uint32, guest
 		Stdin: true,
 	}
 	stdinDone := make(chan error, 1)
-	go func() {
-		stdinDone <- client.CopyStdin(strings.NewReader(script))
-	}()
+	stdinStarted := false
 	var stdout, stderr strings.Builder
 	status, err := client.Exec(request, guest.ExecOptions{
 		StdinOpen: true,
 		Timeout:   timeout,
-		OnStdout:  func(data []byte) { stdout.Write(data) },
-		OnStderr:  func(data []byte) { stderr.Write(data) },
+		OnExecSent: func() {
+			stdinStarted = true
+			go func() {
+				stdinDone <- client.CopyStdin(strings.NewReader(script))
+			}()
+		},
+		OnStdout: func(data []byte) { stdout.Write(data) },
+		OnStderr: func(data []byte) { stderr.Write(data) },
 	})
-	stdinErr := <-stdinDone
+	var stdinErr error
+	if stdinStarted {
+		select {
+		case stdinErr = <-stdinDone:
+		case <-time.After(5 * time.Second):
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -269,6 +281,11 @@ func windowsGuestSharesScript(shares []run.Share) (string, error) {
 		return "", err
 	}
 	sharesBase64 := base64.StdEncoding.EncodeToString(encoded)
+	mountPaths := make([]string, 0, len(shares))
+	for _, share := range shares {
+		mountPaths = append(mountPaths, share.MountPoint)
+	}
+	keepaliveEncoded := windowsPowershellEncoded(windowsShareKeepaliveScript(mountPaths))
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $shares = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%s')) | ConvertFrom-Json
 if (-not $shares) { exit 0 }
@@ -419,6 +436,7 @@ try {
     if ($share.readOnly) { $mode = ' (read-only)' }
     Write-Output ("mounted share " + $tag + $mode + " at " + $path)
   }
+  Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','%s' | Out-Null
   Write-Output ("ready with " + $mounted.Count + " share(s)")
 } catch {
   for ($i = $mounted.Count - 1; $i -ge 0; $i--) {
@@ -431,5 +449,27 @@ try {
 } finally {
   [PacaVsmb]::Close($device)
 }
-`, sharesBase64), nil
+`, sharesBase64, keepaliveEncoded), nil
+}
+
+// windowsShareKeepaliveScript keeps VSMB shares active. A Windows 11 HCS guest
+// with a mounted VSMB share stops answering HvSocket and scheduled tasks after
+// roughly ten idle seconds; opening each mounted directory periodically avoids
+// that idle transition without writing to the share.
+func windowsShareKeepaliveScript(paths []string) string {
+	quoted := make([]string, 0, len(paths))
+	for _, path := range paths {
+		quoted = append(quoted, "'"+windowsPSQuote(path)+"'")
+	}
+	return "$paths = @(" + strings.Join(quoted, ",") + ")\r\n" +
+		"while ($true) { foreach ($p in $paths) { try { [void][IO.Directory]::GetFileSystemEntries($p) } catch {} }; Start-Sleep -Milliseconds 4000 }\r\n"
+}
+
+func windowsPowershellEncoded(script string) string {
+	runes := utf16.Encode([]rune(script))
+	buffer := make([]byte, len(runes)*2)
+	for i, value := range runes {
+		binary.LittleEndian.PutUint16(buffer[i*2:], value)
+	}
+	return base64.StdEncoding.EncodeToString(buffer)
 }
