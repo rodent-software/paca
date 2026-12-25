@@ -108,6 +108,10 @@ type State struct {
 	Snapshot          string   `json:"snapshot,omitempty"`
 	SnapshotStatePath string   `json:"snapshotStatePath,omitempty"`
 	SnapshotDisks     []string `json:"snapshotDisks,omitempty"`
+	// DiskParents is the ordered VHDX parent chain of the run disk on Windows,
+	// from oldest ancestor to the immediate parent. Commit preserves the chain
+	// in the committed image instead of flattening the base disk.
+	DiskParents []string `json:"diskParents,omitempty"`
 	// VTPM marks a Windows HCS run booted with an ephemeral vTPM and the
 	// per-run guest/runtime state files in the run directory.
 	VTPM bool `json:"vtpm,omitempty"`

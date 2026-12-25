@@ -34,7 +34,7 @@ type CreateOptions struct {
 	// SnapshotDiskPath, SnapshotStatePath and SnapshotDisks restore a host-local
 	// saved-state snapshot directory (used by the Windows build cache). The chain
 	// is ordered from oldest to newest and ends with SnapshotDiskPath; Commit
-	// flattens it above the base image.
+	// records it in the committed image unless the run predates chain commits.
 	SnapshotDiskPath  string
 	SnapshotStatePath string
 	SnapshotDisks     []string

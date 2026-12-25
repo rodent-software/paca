@@ -108,9 +108,25 @@ func Publish(homeDir string, built Image, options PublishOptions) (Image, artifa
 		if config.EffectiveDiskFormat() == "vhdx" {
 			diskName = "disk.vhdx"
 		}
+		chain := built.Chain
+		loaded, chainErr := LoadDiskChain(built.Dir)
+		if chainErr != nil {
+			return Image{}, "", fmt.Errorf("publish disk chain: %w", chainErr)
+		}
+		if len(loaded.Parents) > 0 || loaded.Version != 0 {
+			chain = loaded
+		}
 		sourceDisk := built.DiskPath()
+		if err := chain.Validate(sourceDisk, true); err != nil {
+			return Image{}, "", fmt.Errorf("publish disk chain: %w", err)
+		}
 		if err := moveFile(sourceDisk, filepath.Join(staging, diskName)); err != nil {
 			return Image{}, "", fmt.Errorf("publish disk: %w", err)
+		}
+		if len(chain.Parents) > 0 {
+			if err := WriteDiskChain(staging, chain); err != nil {
+				return Image{}, "", fmt.Errorf("publish disk chain: %w", err)
+			}
 		}
 		nvramSource := filepath.Join(built.Dir, "nvram.bin")
 		if _, err := os.Stat(nvramSource); err == nil {
@@ -140,6 +156,15 @@ func Publish(homeDir string, built Image, options PublishOptions) (Image, artifa
 	}
 	if err := os.WriteFile(filepath.Join(staging, "source.json"), sourceData, 0o644); err != nil {
 		return Image{}, "", err
+	}
+	if existing, loadErr := Load(target); loadErr == nil {
+		referencedBy, err := DiskChainReferences(homeDir, existing.DiskPath(), name)
+		if err != nil {
+			return Image{}, "", err
+		}
+		if referencedBy != "" {
+			return Image{}, "", fmt.Errorf("image %q is a disk parent of image %q; remove the dependent image first", name, referencedBy)
+		}
 	}
 	if err := replaceDirectory(staging, target); err != nil {
 		return Image{}, "", err

@@ -24,8 +24,13 @@ build:
     - run: |
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
-        $zip = 'C:\Windows\Temp\go.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://go.dev/dl/go1.27.4.windows-amd64.zip' -OutFile $zip
+        New-Item -ItemType Directory -Force 'C:\cache' | Out-Null
+        if (Get-Command Add-MpPreference -ErrorAction SilentlyContinue) {
+          Add-MpPreference -ExclusionPath 'C:\Go', 'C:\Git', 'C:\cache', 'C:\workspace' -ErrorAction SilentlyContinue
+        }
+        $zip = 'C:\cache\go.zip'
+        & curl.exe -fsSL --retry 5 --retry-delay 2 --output $zip 'https://go.dev/dl/go1.27.4.windows-amd64.zip'
+        if ($LASTEXITCODE -ne 0) { throw "curl failed with exit code $LASTEXITCODE" }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, 'C:\')
         Remove-Item $zip -Force
@@ -33,15 +38,15 @@ build:
     - run: |
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
-        $zip = 'C:\Windows\Temp\mingit.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip' -OutFile $zip
+        $zip = 'C:\cache\mingit.zip'
+        & curl.exe -fsSL --retry 5 --retry-delay 2 --output $zip 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip'
+        if ($LASTEXITCODE -ne 0) { throw "curl failed with exit code $LASTEXITCODE" }
         New-Item -ItemType Directory -Force 'C:\Git\mingit' | Out-Null
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, 'C:\Git\mingit')
         Remove-Item $zip -Force
         $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
         [Environment]::SetEnvironmentVariable('Path', 'C:\Go\bin;C:\Git\mingit\cmd;' + $machinePath, 'Machine')
-        Add-MpPreference -ExclusionPath 'C:\Go', 'C:\Git', 'C:\cache', 'C:\workspace' -ErrorAction SilentlyContinue
         & 'C:\Go\bin\go.exe' version
         & 'C:\Git\mingit\cmd\git.exe' --version
 image:

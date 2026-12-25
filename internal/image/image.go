@@ -64,6 +64,7 @@ type Image struct {
 	Agent  *AgentMarker
 	Policy []byte
 	Source *Source
+	Chain  DiskChain
 }
 
 // Prepared reports whether the image has an agent marker.
@@ -132,6 +133,11 @@ func Load(dir string) (Image, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Image{}, err
 	}
+	chain, err := LoadDiskChain(absolute)
+	if err != nil {
+		return Image{}, err
+	}
+	image.Chain = chain
 	if data, err := os.ReadFile(filepath.Join(absolute, "source.json")); err == nil {
 		var source Source
 		if err := json.Unmarshal(data, &source); err != nil {

@@ -169,11 +169,19 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 	secretShares := secretShareList(secretMounts)
 	combinedShares := append(append([]run.Share(nil), shares...), secretShares...)
 
-	disk := filepath.Join(runDir, "disk.vhdx")
-	diskParent := img.DiskPath()
+	snapshotPath := ""
 	if snapshotRecord != nil {
-		diskParent = windowsSnapshotDiskPath(homeDir, options.Snapshot)
+		snapshotPath = windowsSnapshotDiskPath(homeDir, options.Snapshot)
 	}
+	diskParents, err := windowsRunDiskParents(img, snapshotPath, nil)
+	if err != nil {
+		return 0, err
+	}
+	diskParent, err := windowsRunDiskParent(diskParents)
+	if err != nil {
+		return 0, err
+	}
+	disk := filepath.Join(runDir, "disk.vhdx")
 	if err := vhd.CreateDiffVhd(disk, diskParent, windowsDiskBlockMiB); err != nil {
 		return 0, fmt.Errorf("create differencing VHDX: %w", err)
 	}
@@ -226,6 +234,7 @@ func Run(ctx context.Context, homeDir, target string, options RunOptions, comman
 		state.Snapshot = options.Snapshot
 		state.SnapshotStatePath = windowsSnapshotStatePath(homeDir, options.Snapshot)
 	}
+	state.DiskParents = append([]string(nil), diskParents...)
 	if endpoint != nil {
 		state.MACAddress = endpoint.MACAddress
 		state.EndpointID = endpoint.ID
@@ -378,6 +387,9 @@ func ensureWindowsImage(homeDir, target string) (image.Image, error) {
 	}
 	if _, err := os.Stat(img.DiskPath()); err != nil {
 		return image.Image{}, fmt.Errorf("image %s disk %s: %w", img.Name, img.DiskPath(), err)
+	}
+	if err := img.Chain.Validate(img.DiskPath(), true); err != nil {
+		return image.Image{}, fmt.Errorf("image %s: %w", img.Name, err)
 	}
 	if img.Agent == nil {
 		return image.Image{}, fmt.Errorf("image %s has no prepared agent marker; install paca-agent.exe as service paca-agent and mark the image", img.Name)
@@ -571,13 +583,23 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	if err := validateSecretTargetsForShares(secretSpecs, shares, "windows"); err != nil {
 		return run.State{}, err
 	}
-	disk := filepath.Join(runDir, "disk.vhdx")
-	diskParent := img.DiskPath()
+	snapshotPath := ""
+	var snapshotDisks []string
 	if snapshotRecord != nil {
-		diskParent = windowsSnapshotDiskPath(homeDir, options.Snapshot)
+		snapshotPath = windowsSnapshotDiskPath(homeDir, options.Snapshot)
 	} else if cacheSnapshot {
-		diskParent = options.SnapshotDiskPath
+		snapshotPath = options.SnapshotDiskPath
+		snapshotDisks = append([]string(nil), options.SnapshotDisks...)
 	}
+	diskParents, err := windowsRunDiskParents(img, snapshotPath, snapshotDisks)
+	if err != nil {
+		return run.State{}, err
+	}
+	diskParent, err := windowsRunDiskParent(diskParents)
+	if err != nil {
+		return run.State{}, err
+	}
+	disk := filepath.Join(runDir, "disk.vhdx")
 	if err := vhd.CreateDiffVhd(disk, diskParent, windowsDiskBlockMiB); err != nil {
 		return run.State{}, fmt.Errorf("create differencing VHDX: %w", err)
 	}
@@ -641,6 +663,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 		state.SnapshotStatePath = options.SnapshotStatePath
 		state.SnapshotDisks = append([]string(nil), options.SnapshotDisks...)
 	}
+	state.DiskParents = append([]string(nil), diskParents...)
 	if endpoint != nil {
 		state.MACAddress = endpoint.MACAddress
 		state.EndpointID = endpoint.ID
@@ -1749,9 +1772,22 @@ func clearWindowsReadOnly(target string) error {
 }
 
 // Commit copies a run's disk into a new local image. It stops the run,
-// flushes the guest filesystem, flattens the differencing VHDX into a standalone
-// disk, and copies the image metadata into a new local image directory.
+// flushes the guest filesystem, and copies the image metadata into a new local
+// image directory. Windows runs record their VHDX parent chain, so the common
+// path copies only the run's differencing child and keeps the cached base and
+// build snapshots intact; runs created before chain metadata still flatten.
 func Commit(homeDir, runName, imageName string, force bool) error {
+	return commitWindows(homeDir, runName, imageName, force, false)
+}
+
+// CommitBuild is Commit for builders that discard the source run afterwards.
+// It moves the run's differencing child into the committed image instead of
+// copying it, so a build avoids copying the disk changes Windows wrote at boot.
+func CommitBuild(homeDir, runName, imageName string, force bool) error {
+	return commitWindows(homeDir, runName, imageName, force, true)
+}
+
+func commitWindows(homeDir, runName, imageName string, force, moveChild bool) error {
 	state, err := Find(homeDir, runName)
 	if err != nil {
 		return err
@@ -1826,35 +1862,61 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 		}
 	}()
 	targetDisk := filepath.Join(tmp, "disk.vhdx")
-	if err := copyWindowsFile(baseDisk, targetDisk); err != nil {
-		return fmt.Errorf("copy base disk: %w", err)
-	}
-	var snapshotDisks []string
-	if state.Snapshot != "" {
-		snapshotDisks = append(snapshotDisks, windowsSnapshotDiskPath(homeDir, state.Snapshot))
-	}
-	snapshotDisks = append(snapshotDisks, state.SnapshotDisks...)
-	for _, snapshotDisk := range snapshotDisks {
-		if _, err := os.Stat(snapshotDisk); err != nil {
-			return fmt.Errorf("snapshot disk %s: %w", snapshotDisk, err)
+	movedChild := false
+	committed := false
+	defer func() {
+		if movedChild && !committed {
+			_ = os.Rename(targetDisk, childDisk)
 		}
-		snapshotMerge := filepath.Join(tmp, "snapshot.vhdx")
-		if err := copyWindowsFile(snapshotDisk, snapshotMerge); err != nil {
-			return fmt.Errorf("copy snapshot disk: %w", err)
+	}()
+	if len(state.DiskParents) > 0 {
+		chain := image.DiskChain{Version: image.DiskChainVersion, Parents: state.DiskParents}
+		if err := chain.Validate(childDisk, true); err != nil {
+			return fmt.Errorf("run disk chain: %w", err)
 		}
-		if err := windowsMergeVHDX(snapshotMerge, targetDisk); err != nil {
-			return fmt.Errorf("merge snapshot VHDX chain: %w", err)
+		if moveChild {
+			if err := os.Rename(childDisk, targetDisk); err == nil {
+				movedChild = true
+			} else if err := copyWindowsFile(childDisk, targetDisk); err != nil {
+				return fmt.Errorf("move run disk: %w", err)
+			}
+		} else if err := copyWindowsFile(childDisk, targetDisk); err != nil {
+			return fmt.Errorf("copy run disk: %w", err)
 		}
-		_ = os.Remove(snapshotMerge)
+		if err := image.WriteDiskChain(tmp, chain); err != nil {
+			return fmt.Errorf("write disk chain: %w", err)
+		}
+	} else {
+		if err := copyWindowsFile(baseDisk, targetDisk); err != nil {
+			return fmt.Errorf("copy base disk: %w", err)
+		}
+		var snapshotDisks []string
+		if state.Snapshot != "" {
+			snapshotDisks = append(snapshotDisks, windowsSnapshotDiskPath(homeDir, state.Snapshot))
+		}
+		snapshotDisks = append(snapshotDisks, state.SnapshotDisks...)
+		for _, snapshotDisk := range snapshotDisks {
+			if _, err := os.Stat(snapshotDisk); err != nil {
+				return fmt.Errorf("snapshot disk %s: %w", snapshotDisk, err)
+			}
+			snapshotMerge := filepath.Join(tmp, "snapshot.vhdx")
+			if err := copyWindowsFile(snapshotDisk, snapshotMerge); err != nil {
+				return fmt.Errorf("copy snapshot disk: %w", err)
+			}
+			if err := windowsMergeVHDX(snapshotMerge, targetDisk); err != nil {
+				return fmt.Errorf("merge snapshot VHDX chain: %w", err)
+			}
+			_ = os.Remove(snapshotMerge)
+		}
+		mergeChild := filepath.Join(tmp, "child.vhdx")
+		if err := copyWindowsFile(childDisk, mergeChild); err != nil {
+			return fmt.Errorf("copy run disk: %w", err)
+		}
+		if err := windowsMergeVHDX(mergeChild, targetDisk); err != nil {
+			return fmt.Errorf("merge VHDX chain: %w", err)
+		}
+		_ = os.Remove(mergeChild)
 	}
-	mergeChild := filepath.Join(tmp, "child.vhdx")
-	if err := copyWindowsFile(childDisk, mergeChild); err != nil {
-		return fmt.Errorf("copy run disk: %w", err)
-	}
-	if err := windowsMergeVHDX(mergeChild, targetDisk); err != nil {
-		return fmt.Errorf("merge VHDX chain: %w", err)
-	}
-	_ = os.Remove(mergeChild)
 	for _, name := range []string{"config.json", "agent.json", "policy.yaml"} {
 		data, readErr := os.ReadFile(filepath.Join(state.RunDirectory, name))
 		if errors.Is(readErr, os.ErrNotExist) {
@@ -1870,6 +1932,15 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 	if _, err := image.Load(tmp); err != nil {
 		return fmt.Errorf("load committed image: %w", err)
 	}
+	if existing, loadErr := image.Load(target); loadErr == nil {
+		referencedBy, err := image.DiskChainReferences(homeDir, existing.DiskPath(), imageName)
+		if err != nil {
+			return err
+		}
+		if referencedBy != "" {
+			return fmt.Errorf("image %q is a disk parent of image %q; remove the dependent image first", imageName, referencedBy)
+		}
+	}
 	if _, err := os.Stat(target); err == nil {
 		if err := os.RemoveAll(target); err != nil {
 			return err
@@ -1880,6 +1951,7 @@ func Commit(homeDir, runName, imageName string, force bool) error {
 	if err := os.Rename(tmp, target); err != nil {
 		return err
 	}
+	committed = true
 	cleanup = false
 	return nil
 }

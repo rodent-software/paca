@@ -70,8 +70,14 @@ func Prune(ctx context.Context, homeDir string, options PruneOptions) (PruneResu
 			inUse[state.Image] = true
 			inUse[state.ImageDirectory] = true
 		}
+		parentOf := map[string]bool{}
 		for _, img := range images {
-			if !built(img) || inUse[img.Name] || inUse[img.Dir] {
+			for _, parent := range img.Chain.Parents {
+				parentOf[diskPathKey(parent)] = true
+			}
+		}
+		for _, img := range images {
+			if !built(img) || inUse[img.Name] || inUse[img.Dir] || parentOf[diskPathKey(img.DiskPath())] {
 				continue
 			}
 			created := builtAt(img)

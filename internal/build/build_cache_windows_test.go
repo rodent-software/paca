@@ -14,6 +14,7 @@ import (
 
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
+	"rodent.software/paca/internal/image"
 	"rodent.software/paca/pacafile"
 )
 
@@ -511,6 +512,20 @@ func TestCleanupWindowsBuildCache(t *testing.T) {
 	if err := c.store.Put(ctx, key, cache.Entry{Snapshot: referenced.ID}); err != nil {
 		t.Fatal(err)
 	}
+	imageParent := writeTestWindowsCacheSnapshot(t, c, c.profile.Base, nil, "image-parent")
+	imageDir := filepath.Join(homeDir, "vms", "chain-image")
+	if err := os.MkdirAll(imageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "config.json"), []byte(`{"os":"windows","arch":"amd64","boot":"disk","diskFormat":"vhdx"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "disk.vhdx"), []byte("child"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := image.WriteDiskChain(imageDir, image.DiskChain{Version: image.DiskChainVersion, Parents: []string{filepath.Join(windowsBuildCacheSnapshotDir(c.root, imageParent.ID), windowsBuildCacheDiskName)}}); err != nil {
+		t.Fatal(err)
+	}
 	deadFinal := writeTestWindowsCacheSnapshot(t, c, c.profile.Base, nil, "dead")
 	deadFinalDir := windowsBuildCacheSnapshotDir(c.root, deadFinal.ID)
 	if err := writeWindowsCacheOwner(deadFinalDir); err != nil {
@@ -560,8 +575,9 @@ func TestCleanupWindowsBuildCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, path := range map[string]string{
-		"referenced snapshot": filepath.Join(windowsBuildCacheSnapshotDir(c.root, referenced.ID)),
-		"live staging":        liveStaging,
+		"referenced snapshot":       filepath.Join(windowsBuildCacheSnapshotDir(c.root, referenced.ID)),
+		"image-referenced snapshot": filepath.Join(windowsBuildCacheSnapshotDir(c.root, imageParent.ID)),
+		"live staging":              liveStaging,
 	} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("%s was removed: %v", name, err)

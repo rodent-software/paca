@@ -22,6 +22,7 @@ import (
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/hypervisor"
 	"rodent.software/paca/internal/hypervisor/hcs"
+	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/protocol"
 	"rodent.software/paca/internal/run"
 )
@@ -191,6 +192,18 @@ func WindowsSnapshotRemove(homeDir, name string) error {
 		for _, state := range states {
 			if state.Snapshot == name {
 				return fmt.Errorf("snapshot %q is in use by run %q; remove or gc the run first", name, state.Name)
+			}
+		}
+		diskPath := windowsSnapshotDiskPath(homeDir, name)
+		images, err := image.List(homeDir)
+		if err != nil {
+			return err
+		}
+		for _, img := range images {
+			for _, parent := range img.Chain.Parents {
+				if sameWindowsDiskPath(parent, diskPath) {
+					return fmt.Errorf("snapshot %q is a disk parent of image %q; remove that image first", name, img.Name)
+				}
 			}
 		}
 		return os.RemoveAll(dir)

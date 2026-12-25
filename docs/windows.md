@@ -59,6 +59,15 @@ embedded agent. Changing build steps reuses that install instead of running
 Windows Setup again; changing the bootstrap media or agent rebuilds it. Windows
 evaluation media and licensing are the host operator's responsibility.
 
+A completed Windows build commits the run disk without flattening the cached
+base. The local image directory records its parent VHDX chain in
+`disk-chain.json`; runs and builds start a disposable differencing child over
+that chain, so changing build steps writes only the new guest changes instead of
+copying the multi-gigabyte base disk. `paca image prune` preserves images that
+another image's chain references, and `paca gc` keeps the referenced build-cache
+snapshots. Local images are still host-local: copying or exporting a chained
+Windows image requires flattening it on the host source.
+
 <a id="base-image-path"></a>
 
 Paca has no remote image store and no `image import`; the PacaFile above

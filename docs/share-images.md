@@ -41,13 +41,19 @@ hypervisor uses:
 - `rootfs/` (Linux on Unix) or `rootfs-layers/0000.tar.gz` (Linux on Windows):
   the root filesystem in the form the host can preserve.
 - `disk.img` and `nvram.bin` (macOS) or `disk.vhdx` (Windows): the native disk.
+- `disk-chain.json` (Windows builds over a cached base): optional ordered parent
+  VHDX paths for a host-local differencing disk chain. Paca keeps the cached base
+  and build snapshots those chains reference; deleting a parent out from under a
+  local image makes it unusable.
 - `policy.yaml`: optional default egress policy.
 - `source.json`: the PacaFile name and digest, bootstrap base, builder, and
   build time.
 
 There is no content-addressed chunk store and no Git LFS layout to maintain.
 `paca image prune` removes old built images and any legacy `<home>/store` left
-by an older Paca version.
+by an older Paca version. It preserves a local image while another local image's
+Windows disk chain references it, and `paca gc` preserves build-cache snapshots
+referenced by local images.
 
 ## Rebuilding on each host
 

@@ -22,6 +22,7 @@ import (
 	"rodent.software/paca/artifact"
 	"rodent.software/paca/internal/cache"
 	"rodent.software/paca/internal/home"
+	"rodent.software/paca/internal/image"
 	"rodent.software/paca/internal/run"
 	pacaRuntime "rodent.software/paca/internal/runtime"
 	"rodent.software/paca/pacafile"
@@ -360,6 +361,24 @@ func CleanupWindowsBuildCache(homeDir string, dryRun bool) error {
 					referenced[strings.ToLower(relative)] = true
 				}
 			}
+		}
+
+		// Committed or prepared images may keep a differencing chain through one
+		// or more build-cache snapshots. Keep those parents until the image is
+		// removed or replaced.
+		if images, err := image.List(homeDir); err == nil {
+			for _, img := range images {
+				for _, parent := range img.Chain.Parents {
+					clean := filepath.Clean(parent)
+					relative, relErr := filepath.Rel(root, filepath.Dir(clean))
+					if relErr != nil || relative == "." || strings.HasPrefix(relative, "..") || strings.ContainsAny(relative, `\/`) {
+						continue
+					}
+					referenced[strings.ToLower(relative)] = true
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 
 		entries, err = os.ReadDir(root)

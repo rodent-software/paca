@@ -283,7 +283,10 @@ directly into `<home>/vms/<target>`. A macOS build installs macOS from the
 restore image, provisions the guest, runs the steps, commits the disk/NVRAM,
 and publishes the local image. A Windows build installs Windows from the ISO
 (with a vTPM and Secure Boot when `build.vtpm: true`), runs the steps through the
-HvSocket agent, flattens the committed disk, and publishes the local VHDX image.
+HvSocket agent, commits the disk while preserving its host-local VHDX parent
+chain, and publishes the local VHDX image. The cached Windows install base and
+any build-cache snapshot parents stay on the host; `paca image prune` and `paca gc`
+keep parent disks referenced by local images.
 On Windows, a Linux plan runs in an HCS Linux guest: rootfs layers stay as gzip
 tar files on the host, are extracted into guest tmpfs, steps run through the
 product AF_VSOCK agent, and the committed rootfs is normalized and streamed
