@@ -3,7 +3,7 @@ title: "build: cache Windows and macOS install bases"
 state: open
 author: keenan
 base: main
-head: 56318300004f6d43371d16af1dbc07466a1ea51c
+head: 75d48e54d89bb48a4ee823f6f6731074b3750333
 head_ref: quality/speed-up-image-setup
 created: 2026-12-25T15:44:34Z
 ---
