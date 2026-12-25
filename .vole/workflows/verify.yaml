@@ -203,6 +203,7 @@ jobs:
   windows:
     name: Windows amd64 tests
     guest: windows-amd64
+    runs-on: hyperv
     image-file: windows-verify
     network: bridge
     timeout: 60m
