@@ -115,7 +115,7 @@ jobs:
       - name: install script
         run: scripts/check-install.sh
         timeout: 5m
-      # The macOS release job builds .vole/images/macos-release.yaml from
+      # The macOS release job builds .vole/images/macos-base.yaml from
       # scratch when the runner lacks the digest-named image. Check the
       # preflight script's success and failure guidance without needing a Mac.
       - name: macOS release preflight

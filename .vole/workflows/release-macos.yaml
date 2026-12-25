@@ -2,7 +2,7 @@
 # links Virtualization.framework through cgo, so it needs the macOS SDK and
 # cannot be cross-compiled on Linux.
 #
-# The job uses image-file: macos-release (.vole/images/macos-release.yaml). A
+# The job uses image-file: macos-base (.vole/images/macos-base.yaml). A
 # runner that does not have the digest-named image yet builds it from Apple's
 # restore image catalog through Paca, installs the Command Line Tools, and
 # caches the result for later releases. The runner needs macOS 27 or newer, the
@@ -34,10 +34,9 @@ jobs:
   macos:
     # The Darwin host links Virtualization.framework through cgo. It is built
     # where the SDK is: an Apple silicon runner, in the macOS guest built by
-    # .vole/images/macos-release.yaml, which has the Command Line Tools but not
-    # Go.
+    # .vole/images/macos-base.yaml, which has the Command Line Tools but not Go.
     guest: macos-arm64
-    image-file: macos-release
+    image-file: macos-base
     network: bridge
     env:
       PATH: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin

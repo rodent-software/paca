@@ -100,8 +100,8 @@ paca build -f Pacafile --check
 paca build -f Pacafile
 ```
 
-See [Build a macOS image](macos-image.md) for the restore image details and
-first-boot provisioning.
+See [Build a macOS image](macos-image.md) for the restore image details,
+first-boot provisioning, and the cached macOS install base.
 
 ## Windows images
 
@@ -132,8 +132,9 @@ paca run win-example -- cmd.exe /c type C:\Windows\Temp\paca-build\seen.txt
 ```
 
 Windows build commands default to `cmd /c`; set `build.shell` to use
-PowerShell. See [Prepare a Windows image](windows.md) and the
-[Pacafile reference](pacafile.md).
+PowerShell. The first build installs Windows; later definitions with the same
+bootstrap reuse the cached base VHDX. See [Prepare a Windows image](windows.md)
+and the [Pacafile reference](pacafile.md).
 
 ## Move recipes between hosts
 

@@ -77,9 +77,9 @@ argsfile="$tmp/paca-args.txt"
 out=$(FAKE_PACA_ARGS="$argsfile" run_preflight)
 printf '%s\n' "$out" | grep -Fq "ok: macOS release image definition" ||
   fail "valid runner did not pass: $out"
-printf '%s\n' "$out" | grep -Fq "macos-release.yaml" ||
+printf '%s\n' "$out" | grep -Fq "macos-base.yaml" ||
   fail "success output does not name the definition: $out"
-grep -Fq "build -f $ROOT/.vole/images/macos-release.yaml --home $tmp/paca-home --check --print-plan" "$argsfile" ||
+grep -Fq "build -f $ROOT/.vole/images/macos-base.yaml --home $tmp/paca-home --check --print-plan" "$argsfile" ||
   fail "preflight did not validate the definition with Paca: $(cat "$argsfile")"
 
 # A non-macOS host fails and explains the Apple silicon requirement.
@@ -114,7 +114,7 @@ grep -Fq "120 GiB" "$tmp/disk.log" ||
 
 # A cached prepared image passes even when the disk is nearly full.
 cached_home="$tmp/cached-home"
-cached_image="$cached_home/vms/$(image_name_for_definition "$ROOT/.vole/images/macos-release.yaml")"
+cached_image="$cached_home/vms/$(image_name_for_definition "$ROOT/.vole/images/macos-base.yaml")"
 mkdir -p "$cached_image"
 printf '{}\n' >"$cached_image/agent.json"
 if ! FAKE_FREE_KB=1024 run_preflight --home "$cached_home" >"$tmp/cached.log" 2>&1; then

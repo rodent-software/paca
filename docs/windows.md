@@ -52,8 +52,12 @@ different edition/version, use an explicit `{url: ..., sha256: ...}` mapping.
 `productKey` is optional for unattended Setup. `bootstrap.windows.diskSize`
 defaults to 64GiB. The first build downloads the ISO (multi-gigabyte), installs
 Windows, reboots as needed, and takes substantially longer than a build with package-only steps.
-Sources are cached under `<home>/cache/bootstrap/`. Windows evaluation media and
-licensing are the host operator's responsibility.
+Sources are cached under `<home>/cache/bootstrap/`. Paca also caches the installed
+and agent-prepared base as a hidden image
+`<home>/vms/.paca-base-windows-<hash>`, keyed by the bootstrap inputs and the
+embedded agent. Changing build steps reuses that install instead of running
+Windows Setup again; changing the bootstrap media or agent rebuilds it. Windows
+evaluation media and licensing are the host operator's responsibility.
 
 <a id="base-image-path"></a>
 

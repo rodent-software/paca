@@ -20,7 +20,7 @@ Paca has two build environments:
   signs `SHA256SUMS`. Windows is built here, reproducibly, and does not need a
   separate Windows job.
 - **macOS** (`macos`) runs on an Apple silicon runner in the macOS guest built
-  by `.vole/images/macos-release.yaml`. The Darwin host is a cgo bridge to
+  by `.vole/images/macos-base.yaml`. The Darwin host is a cgo bridge to
   Virtualization.framework, so it needs the macOS SDK and cannot be
   cross-compiled on Linux. This job builds `paca-darwin-arm64` and
   `paca-darwin-amd64`, ad-hoc signs both with `packaging/macos.entitlements`,
@@ -32,8 +32,9 @@ two checksum lists: `SHA256SUMS` for everything built on Linux, and
 `SHA256SUMS.darwin` for the macOS binaries. `install.sh` reads the Darwin list
 on macOS, and the Homebrew formula pins the binary's checksum in Git.
 
-The macOS job uses `image-file: macos-release`
-(`.vole/images/macos-release.yaml`): it declares a macOS arm64 scratch build
+The macOS job uses `image-file: macos-base`
+(`.vole/images/macos-base.yaml`), the same definition as the verify workflow's
+macOS job: it declares a macOS arm64 scratch build
 from the pinned built-in restore image catalog, then installs the Command Line
 Tools and grants `admin` passwordless sudo for the workflow's Go install step.
 Vole pins the definition's bytes when the run is queued. If the runner does not

@@ -45,6 +45,29 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 	if log == nil {
 		log = io.Discard
 	}
+	logf := func(format string, args ...any) { fmt.Fprintf(log, "paca: "+format+"\n", args...) }
+	agent, err := agentbin.Windows.Binary()
+	if err != nil {
+		return scratchBase{}, fmt.Errorf("no embedded Windows agent for scratch bootstrap: %w", err)
+	}
+	imageName := windowsScratchBaseName(plan, agent)
+	imageDir := home.ImageDir(homeDir, imageName)
+	if validCachedWindowsBase(imageDir) {
+		logf("using cached Windows installed base")
+		return scratchBase{
+			Name:    imageName,
+			Dir:     imageDir,
+			Digest:  plan.ScratchDigest,
+			Cleanup: func() {},
+		}, nil
+	}
+	if _, statErr := os.Stat(imageDir); statErr == nil {
+		if err := removeAllWithRetry(imageDir); err != nil {
+			return scratchBase{}, fmt.Errorf("remove incomplete cached Windows base: %w", err)
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return scratchBase{}, statErr
+	}
 	isoPath, err := resolveBootstrapSource(ctx, homeDir, bootstrap.ISO, "Windows ISO", log)
 	if err != nil {
 		return scratchBase{}, err
@@ -52,10 +75,6 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 	diskSize, err := parseWindowsBootstrapDiskSize(bootstrap.DiskSize)
 	if err != nil {
 		return scratchBase{}, err
-	}
-	agent, err := agentbin.Windows.Binary()
-	if err != nil {
-		return scratchBase{}, fmt.Errorf("no embedded Windows agent for scratch bootstrap: %w", err)
 	}
 	password, err := generateWindowsPassword()
 	if err != nil {
@@ -93,8 +112,6 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 	}
 	defer func() { _ = removeAllWithRetry(workDir) }()
 
-	imageName := ".paca-scratch-" + suffix
-	imageDir := home.ImageDir(homeDir, imageName)
 	promoted := false
 	defer func() {
 		if err != nil && promoted {
@@ -103,7 +120,6 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 	}()
 	diskPath := filepath.Join(workDir, "install.vhdx")
 	toolsPath := filepath.Join(workDir, "paca-tools.iso")
-	logf := func(format string, args ...any) { fmt.Fprintf(log, "paca: "+format+"\n", args...) }
 	diskSizeLabel := bootstrap.DiskSize
 	if strings.TrimSpace(diskSizeLabel) == "" {
 		diskSizeLabel = windowsDefaultDiskSize
@@ -145,12 +161,10 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 	}
 	logf("verified Windows scratch image with guest agent in %s", time.Since(verifyStart).Round(time.Second))
 	return scratchBase{
-		Name:   imageName,
-		Dir:    imageDir,
-		Digest: plan.ScratchDigest,
-		Cleanup: func() {
-			_ = removeAllWithRetry(imageDir)
-		},
+		Name:    imageName,
+		Dir:     imageDir,
+		Digest:  plan.ScratchDigest,
+		Cleanup: func() {},
 	}, nil
 }
 

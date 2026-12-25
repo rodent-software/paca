@@ -75,13 +75,21 @@ Built images can be reclaimed by `paca image prune --images` and rebuilt from
 their PacaFiles on the host when needed.
 
 Vole builds a macOS guest from a self-contained repository `image-file`
-definition. Paca's release workflow uses
-`.vole/images/macos-release.yaml`, which installs the Command Line Tools after
+definition. Paca's verify and release workflows share
+`.vole/images/macos-base.yaml`, which installs the Command Line Tools after
 bootstrapping from the built-in restore image catalog. A runner that does not
 have the definition's digest-named image yet builds it on the first job and
 reuses it afterward. Before pushing a release tag on that runner, run
 `scripts/check-macos-release.sh`; it checks the host, disk space, and definition
 without requiring the image to already exist.
+
+Paca also caches the freshly installed macOS base under
+`<home>/cache/base/macos/`, keyed by the bootstrap inputs and disk size. Changing
+only build steps or the embedded guest agent clones that installed base with an
+APFS clone and prepares a fresh clone instead of running the Apple installer
+again. The build steps still run against the clone, so the Command Line Tools
+are reinstalled only when the definition changes its steps or the base cache is
+missing.
 
 ## Add Xcode
 

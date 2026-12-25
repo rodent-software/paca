@@ -1,7 +1,8 @@
 #!/bin/sh
 # Preflight the macOS release runner before a Paca tag is pushed.
 #
-# .vole/workflows/release-macos.yaml uses image-file: macos-release. A Vole
+# .vole/workflows/release-macos.yaml uses image-file: macos-base, the same
+# definition as the verify workflow's macOS job. A Vole
 # runner builds that Pacafile automatically from scratch when its digest-named
 # local image is absent, using Paca's built-in macOS restore image catalog.
 # This script checks that this host and Paca binary can perform that first
@@ -10,7 +11,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-DEFINITION=${PACA_MACOS_DEFINITION:-"$ROOT/.vole/images/macos-release.yaml"}
+DEFINITION=${PACA_MACOS_DEFINITION:-"$ROOT/.vole/images/macos-base.yaml"}
 PACA=${PACA:-${PACA_BIN:-paca}}
 PACA_DIR=${PACA_HOME:-$HOME/.paca}
 MIN_FREE_GIB=${PACA_MACOS_MIN_FREE_GIB:-120}

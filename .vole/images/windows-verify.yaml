@@ -24,7 +24,7 @@ build:
         $ProgressPreference = 'SilentlyContinue'
         $zip = 'C:\Windows\Temp\go.zip'
         Invoke-WebRequest -UseBasicParsing -Uri 'https://go.dev/dl/go1.27.4.windows-amd64.zip' -OutFile $zip
-        Expand-Archive -LiteralPath $zip -DestinationPath 'C:\' -Force
+        & 'C:\Windows\System32\tar.exe' -xf $zip -C 'C:\'
         Remove-Item $zip -Force
         & 'C:\Go\bin\go.exe' version
     - run: |
@@ -33,10 +33,11 @@ build:
         $zip = 'C:\Windows\Temp\mingit.zip'
         Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip' -OutFile $zip
         New-Item -ItemType Directory -Force 'C:\Git\mingit' | Out-Null
-        Expand-Archive -LiteralPath $zip -DestinationPath 'C:\Git\mingit' -Force
+        & 'C:\Windows\System32\tar.exe' -xf $zip -C 'C:\Git\mingit'
         Remove-Item $zip -Force
         $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
         [Environment]::SetEnvironmentVariable('Path', 'C:\Go\bin;C:\Git\mingit\cmd;' + $machinePath, 'Machine')
+        Add-MpPreference -ExclusionPath 'C:\Go', 'C:\Git', 'C:\cache', 'C:\workspace' -ErrorAction SilentlyContinue
         & 'C:\Go\bin\go.exe' version
         & 'C:\Git\mingit\cmd\git.exe' --version
 image:

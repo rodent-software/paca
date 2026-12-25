@@ -47,7 +47,7 @@ downloads and verifies the restore image into `<PACA_HOME>/cache/bootstrap/`,
 installs macOS, runs the image's build steps, and commits the digest-named
 image. Later jobs reuse it until the runner's `--image-max-age` prune removes
 it. See the repository's
-[macOS release image](https://rodent.software/paca/blob/main/.vole/images/macos-release.yaml)
+[macOS base image](https://rodent.software/paca/blob/main/.vole/images/macos-base.yaml)
 for a definition that installs the Command Line Tools. Before using a runner
 for that release job, check it with the repository's preflight:
 
@@ -80,7 +80,7 @@ jobs:
 jobs:
   macos:
     guest: macos-arm64
-    image-file: macos-release
+    image-file: macos-base
     network: bridge
     steps:
       - name: Build

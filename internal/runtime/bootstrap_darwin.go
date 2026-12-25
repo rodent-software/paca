@@ -31,10 +31,20 @@ type MacOSBootstrapOptions struct {
 	Context          context.Context
 }
 
-// BootstrapMacOS creates a new image directory from an IPSW, installs macOS
-// into its sparse raw disk and NVRAM, boots once with guest provisioning to
-// install the Darwin guest agent, and promotes the cleanly shut down disk.
-func BootstrapMacOS(homeDir, imageName string, options MacOSBootstrapOptions) error {
+// MacOSInstallOptions configure installing macOS into a fresh image directory
+// without provisioning the guest agent yet.
+type MacOSInstallOptions struct {
+	RestoreImagePath string
+	DiskSizeBytes    uint64
+	CPUCount         int
+	MemoryBytes      uint64
+	Context          context.Context
+}
+
+// InstallMacOSBase installs macOS from an IPSW into a new image directory.
+// It creates the sparse disk, NVRAM and config.json, but does not boot the
+// installed system or install the guest agent; Prepare does that.
+func InstallMacOSBase(imageDir string, options MacOSInstallOptions) error {
 	if options.RestoreImagePath == "" {
 		return errors.New("macOS restore image path is required")
 	}
@@ -48,9 +58,17 @@ func BootstrapMacOS(homeDir, imageName string, options MacOSBootstrapOptions) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	imageDir := home.ImageDir(homeDir, imageName)
-	if _, err := os.Stat(imageDir); err == nil {
-		return fmt.Errorf("image %s already exists", imageName)
+	if info, err := os.Stat(imageDir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("image path %s is not a directory", imageDir)
+		}
+		entries, readErr := os.ReadDir(imageDir)
+		if readErr != nil {
+			return readErr
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("image %s already exists", filepath.Base(imageDir))
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -88,16 +106,40 @@ func BootstrapMacOS(homeDir, imageName string, options MacOSBootstrapOptions) er
 	if err := os.WriteFile(filepath.Join(imageDir, "config.json"), configBytes, 0o644); err != nil {
 		return err
 	}
+	succeeded = true
+	return nil
+}
+
+// CloneImageDirectory clones an image directory into a new directory, using an
+// APFS clone when the filesystem supports it.
+func CloneImageDirectory(source, destination string) error {
+	return cloneImage(source, destination)
+}
+
+// BootstrapMacOS creates a new image directory from an IPSW, installs macOS
+// into its sparse raw disk and NVRAM, boots once with guest provisioning to
+// install the Darwin guest agent, and promotes the cleanly shut down disk.
+func BootstrapMacOS(homeDir, imageName string, options MacOSBootstrapOptions) error {
+	imageDir := home.ImageDir(homeDir, imageName)
+	if err := InstallMacOSBase(imageDir, MacOSInstallOptions{
+		RestoreImagePath: options.RestoreImagePath,
+		DiskSizeBytes:    options.DiskSizeBytes,
+		CPUCount:         options.CPUCount,
+		MemoryBytes:      options.MemoryBytes,
+		Context:          options.Context,
+	}); err != nil {
+		return err
+	}
 	if err := Prepare(homeDir, imageName, PrepareOptions{
 		Password: options.Password,
 		FullName: options.FullName,
 		Timeout:  options.Timeout,
 		Fresh:    true,
-		Context:  ctx,
+		Context:  options.Context,
 	}); err != nil {
+		_ = os.RemoveAll(imageDir)
 		return fmt.Errorf("prepare freshly installed macOS image: %w", err)
 	}
-	succeeded = true
 	return nil
 }
 

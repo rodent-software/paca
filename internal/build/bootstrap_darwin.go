@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"rodent.software/paca/internal/home"
@@ -57,10 +58,6 @@ func scratchMacOSBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix s
 	if log == nil {
 		log = io.Discard
 	}
-	source, err := resolveBootstrapSource(ctx, homeDir, plan.File.Bootstrap.MacOS.RestoreImage, "macOS restore image", log)
-	if err != nil {
-		return scratchBase{}, err
-	}
 	diskSize, err := macOSScratchDiskSize(plan)
 	if err != nil {
 		return scratchBase{}, err
@@ -69,37 +66,67 @@ func scratchMacOSBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix s
 	if err != nil {
 		return scratchBase{}, err
 	}
+	baseDir := macOSInstalledBaseDir(homeDir, plan)
+	if !validCachedMacOSInstall(baseDir) {
+		source, err := resolveBootstrapSource(ctx, homeDir, plan.File.Bootstrap.MacOS.RestoreImage, "macOS restore image", log)
+		if err != nil {
+			return scratchBase{}, err
+		}
+		if err := os.MkdirAll(filepath.Dir(baseDir), 0o755); err != nil {
+			return scratchBase{}, err
+		}
+		fmt.Fprintf(log, "paca: installing macOS from %s into cached base (%s disk)\n", source, formatBytes(diskSize))
+		start := time.Now()
+		done := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+					fmt.Fprintf(log, "paca: macOS scratch bootstrap still running (%s elapsed)\n", time.Since(start).Round(time.Second))
+				}
+			}
+		}()
+		tmpDir := filepath.Join(filepath.Dir(baseDir), fmt.Sprintf(".install-%d", time.Now().UnixNano()))
+		err = runtime.InstallMacOSBase(tmpDir, runtime.MacOSInstallOptions{
+			RestoreImagePath: source,
+			DiskSizeBytes:    diskSize,
+			CPUCount:         cpu,
+			MemoryBytes:      memory,
+			Context:          ctx,
+		})
+		close(done)
+		if err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return scratchBase{}, err
+		}
+		if err := os.Rename(tmpDir, baseDir); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			if !validCachedMacOSInstall(baseDir) {
+				return scratchBase{}, fmt.Errorf("cache installed macOS base: %w", err)
+			}
+		} else {
+			fmt.Fprintf(log, "paca: macOS installed base cached in %s\n", time.Since(start).Round(time.Second))
+		}
+	} else {
+		fmt.Fprintln(log, "paca: using cached installed macOS base")
+	}
 	name := ".paca-scratch-" + suffix
 	dir := home.ImageDir(homeDir, name)
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	fmt.Fprintf(log, "paca: installing macOS from %s into %s (%s disk)\n", source, name, formatBytes(diskSize))
-	start := time.Now()
-	done := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				fmt.Fprintf(log, "paca: macOS scratch bootstrap still running (%s elapsed)\n", time.Since(start).Round(time.Second))
-			}
-		}
-	}()
-	err = runtime.BootstrapMacOS(homeDir, name, runtime.MacOSBootstrapOptions{
-		RestoreImagePath: source,
-		DiskSizeBytes:    diskSize,
-		CPUCount:         cpu,
-		MemoryBytes:      memory,
-		Context:          ctx,
-	})
-	close(done)
-	if err != nil {
+	if err := runtime.CloneImageDirectory(baseDir, dir); err != nil {
 		cleanup()
-		return scratchBase{}, err
+		return scratchBase{}, fmt.Errorf("clone cached macOS installed base: %w", err)
 	}
-	fmt.Fprintf(log, "paca: macOS scratch bootstrap finished in %s\n", time.Since(start).Round(time.Second))
+	prepareStart := time.Now()
+	if err := runtime.Prepare(homeDir, name, runtime.PrepareOptions{Fresh: true, Context: ctx}); err != nil {
+		cleanup()
+		return scratchBase{}, fmt.Errorf("prepare freshly installed macOS image: %w", err)
+	}
+	fmt.Fprintf(log, "paca: macOS scratch image prepared in %s\n", time.Since(prepareStart).Round(time.Second))
 	return scratchBase{
 		Name:    name,
 		Dir:     dir,
