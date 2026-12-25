@@ -207,12 +207,14 @@ jobs:
     image-file: windows-verify
     network: bridge
     timeout: 60m
+    env:
+      PATH: 'C:\Go\bin;C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0'
     steps:
       - name: toolchain
-        run: go version
+        run: '& ''C:\Go\bin\go.exe'' version'
       - name: vet
-        run: go vet ./...
+        run: '& ''C:\Go\bin\go.exe'' vet ./...'
         timeout: 15m
       - name: test
-        run: go test -count=1 ./...
+        run: '& ''C:\Go\bin\go.exe'' test -count=1 ./...'
         timeout: 45m
