@@ -1,11 +1,15 @@
 ---
 title: "build: cache prepared macOS base"
-state: open
+state: merged
 author: keenan
 base: main
 head: 7e019e62ea984daf039cd5a5d16926596ba69eff
 head_ref: quality/macos-prepared-base
 created: 2026-12-25T17:46:47Z
+merged_base: c0917cdb40d90a29bc284b42979f3b13ed2e7501
+merged_head: 7e019e62ea984daf039cd5a5d16926596ba69eff
+merged_by: keenan
+merged_at: 2026-12-25T17:47:35Z
 ---
 Cache a prepared macOS base (installed macOS plus guest agent and admin account) in addition to the installed base.
 
