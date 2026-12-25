@@ -335,6 +335,9 @@ func cachedBootstrapFile(dir string) (string, bool) {
 }
 
 func fileURLPath(parsed *url.URL) (string, error) {
+	if parsed.Scheme != "file" {
+		return "", fmt.Errorf("URL scheme %q is not file", parsed.Scheme)
+	}
 	path := parsed.Path
 	if parsed.Host != "" && parsed.Host != "localhost" {
 		if runtime.GOOS == "windows" {
