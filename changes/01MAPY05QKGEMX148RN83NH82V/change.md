@@ -1,11 +1,15 @@
 ---
 title: "build: cache Windows and macOS install bases"
-state: open
+state: merged
 author: keenan
 base: main
 head: 75d48e54d89bb48a4ee823f6f6731074b3750333
 head_ref: quality/speed-up-image-setup
 created: 2026-12-25T15:44:34Z
+merged_base: d575195c8e9f620ff42442615798d92324f4318a
+merged_head: 75d48e54d89bb48a4ee823f6f6731074b3750333
+merged_by: keenan
+merged_at: 2026-12-25T15:59:36Z
 ---
 Cache OS installation bases so Paca does not repeat the Apple or Windows installer when only build steps, workflow definitions, or the guest agent change.
 
