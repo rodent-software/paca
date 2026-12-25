@@ -665,9 +665,7 @@ func TestVsockMalformedPacketsAndRings(t *testing.T) {
 		if i == 2 {
 			writeRawDesc(1, testVsockTxBase+1024, 8, 0, 0)
 		}
-		if i == 0 {
-			// No descriptor at all for this head.
-		}
+		// i == 0 deliberately leaves no descriptor for this head.
 		availIdx := binary.LittleEndian.Uint16(vt.mem[testVsockAvailTx+2:])
 		slot := availIdx % testVsockQueueNum
 		binary.LittleEndian.PutUint16(vt.mem[testVsockAvailTx+4+int(slot)*2:], head)

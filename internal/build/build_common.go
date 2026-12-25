@@ -37,7 +37,7 @@ func checkLockPrebuild(plan pacafile.Plan, homeDir, lockPath string) error {
 		return err
 	}
 	if plan.ScratchDigest == "" {
-		return errors.New("Pacafile has no bootstrap digest; resolve it with pacafile.Resolve")
+		return errors.New("pacafile has no bootstrap digest; resolve it with pacafile.Resolve")
 	}
 	base := lockBase(plan.ScratchDigest)
 	contextDigest, err := buildContextDigest(plan, lockPath)
@@ -293,39 +293,6 @@ func stageSecrets(homeDir, runName string, ids []string, targets, sources map[st
 		}
 	}
 	return nil, nil
-}
-
-func secretSource(spec string) (path, temporary string, err error) {
-	switch {
-	case strings.HasPrefix(spec, "env:"):
-		value, ok := os.LookupEnv(strings.TrimPrefix(spec, "env:"))
-		if !ok {
-			return "", "", fmt.Errorf("secret environment variable is unset")
-		}
-		file, err := os.CreateTemp("", "paca-secret-*")
-		if err != nil {
-			return "", "", err
-		}
-		if err := file.Chmod(0o600); err != nil {
-			file.Close()
-			os.Remove(file.Name())
-			return "", "", err
-		}
-		if _, err := file.WriteString(value); err != nil {
-			file.Close()
-			os.Remove(file.Name())
-			return "", "", err
-		}
-		if err := file.Close(); err != nil {
-			os.Remove(file.Name())
-			return "", "", err
-		}
-		return file.Name(), file.Name(), nil
-	case strings.HasPrefix(spec, "file:"):
-		return strings.TrimPrefix(spec, "file:"), "", nil
-	default:
-		return spec, "", nil
-	}
 }
 
 func envPairs(base, step map[string]string) []string {

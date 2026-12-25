@@ -63,7 +63,7 @@ func extractRootfs(r io.Reader, dir string) error {
 			if err := root.Chmod(name, mode); err != nil {
 				return err
 			}
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			if dirName != "" {
 				if err := root.MkdirAll(dirName, 0o755); err != nil {
 					return err
@@ -122,7 +122,7 @@ func extractRootfs(r io.Reader, dir string) error {
 		default:
 			continue
 		}
-		if header.Typeflag == tar.TypeDir || header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA {
+		if header.Typeflag == tar.TypeDir || header.Typeflag == tar.TypeReg {
 			_ = root.Chtimes(name, header.AccessTime, header.ModTime)
 		}
 	}

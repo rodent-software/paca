@@ -21,8 +21,6 @@ import (
 )
 
 const (
-	kvmIO = 0xAE
-
 	kvmGetAPIVersion       = 0xAE00
 	kvmCreateVM            = 0xAE01
 	kvmGetVcpuMmapSize     = 0xAE04
@@ -892,13 +890,6 @@ func parseMMIO(run []byte) (addr uint64, data []byte, length uint32, write bool)
 	write = run[kvmRunMMIOOffset+kvmMMIOWriteOff] != 0
 	data = run[kvmRunMMIOOffset+kvmMMIODataOffset : kvmRunMMIOOffset+kvmMMIODataOffset+8]
 	return
-}
-
-func writeMMIOData(run []byte, length uint32, data []byte) {
-	off := kvmRunMMIOOffset + kvmMMIODataOffset
-	for i := uint32(0); i < length && i < 8; i++ {
-		run[off+int(i)] = data[i]
-	}
 }
 
 type serialSink struct {

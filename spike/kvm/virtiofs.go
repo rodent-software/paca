@@ -271,7 +271,7 @@ func (d *virtioFSDevice) setIRQLocked(assert bool) {
 		d.irqLevel = want != 0
 	} else {
 		if assert {
-			vec := uint32(0x20 + d.irq)
+			vec := 0x20 + d.irq
 			if _, err := ioctlPtr(uintptr(d.vmFd), kvmSetInterruptV, unsafe.Pointer(&vec)); err == nil {
 				d.irqLevel = true
 			}
@@ -707,7 +707,7 @@ func (c *vhostUserClient) writeMsg(req, flags uint32, payload []byte, fds []int)
 	binary.LittleEndian.PutUint32(msg[8:12], uint32(len(payload)))
 	copy(msg[12:], payload)
 	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	defer c.conn.SetWriteDeadline(time.Time{})
+	defer func() { _ = c.conn.SetWriteDeadline(time.Time{}) }()
 	var oob []byte
 	if len(fds) > 0 {
 		oob = unix.UnixRights(fds...)
@@ -726,7 +726,7 @@ func (c *vhostUserClient) writeMsg(req, flags uint32, payload []byte, fds []int)
 
 func (c *vhostUserClient) readReply(wantReq uint32) ([]byte, []int, error) {
 	_ = c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	defer c.conn.SetReadDeadline(time.Time{})
+	defer func() { _ = c.conn.SetReadDeadline(time.Time{}) }()
 	var header [12]byte
 	got := 0
 	var fds []int
@@ -812,13 +812,6 @@ func (c *vhostUserClient) setFeatures(features uint64) error {
 
 func (c *vhostUserClient) setOwner() error {
 	return c.set(vhostUserSetOwner, nil, nil)
-}
-
-type vhostMemRegion struct {
-	guestPhys uint64
-	size      uint64
-	userAddr  uint64
-	mmapOff   uint64
 }
 
 func (c *vhostUserClient) setMemTable(size, userAddr uint64, fd int) error {

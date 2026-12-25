@@ -191,7 +191,11 @@ func TestServerDial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	remote, err := client.Dial(uint16(listener.Addr().(*net.TCPAddr).Port))
+	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address = %T, want *net.TCPAddr", listener.Addr())
+	}
+	remote, err := client.Dial(uint16(tcpAddr.Port))
 	if err != nil {
 		t.Fatal(err)
 	}

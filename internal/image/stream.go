@@ -61,8 +61,8 @@ func NormalizeRootfsArchive(source io.Reader, destination io.Writer) error {
 	}
 	tarReader := tar.NewReader(stream)
 	gz := gzip.NewWriter(destination)
-	gz.Header.ModTime = time.Time{}
-	gz.Header.OS = 255
+	gz.ModTime = time.Time{}
+	gz.OS = 255
 	tarWriter := tar.NewWriter(gz)
 	for {
 		header, err := tarReader.Next()
@@ -97,7 +97,7 @@ func NormalizeRootfsArchive(source io.Reader, destination io.Writer) error {
 			gz.Close()
 			return err
 		}
-		if header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA {
+		if header.Typeflag == tar.TypeReg {
 			if _, err := io.Copy(tarWriter, tarReader); err != nil {
 				tarWriter.Close()
 				gz.Close()

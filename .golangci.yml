@@ -1,0 +1,46 @@
+# Linters for Paca. The verify workflow runs `golangci-lint run ./...` with the
+# version pinned there, so a local run and CI agree.
+version: "2"
+
+run:
+  timeout: 5m
+  modules-download-mode: readonly
+
+linters:
+  # The standard set is errcheck, govet, ineffassign, staticcheck and unused.
+  # Add checks that catch real mistakes in concurrent, network-facing and
+  # error-handling code without enforcing a formatting or style opinion.
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - durationcheck
+    - errorlint
+    - misspell
+    - nilerr
+    - unconvert
+  settings:
+    errcheck:
+      # A forgotten type assertion is an unchecked error, not a value.
+      check-type-assertions: true
+      # CLI output and HTTP responses go to a writer whose failure cannot be
+      # recovered; every other write error still has to be handled.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    rules:
+      # Closing, rollback and removal after the operation are best-effort
+      # cleanup. Write integrity is checked where files are written and closed
+      # explicitly.
+      - linters: [errcheck]
+        text: 'Error return value of `[^`]*\.(Close|close|CloseWithError|Rollback|Remove|RemoveAll|Munmap|Kill|Wait)` is not checked'
+      # Test helpers open HTTP responses for assertions; production response
+      # bodies are still required to be closed.
+      - linters: [bodyclose]
+        path: _test\.go
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

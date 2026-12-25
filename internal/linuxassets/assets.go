@@ -150,13 +150,13 @@ func Ensure(ctx context.Context, homeDir string, options EnsureOptions) error {
 			return nil
 		}
 	} else if !release {
-		return fmt.Errorf("Linux guest assets are missing under %s; source builds can run scripts/build-linux-guest.sh and scripts/install-linux-assets.sh, or install a release archive with `paca assets install-linux --version <tag>`", dir)
+		return fmt.Errorf("linux guest assets are missing under %s; source builds can run scripts/build-linux-guest.sh and scripts/install-linux-assets.sh, or install a release archive with `paca assets install-linux --version <tag>`", dir)
 	}
 	if options.Offline || offlineEnv() {
 		if present {
-			return fmt.Errorf("installed Linux guest assets under %s do not match paca %s; auto-fetch is disabled by %s=offline, so run `paca assets install-linux --force`", dir, version, EnvOffline)
+			return fmt.Errorf("installed linux guest assets under %s do not match paca %s; auto-fetch is disabled by %s=offline, so run `paca assets install-linux --force`", dir, version, EnvOffline)
 		}
-		return fmt.Errorf("Linux guest assets are missing under %s and auto-fetch is disabled by %s=offline; run `paca assets install-linux`", dir, EnvOffline)
+		return fmt.Errorf("linux guest assets are missing under %s and auto-fetch is disabled by %s=offline; run `paca assets install-linux`", dir, EnvOffline)
 	}
 	log := options.Log
 	if log == nil {
@@ -519,7 +519,7 @@ func extractArchive(archivePath, dest, goosName string) error {
 		if base == "." || base == ".." || base == "" {
 			return fmt.Errorf("unexpected entry %s in Linux asset archive", original)
 		}
-		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA && header.Typeflag != tar.TypeGNUSparse {
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeGNUSparse {
 			return fmt.Errorf("entry %s in Linux asset archive is not a regular file", original)
 		}
 		if goosName == "windows" && (base == Scratch || base == ScratchSparse) {
@@ -662,7 +662,7 @@ func normalizeVersion(value string) string {
 
 func validateVersion(version string) error {
 	if version == "" {
-		return errors.New("Linux guest asset version is empty")
+		return errors.New("linux guest asset version is empty")
 	}
 	for _, r := range version {
 		switch {
@@ -676,7 +676,7 @@ func validateVersion(version string) error {
 
 func validateChannel(channel string) error {
 	if channel == "" {
-		return errors.New("Linux guest asset channel is empty")
+		return errors.New("linux guest asset channel is empty")
 	}
 	for _, r := range channel {
 		switch {
@@ -693,7 +693,7 @@ func validateArch(arch string) error {
 	case "amd64", "arm64":
 		return nil
 	default:
-		return fmt.Errorf("unsupported Linux guest asset architecture %q", arch)
+		return fmt.Errorf("unsupported linux guest asset architecture %q", arch)
 	}
 }
 

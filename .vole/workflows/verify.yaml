@@ -1,6 +1,6 @@
-# Everything that must pass before a push to a branch: formatting, vet, build,
-# cross-builds, reachable vulnerabilities, the license allowlist, the installer,
-# links, the docs site, and the tests.
+# Everything that must pass before a push to a branch: formatting, vet, lint,
+# build, cross-builds, reachable vulnerabilities, the license allowlist, the
+# installer, links, the docs site, and the tests with a coverage floor.
 #
 # This is the single entry point for CI and for people: `vole workflow run verify`
 # executes these same steps in your working tree.
@@ -34,6 +34,9 @@ jobs:
             echo "$unformatted" >&2
             exit 1
           fi
+      - name: lint
+        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+        timeout: 15m
       - name: vet
         run: go vet ./...
       - name: build
@@ -130,7 +133,14 @@ jobs:
         timeout: 10m
       # The race runtime needs cgo even though the code under test does not; the
       # image sets CGO_ENABLED=0 for every other step, so it is turned back on
-      # here.
+      # here. The coverage profile is checked by the next step, which keeps a
+      # change from lowering the tested statement total without noticing.
       - name: test
-        run: CGO_ENABLED=1 go test -race -count=1 ./...
+        run: |
+          set -eu
+          CGO_ENABLED=1 go test -race -count=1 -covermode=atomic \
+            -coverprofile="${TMPDIR:-/tmp}/paca-coverage.out" ./...
         timeout: 30m
+      - name: coverage
+        run: python3 scripts/check-coverage.py "${TMPDIR:-/tmp}/paca-coverage.out" 40
+        timeout: 5m

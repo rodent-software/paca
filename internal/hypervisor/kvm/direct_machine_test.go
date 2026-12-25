@@ -137,7 +137,7 @@ func TestMachineStartValidationAndCleanup(t *testing.T) {
 		if err := m.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "duplicate share tag") {
 			t.Fatalf("Start with duplicate share tags = %v", err)
 		}
-		machine := m.(*machine)
+		machine := requireMachine(t, m)
 		machine.mu.Lock()
 		serialFile := machine.serialFile
 		machine.mu.Unlock()
@@ -170,7 +170,7 @@ func TestMachineStartValidationAndCleanup(t *testing.T) {
 			_ = m.Stop(context.Background())
 			t.Fatal("Start with a zero-filled kernel unexpectedly succeeded")
 		}
-		machine := m.(*machine)
+		machine := requireMachine(t, m)
 		machine.mu.Lock()
 		started := machine.started
 		serialFile := machine.serialFile
@@ -192,7 +192,7 @@ func TestMachineStartValidationAndCleanup(t *testing.T) {
 		if _, err := m.AgentConn(context.Background(), 0, time.Millisecond); err == nil {
 			t.Fatal("AgentConn after failed start succeeded")
 		}
-		if _, err := m.(hypervisor.GuestNetworkAcceptor).ListenGuest(context.Background(), 1024); err == nil {
+		if _, err := requireGuestAcceptor(t, m).ListenGuest(context.Background(), 1024); err == nil {
 			t.Fatal("ListenGuest after failed start succeeded")
 		}
 	})
@@ -214,7 +214,7 @@ func TestMachineStopCancelAndRepeatedClose(t *testing.T) {
 		if _, err := m.AgentConn(context.Background(), 0, time.Second); err == nil {
 			t.Fatal("AgentConn before Start succeeded")
 		}
-		if _, err := m.(hypervisor.GuestNetworkAcceptor).ListenGuest(context.Background(), 1024); err == nil {
+		if _, err := requireGuestAcceptor(t, m).ListenGuest(context.Background(), 1024); err == nil {
 			t.Fatal("ListenGuest before Start succeeded")
 		}
 	})
@@ -312,4 +312,22 @@ func TestMachineListenGuestRequiresStart(t *testing.T) {
 	if _, err := acceptor.ListenGuest(context.Background(), 1024); err == nil {
 		t.Fatal("ListenGuest on unstarted machine succeeded")
 	}
+}
+
+func requireMachine(t *testing.T, value hypervisor.Machine) *machine {
+	t.Helper()
+	machine, ok := value.(*machine)
+	if !ok {
+		t.Fatalf("machine type = %T, want *machine", value)
+	}
+	return machine
+}
+
+func requireGuestAcceptor(t *testing.T, value hypervisor.Machine) hypervisor.GuestNetworkAcceptor {
+	t.Helper()
+	acceptor, ok := value.(hypervisor.GuestNetworkAcceptor)
+	if !ok {
+		t.Fatalf("machine type %T does not implement GuestNetworkAcceptor", value)
+	}
+	return acceptor
 }

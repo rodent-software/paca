@@ -5,8 +5,10 @@ package netgw
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +46,11 @@ func TestGatewayAcceptsBareEthernetDatagrams(t *testing.T) {
 		cancel()
 		_ = hostConn.Close()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) &&
+				!strings.Contains(err.Error(), "use of closed network connection") {
+				t.Errorf("AcceptDatagram: %v", err)
+			}
 		case <-time.After(2 * time.Second):
 			t.Error("AcceptDatagram did not stop")
 		}

@@ -2,7 +2,6 @@ package build
 
 import (
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 	"time"
@@ -61,10 +60,7 @@ func applyImageDefaults(config *image.Config, defaults pacafile.Image) error {
 
 // publishBuild writes the build result into <home>/vms/<target> directly and
 // returns the image identity digest and target name.
-func publishBuild(plan pacafile.Plan, homeDir string, built image.Image, policyData []byte, baseDigest, contextDigest artifact.Digest, log io.Writer) (string, artifact.Digest, error) {
-	if log == nil {
-		log = io.Discard
-	}
+func publishBuild(plan pacafile.Plan, homeDir string, built image.Image, policyData []byte, baseDigest, contextDigest artifact.Digest) (string, artifact.Digest, error) {
 	config := built.Config
 	if err := applyImageDefaults(&config, plan.File.Image); err != nil {
 		return "", "", err

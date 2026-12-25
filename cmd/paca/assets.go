@@ -76,7 +76,7 @@ func assetsInstallLinux(args []string) error {
 		}
 	}
 	if opts.Channel == "" || strings.IndexFunc(opts.Channel, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-')
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '_' && r != '-'
 	}) >= 0 {
 		return fmt.Errorf("invalid channel name %q", opts.Channel)
 	}

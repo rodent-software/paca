@@ -316,7 +316,7 @@ func (m *machine) vmExitedError(port uint32, last error) error {
 		return fmt.Errorf("kvm: VM exited while waiting for vsock port %d: %w%s", port, runErr, m.serialTail())
 	}
 	if last != nil {
-		return fmt.Errorf("kvm: VM exited while waiting for vsock port %d (%s): %v%s", port, result.ExitReason, last, m.serialTail())
+		return fmt.Errorf("kvm: VM exited while waiting for vsock port %d (%s): %w%s", port, result.ExitReason, last, m.serialTail())
 	}
 	return fmt.Errorf("kvm: VM exited while waiting for vsock port %d (%s)%s", port, result.ExitReason, m.serialTail())
 }

@@ -571,7 +571,7 @@ func Parse(data []byte) (File, error) {
 		return File{}, fmt.Errorf("parse Pacafile: %w", annotateKnownField(err))
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return File{}, errors.New("parse Pacafile: more than one YAML document")
 		}
@@ -881,7 +881,7 @@ func validateMountTarget(kind, id, target, guestOS string) error {
 			return fmt.Errorf("%s %q target must be an absolute Windows path: %s", kind, id, target)
 		}
 		drive := target[0]
-		if !(drive >= 'a' && drive <= 'z' || drive >= 'A' && drive <= 'Z') {
+		if (drive < 'a' || drive > 'z') && (drive < 'A' || drive > 'Z') {
 			return fmt.Errorf("%s %q target must be an absolute Windows path: %s", kind, id, target)
 		}
 		normalized := strings.ReplaceAll(target, "/", `\`)
@@ -1442,7 +1442,7 @@ func annotateKnownField(err error) error {
 	if marker := strings.Index(message, "in type pacafile."); marker >= 0 {
 		name := message[marker+len("in type pacafile."):]
 		for index, character := range name {
-			if !(character == '_' || character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character >= '0' && character <= '9') {
+			if character != '_' && (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') {
 				name = name[:index]
 				break
 			}

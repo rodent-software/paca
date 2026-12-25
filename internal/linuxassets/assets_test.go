@@ -90,9 +90,13 @@ func testServer(t *testing.T, basePath, arch string, archive []byte, sums string
 		requests.Add(1)
 		switch r.URL.Path {
 		case prefix + "SHA256SUMS":
-			io.WriteString(w, sums)
+			if _, err := io.WriteString(w, sums); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
 		case prefix + BundleName(arch):
-			w.Write(archive)
+			if _, err := w.Write(archive); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
 		default:
 			http.NotFound(w, r)
 		}

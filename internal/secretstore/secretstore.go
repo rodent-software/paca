@@ -298,8 +298,6 @@ func Open(homeDir string) (Store, error) {
 	}
 }
 
-type commandRunner func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error)
-
 func runHostCommand(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if stdin != nil {
@@ -319,13 +317,10 @@ func runHostCommand(ctx context.Context, stdin []byte, name string, args ...stri
 // ValidateSource checks that a secret source specification is usable without
 // executing command sources. Builders use it for preflight so missing files,
 // unset environment variables and absent store entries fail before boot.
-func ValidateSource(ctx context.Context, homeDir, spec string) error {
+func ValidateSource(homeDir, spec string) error {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return errors.New("secret source is empty")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	switch {
 	case strings.HasPrefix(spec, "store:"):

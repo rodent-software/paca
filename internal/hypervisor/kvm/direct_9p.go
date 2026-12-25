@@ -1301,7 +1301,7 @@ func (s *p9Server) getattr(d *p9Decoder) ([]byte, uint8, error) {
 	payload = p9Put32(payload, st.Mode)
 	payload = p9Put32(payload, st.Uid)
 	payload = p9Put32(payload, st.Gid)
-	payload = p9Put64(payload, uint64(st.Nlink))
+	payload = p9Put64(payload, st.Nlink)
 	payload = p9Put64(payload, st.Rdev)
 	payload = p9Put64(payload, uint64(st.Size))
 	payload = p9Put64(payload, uint64(st.Blksize))

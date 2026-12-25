@@ -272,8 +272,8 @@ func writeBundleArchive(outPath string, files map[string][]byte) error {
 	if err != nil {
 		return err
 	}
-	gz.Header.ModTime = time.Time{}
-	gz.Header.OS = 255
+	gz.ModTime = time.Time{}
+	gz.OS = 255
 	tw := tar.NewWriter(gz)
 	writeEntry := func(name string, mode int64, typeflag byte, data []byte) error {
 		header := &tar.Header{

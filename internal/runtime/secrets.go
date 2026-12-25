@@ -122,7 +122,7 @@ func validateSecretTarget(target, guestOS string) (string, error) {
 }
 
 func isWindowsAbsolutePath(value string) bool {
-	if len(value) < 3 || value[1] != ':' || !(value[2] == '\\' || value[2] == '/') {
+	if len(value) < 3 || value[1] != ':' || (value[2] != '\\' && value[2] != '/') {
 		return false
 	}
 	c := value[0]

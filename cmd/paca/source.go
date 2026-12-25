@@ -184,7 +184,10 @@ func findCachedFile(dir string) (string, bool) {
 func treeFileSize(root string) int64 {
 	var total int64
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
 			return nil
 		}
 		if info, err := entry.Info(); err == nil {

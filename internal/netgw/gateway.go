@@ -195,7 +195,7 @@ func newStack(configuration Config, endpoint *tap.LinkEndpoint) (*stack.Stack, e
 	}
 	subnet, err := tcpip.NewSubnet(tcpip.AddrFromSlice(parsedSubnet.IP), tcpip.MaskFromBytes(parsedSubnet.Mask))
 	if err != nil {
-		return nil, fmt.Errorf("%v", err)
+		return nil, fmt.Errorf("netgw: subnet: %w", err)
 	}
 	s.SetRouteTable([]tcpip.Route{{Destination: subnet, Gateway: tcpip.Address{}, NIC: 1}})
 	return s, nil
@@ -242,7 +242,7 @@ func (g *Gateway) startDNS() error {
 		Port: 53,
 	}, nil, ipv4.ProtocolNumber)
 	if err != nil {
-		return fmt.Errorf("netgw: dns udp: %v", err)
+		return fmt.Errorf("netgw: dns udp: %w", err)
 	}
 	tcpLn, err := gonet.ListenTCP(g.stack, tcpip.FullAddress{
 		NIC:  1,
@@ -251,7 +251,7 @@ func (g *Gateway) startDNS() error {
 	}, ipv4.ProtocolNumber)
 	if err != nil {
 		udpConn.Close()
-		return fmt.Errorf("netgw: dns tcp: %v", err)
+		return fmt.Errorf("netgw: dns tcp: %w", err)
 	}
 	mux := dns.NewServeMux()
 	mux.HandleFunc(".", g.handleDNS)

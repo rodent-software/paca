@@ -65,6 +65,8 @@ func newPolicyGateway(runName, runDir, guestMAC string, policy *netpolicy.Policy
 // startDatagramNetwork serves a policy gateway directly over a connected
 // datagram socket carrying bare Ethernet frames (used by VZ's file-handle
 // network attachment).
+//
+//nolint:unused // called by the darwin runtime
 func startDatagramNetwork(ctx context.Context, conn net.Conn, runName, runDir, guestMAC string, policy *netpolicy.Policy, logf func(string)) (*linuxNetwork, error) {
 	if policy == nil {
 		return nil, fmt.Errorf("guest network: datagram transport requires a policy")

@@ -43,6 +43,7 @@ func Main() {
 	}
 }
 
+//nolint:unused // called by the Windows service wrapper
 func listenForService(port uint32) (net.Listener, error) {
 	return agent.Listen(port)
 }

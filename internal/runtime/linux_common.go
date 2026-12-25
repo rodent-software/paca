@@ -138,12 +138,13 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	readOnly := true
 	overlay := true
 	scratch := ""
-	if options.RootfsMode == "disk" {
+	switch options.RootfsMode {
+	case "disk":
 		scratch = filepath.Join(runDir, "scratch.ext4")
 		if err := cloneScratch(homeDir, scratch); err != nil {
 			return 0, err
 		}
-	} else if options.RootfsMode == "copy" {
+	case "copy":
 		rootfs = filepath.Join(runDir, "rootfs")
 		if err := cloneRootfs(img.RootfsPath(), rootfs); err != nil {
 			return 0, err
@@ -431,7 +432,7 @@ func resolveLinuxKernel(flagValue, homeDir string) (string, error) {
 			return filepath.Abs(candidate)
 		}
 	}
-	return "", fmt.Errorf("Linux kernel missing under %s (tried %s); run `paca assets install-linux` or set PACA_LINUX_KERNEL",
+	return "", fmt.Errorf("linux kernel missing under %s (tried %s); run `paca assets install-linux` or set PACA_LINUX_KERNEL",
 		filepath.Join(homeDir, "assets", "linux"), strings.Join(names, ", "))
 }
 
@@ -514,8 +515,11 @@ func mountLinuxShares(ctx context.Context, machine hypervisor.Machine, port uint
 			OnStderr: func(data []byte) { output.Write(data) },
 		})
 		agent.Close()
-		if err != nil || status != 0 {
-			return fmt.Errorf("mount share %s: %v %s", share.Tag, err, output.String())
+		if err != nil {
+			return fmt.Errorf("mount share %s: %w (%s)", share.Tag, err, output.String())
+		}
+		if status != 0 {
+			return fmt.Errorf("mount share %s exited %d: %s", share.Tag, status, output.String())
 		}
 	}
 	return nil

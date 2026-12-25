@@ -89,7 +89,7 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 		return Image{}, fmt.Errorf("disk format must be raw or vhdx, got %q", options.DiskFormat)
 	}
 	if options.OS == "windows" && options.DiskFormat == "raw" {
-		return Image{}, errors.New("Windows guests require VHDX disks for Hyper-V/HCS; raw Windows disks are not supported")
+		return Image{}, errors.New("windows guests require VHDX disks for Hyper-V/HCS; raw Windows disks are not supported")
 	}
 
 	target := filepath.Join(homeDir, "vms", options.Name)

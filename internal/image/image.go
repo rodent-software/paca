@@ -319,7 +319,7 @@ func treeSize(root string) int64 {
 	var total int64
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if entry.Type().IsRegular() {
 			if info, err := entry.Info(); err == nil {

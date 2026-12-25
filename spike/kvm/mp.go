@@ -90,13 +90,13 @@ func writeMPTable(mem []byte, cpus int) error {
 	}
 	// Local interrupt sources: ExtINT on LINT0 and NMI on LINT1 for each CPU.
 	for i := 0; i < cpus; i++ {
-		extint := table[off : off+mpLintSize]
-		extint[0] = 4 // MP_LINTSRC
-		extint[1] = 3 // mp_ExtINT
-		extint[4] = 0
-		extint[5] = 0
-		extint[6] = byte(i)
-		extint[7] = 0 // LINT0
+		extInt := table[off : off+mpLintSize]
+		extInt[0] = 4 // MP_LINTSRC
+		extInt[1] = 3 // mp_ExtINT
+		extInt[4] = 0
+		extInt[5] = 0
+		extInt[6] = byte(i)
+		extInt[7] = 0 // LINT0
 		off += mpLintSize
 		nmi := table[off : off+mpLintSize]
 		nmi[0] = 4 // MP_LINTSRC

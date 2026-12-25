@@ -82,9 +82,15 @@ func startAgentForwards(ctx context.Context, machine hypervisor.Machine, agentPo
 			_ = f.Close()
 			return nil, fmt.Errorf("publish %s: %w", mapping, err)
 		}
+		tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+		if !ok {
+			_ = listener.Close()
+			_ = f.Close()
+			return nil, fmt.Errorf("publish %s: listener address is %T, want *net.TCPAddr", mapping, listener.Addr())
+		}
 		f.listeners = append(f.listeners, listener)
 		if f.logf != nil {
-			f.logf(fmt.Sprintf("forward 127.0.0.1:%d -> guest 127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port, guestPort))
+			f.logf(fmt.Sprintf("forward 127.0.0.1:%d -> guest 127.0.0.1:%d", tcpAddr.Port, guestPort))
 		}
 		f.wg.Add(1)
 		go func(listener net.Listener, guestPort uint16) {

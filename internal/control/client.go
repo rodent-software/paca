@@ -61,7 +61,7 @@ func (c *Client) Stop(timeout time.Duration) error {
 	for {
 		frame, err := c.conn.ReadFrame()
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // the daemon may close the socket as it exits after FrameStop
 		}
 		switch frame.Type {
 		case protocol.FrameExit:

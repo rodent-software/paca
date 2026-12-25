@@ -162,7 +162,7 @@ func executeLinuxBuildDarwin(plan pacafile.Plan, homeDir string, secretSources m
 	if err != nil {
 		return err
 	}
-	targetName, digest, err := publishBuild(plan, homeDir, built, policyData, baseDigest, contextDigest, log)
+	targetName, digest, err := publishBuild(plan, homeDir, built, policyData, baseDigest, contextDigest)
 	if err != nil {
 		return err
 	}

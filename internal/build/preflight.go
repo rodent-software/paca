@@ -1,7 +1,6 @@
 package build
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -67,7 +66,7 @@ func checkSecretSource(spec string, homeDirs ...string) error {
 			return err
 		}
 	}
-	if err := secretstore.ValidateSource(context.Background(), homeDir, spec); err != nil {
+	if err := secretstore.ValidateSource(homeDir, spec); err != nil {
 		return fmt.Errorf("secret source: %w", err)
 	}
 	return nil

@@ -35,7 +35,7 @@ type scratchBase struct {
 // source and installs the embedded agent.
 func scratchLinuxBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix string, log io.Writer) (scratchBase, error) {
 	if plan.File.Bootstrap == nil || plan.File.Bootstrap.Linux == nil {
-		return scratchBase{}, fmt.Errorf("Pacafile has no bootstrap.linux")
+		return scratchBase{}, fmt.Errorf("pacafile has no bootstrap.linux")
 	}
 	source, err := resolveBootstrapSource(ctx, homeDir, plan.File.Bootstrap.Linux.Rootfs, "Linux rootfs", log)
 	if err != nil {

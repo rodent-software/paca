@@ -392,7 +392,7 @@ func (d *vsockDevice) setIRQLocked(assert bool) {
 		// Fallback for a kernel/configuration where GSI routing is not set
 		// up. Linux's virtual-wire PIC maps IRQ5 to vector 0x25.
 		if assert {
-			vec := uint32(0x20 + d.irq)
+			vec := 0x20 + d.irq
 			if _, err := ioctlPtr(uintptr(d.vmFd), kvmSetInterruptV, unsafe.Pointer(&vec)); err == nil {
 				d.irqLevel = true
 			}

@@ -16,7 +16,7 @@ func setDeviceIRQ(vmFd int, irq uint32, assert bool) bool {
 		return true
 	}
 	if assert {
-		vec := uint32(0x20 + irq)
+		vec := 0x20 + irq
 		if _, err := ioctlPtr(uintptr(vmFd), kvmSetInterruptV, unsafe.Pointer(&vec)); err == nil {
 			return true
 		}

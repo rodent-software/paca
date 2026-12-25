@@ -342,7 +342,7 @@ func fetchPackageIndex(ctx context.Context, client *http.Client, repo string) ([
 		}
 		return io.ReadAll(reader)
 	}
-	return nil, errors.New("Alpine package index has no APKINDEX entry")
+	return nil, errors.New("alpine package index has no APKINDEX entry")
 }
 
 // fetchMkfsFiles downloads the packages whose files are needed by mke2fs and
@@ -407,7 +407,7 @@ func fetchAPKFiles(ctx context.Context, client *http.Client, packageURL string, 
 			continue
 		case tar.TypeSymlink:
 			links[name] = path.Clean(path.Join(path.Dir(name), header.Linkname))
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			data, err := io.ReadAll(reader)
 			if err != nil {
 				return fmt.Errorf("read %s from %s: %w", name, packageURL, err)
@@ -427,7 +427,7 @@ func fetchAPKFiles(ctx context.Context, client *http.Client, packageURL string, 
 		}
 		file, ok := files[name]
 		if !ok {
-			return fmt.Errorf("Alpine package %s does not contain %s", path.Base(packageURL), target)
+			return fmt.Errorf("alpine package %s does not contain %s", path.Base(packageURL), target)
 		}
 		file.path = clean
 		result[clean] = file
@@ -450,7 +450,7 @@ func parsePackageVersion(index []byte, packageName string) (string, error) {
 			return version, nil
 		}
 	}
-	return "", fmt.Errorf("Alpine package index has no %s package", packageName)
+	return "", fmt.Errorf("alpine package index has no %s package", packageName)
 }
 
 type moduleFile struct {
@@ -500,7 +500,7 @@ func fetchLinuxVirt(ctx context.Context, client *http.Client, packageURL string,
 			}
 			continue
 		}
-		if !strings.HasPrefix(name, "lib/modules/") || !(strings.HasSuffix(name, ".ko.gz") || strings.HasSuffix(name, ".ko")) {
+		if !strings.HasPrefix(name, "lib/modules/") || (!strings.HasSuffix(name, ".ko.gz") && !strings.HasSuffix(name, ".ko")) {
 			continue
 		}
 		parts := strings.Split(name, "/")
@@ -586,11 +586,9 @@ func buildProductInitramfs(initBinary, agentBinary, netBinary []byte, kernelVers
 		addFile("paca-net", 0100755, netBinary)
 	}
 	var moduleManifest strings.Builder
-	guestPaths := make([]string, 0, len(modules))
 	for _, module := range modules {
 		guestPath := path.Clean(module.guestPath)
 		moduleManifest.WriteString(guestPath + "\n")
-		guestPaths = append(guestPaths, guestPath)
 		for dir := path.Dir(guestPath); dir != "/" && dir != "."; dir = path.Dir(dir) {
 			addDir(strings.TrimPrefix(dir, "/"))
 		}
@@ -629,8 +627,8 @@ func encodeInitramfs(entries []cpioEntry) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	gz.Header.ModTime = time.Time{}
-	gz.Header.OS = 255
+	gz.ModTime = time.Time{}
+	gz.OS = 255
 	if _, err := gz.Write(buffer.Bytes()); err != nil {
 		gz.Close()
 		return nil, err

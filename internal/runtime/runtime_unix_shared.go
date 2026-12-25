@@ -105,7 +105,10 @@ func waitForAgent(ctx context.Context, machine hypervisor.Machine, port uint32, 
 		last = err
 		time.Sleep(50 * time.Millisecond)
 	}
-	return fmt.Errorf("guest agent did not answer within %s: %v", timeout, last)
+	if last == nil {
+		return fmt.Errorf("guest agent did not answer within %s", timeout)
+	}
+	return fmt.Errorf("guest agent did not answer within %s: %w", timeout, last)
 }
 
 func guestIsLinux(state run.State) bool {

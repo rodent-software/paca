@@ -103,12 +103,13 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	rootfs := img.RootfsPath()
 	readOnly := true
 	scratch := ""
-	if options.RootfsMode == "disk" {
+	switch options.RootfsMode {
+	case "disk":
 		scratch = filepath.Join(runDir, "scratch.ext4")
 		if err := cloneScratch(homeDir, scratch); err != nil {
 			return run.State{}, err
 		}
-	} else if options.RootfsMode == "copy" {
+	case "copy":
 		rootfs = filepath.Join(runDir, "rootfs")
 		if err := cloneRootfs(img.RootfsPath(), rootfs); err != nil {
 			return run.State{}, err

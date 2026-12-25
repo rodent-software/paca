@@ -112,6 +112,8 @@ func copyImageMetadata(source, destination string) error {
 }
 
 // linuxRun reports whether the named run is a Linux guest.
+//
+//nolint:unused // called by the darwin and windows runtime transitions
 func linuxRun(homeDir, name string) bool {
 	state, err := Find(homeDir, name)
 	if err != nil {

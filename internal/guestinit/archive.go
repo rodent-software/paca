@@ -197,7 +197,7 @@ func extractRootfsArchive(source io.Reader, dest string) error {
 				name: name, mode: mode, atime: header.AccessTime, mtime: header.ModTime,
 				uid: header.Uid, gid: header.Gid,
 			})
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			if err := ensureArchiveParent(root, dirName); err != nil {
 				return err
 			}

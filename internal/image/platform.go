@@ -38,7 +38,7 @@ func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) erro
 				return fmt.Errorf("%s requires the hcs backend on Windows, got %q", platform, backend)
 			}
 			if hostArch != "amd64" || config.Arch != "amd64" {
-				return fmt.Errorf("Linux guests on Windows HCS are amd64 only, guest is %s and host is %s", config.Arch, hostArch)
+				return fmt.Errorf("linux guests on Windows HCS are amd64 only, guest is %s and host is %s", config.Arch, hostArch)
 			}
 		case "linux":
 			if backend != "kvm" {
@@ -77,7 +77,7 @@ func ValidateGuestPlatform(config Config, hostOS, hostArch, backend string) erro
 		if config.Arch == "" {
 			return fmt.Errorf("%s has no guest architecture in its config", platform)
 		}
-		if config.VTPM && !(hostOS == "windows" && backend == "hcs") {
+		if config.VTPM && (hostOS != "windows" || backend != "hcs") {
 			return fmt.Errorf("%s requires a vTPM, but vTPM is only supported for Windows guests on Windows Hyper-V/HCS", platform)
 		}
 		switch {

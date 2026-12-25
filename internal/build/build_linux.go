@@ -199,7 +199,6 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 				fmt.Fprintf(log, "    %s: cannot snapshot before cache lookup: %v\n", stepPrefix(index, total), err)
 			} else {
 				parent = digest
-				dirty = false
 			}
 		}
 		key, keyErr := linuxStepKey(parent, step, plan)
@@ -294,7 +293,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err != nil {
 		return err
 	}
-	targetName, digest, err := publishBuild(plan, homeDir, built, policyData, baseDigest, contextDigest, log)
+	targetName, digest, err := publishBuild(plan, homeDir, built, policyData, baseDigest, contextDigest)
 	if err != nil {
 		return err
 	}

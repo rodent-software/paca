@@ -114,7 +114,7 @@ func (d *virtioBlockDevice) setIRQLocked(assert bool) {
 		d.irqLevel = want != 0
 	} else {
 		if assert {
-			vec := uint32(0x20 + d.irq)
+			vec := 0x20 + d.irq
 			if _, err := ioctlPtr(uintptr(d.vmFd), kvmSetInterruptV, unsafe.Pointer(&vec)); err == nil {
 				d.irqLevel = true
 			}

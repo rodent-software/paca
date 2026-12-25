@@ -22,7 +22,7 @@ func p9TestRequest(typ uint8, tag uint16, payload []byte) []byte {
 func p9TestCall(t *testing.T, s *p9Server, typ uint8, tag uint16, payload []byte) (uint8, []byte) {
 	t.Helper()
 	resp := s.Handle(p9TestRequest(typ, tag, payload), 64<<10)
-	if resp == nil || len(resp) < 7 {
+	if len(resp) < 7 {
 		t.Fatalf("request type %d produced no response", typ)
 	}
 	if got := binary.LittleEndian.Uint16(resp[5:7]); got != tag {
@@ -569,17 +569,12 @@ func TestP9ServerLargeWriteAndRead(t *testing.T) {
 	for i := range data {
 		data[i] = byte(i * 31)
 	}
-	create := p9Put32(nil, 1)
-	create = append(create, p9TestStr(filename)...)
-	create = p9Put32(create, 2) // O_RDWR
-	create = p9Put32(create, 0o644)
-	create = p9Put32(create, 0)
-	// Tcreate^? use lcreate on root clone fid 2.
+	// Use lcreate on root clone fid 2.
 	walk := p9Put32(nil, 1)
 	walk = p9Put32(walk, 2)
 	walk = p9Put16(walk, 0)
 	p9TestOK(t, s, p9Twalk, 2, walk, p9Rwalk)
-	create = p9Put32(nil, 2)
+	create := p9Put32(nil, 2)
 	create = append(create, p9TestStr(filename)...)
 	create = p9Put32(create, 2)
 	create = p9Put32(create, 0o644)

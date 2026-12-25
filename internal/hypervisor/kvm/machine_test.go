@@ -25,7 +25,7 @@ func TestNewMachineAllocatesCID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine := m.(*machine)
+	machine := requireMachine(t, m)
 	if machine.spec.KVM.GuestCID < 3 || machine.spec.KVM.GuestCID > maxGuestCID {
 		t.Fatalf("cid = %d", machine.spec.KVM.GuestCID)
 	}

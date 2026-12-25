@@ -127,7 +127,7 @@ func ValidateName(name string) error {
 	}
 	for index, r := range name {
 		valid := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-'
-		if !valid || index == 0 && !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+		if !valid || index == 0 && ((r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')) {
 			return fmt.Errorf("image name %q must use letters, digits, '.', '_' or '-' and start with a letter or digit", name)
 		}
 	}
