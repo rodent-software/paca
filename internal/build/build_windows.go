@@ -189,7 +189,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("build cancelled: %w", err)
 	}
-	if err := pacaRuntime.Commit(homeDir, runName, committedName, true); err != nil {
+	if err := pacaRuntime.CommitBuild(homeDir, runName, committedName, true); err != nil {
 		return err
 	}
 	defer os.RemoveAll(home.ImageDir(homeDir, committedName))
