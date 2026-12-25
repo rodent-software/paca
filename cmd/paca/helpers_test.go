@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -122,8 +123,12 @@ func TestParseShareStandalone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.HostPath != dir || first.MountPoint != "/workspace" || first.Tag != filepath.Base(dir) || first.ReadOnly {
-		t.Fatalf("first share = %+v", first)
+	wantMount := "/workspace"
+	if runtime.GOOS == "darwin" {
+		wantMount = "/Volumes/paca/" + filepath.Base(dir)
+	}
+	if first.HostPath != dir || first.MountPoint != wantMount || first.Tag != filepath.Base(dir) || first.ReadOnly {
+		t.Fatalf("first share = %+v, want mount %s", first, wantMount)
 	}
 	second, err := parseShare(dir+":tag:/mnt/custom:ro", 1)
 	if err != nil {
