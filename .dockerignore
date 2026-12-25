@@ -4,7 +4,6 @@ dist
 data
 .vole
 bench
-spike
 testdata
 docs
 docs-theme

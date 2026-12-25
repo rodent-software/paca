@@ -1,0 +1,44 @@
+# The Windows 11 amd64 guest the windows jobs in Paca and Vole verify workflows
+# run in. Kept byte-for-byte identical in both repositories so the runner on a
+# Windows host builds and caches one image for both. Built from the catalog ISO,
+# installed unattended by Paca, then given Go and MinGit so the Windows-specific
+# tests run on a real Windows guest instead of only being cross-compiled on Linux.
+
+name: windows-verify
+platform:
+  os: windows
+  arch: amd64
+from: scratch
+bootstrap:
+  windows:
+    iso: windows-11-enterprise-eval-amd64
+    diskSize: 64GiB
+build:
+  shell: powershell.exe -NoProfile -Command
+  network: nat
+  steps:
+    - run: |
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        $zip = 'C:\Windows\Temp\go.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://go.dev/dl/go1.27.4.windows-amd64.zip' -OutFile $zip
+        Expand-Archive -LiteralPath $zip -DestinationPath 'C:\' -Force
+        Remove-Item $zip -Force
+        & 'C:\Go\bin\go.exe' version
+    - run: |
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        $zip = 'C:\Windows\Temp\mingit.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip' -OutFile $zip
+        New-Item -ItemType Directory -Force 'C:\Git\mingit' | Out-Null
+        Expand-Archive -LiteralPath $zip -DestinationPath 'C:\Git\mingit' -Force
+        Remove-Item $zip -Force
+        $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        [Environment]::SetEnvironmentVariable('Path', 'C:\Go\bin;C:\Git\mingit\cmd;' + $machinePath, 'Machine')
+        & 'C:\Go\bin\go.exe' version
+        & 'C:\Git\mingit\cmd\git.exe' --version
+image:
+  env:
+    CGO_ENABLED: "0"
+    GOCACHE: "C:\\cache\\go-build"
+    GOMODCACHE: "C:\\cache\\go-mod"

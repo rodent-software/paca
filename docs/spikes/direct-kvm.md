@@ -2,8 +2,8 @@
 
 Status: **done in the spike and integrated as the `linux/amd64` and `linux/arm64`
 Paca backends**, 2026-12-15. `internal/hypervisor/kvm` boots the product Linux
-guest directly on `/dev/kvm`; the original harness remains in `spike/kvm` for
-experiments. Cloud Hypervisor and `virtiofsd` were removed and other Linux
+guest directly on `/dev/kvm`; the original spike harness was removed after
+integration. Cloud Hypervisor and `virtiofsd` were removed and other Linux
 architectures return an unsupported-architecture error. The arm64 KVM path is
 **experimental**: it is built and its generated DTB/guest assets were
 boot-tested under QEMU TCG, but it has not been validated on real arm64 KVM
@@ -18,16 +18,16 @@ virtio-9p server; it mounts the ext4 scratch disk over virtio-blk, runs the real
 guest-initiated virtio-vsock. It does so without Cloud Hypervisor, QEMU,
 Firecracker or a host kernel module.
 
-The spike itself remains deliberately small and x86_64-only; it also grew the
-minimal MP table used for x86 SMP. The production implementation adds multiple
-shares, the `hypervisor.Machine` / `GuestNetworkAcceptor` lifecycle, and an
-arm64 backend using a generated flattened device tree, GICv3, PSCI and a PL011
+The spike was deliberately small and x86_64-only; it also grew the minimal MP
+table used for x86 SMP. The production implementation adds multiple shares,
+the `hypervisor.Machine` / `GuestNetworkAcceptor` lifecycle, and an arm64
+backend using a generated flattened device tree, GICv3, PSCI and a PL011
 console. It still has no ACPI/PCI; Windows guests on Linux are not supported.
 
-## What the spike implements
+## What the spike implemented
 
-`spike/kvm` is an x86_64 VMM in Go with no cgo (`-cpus N` uses a minimal MP
-table for SMP):
+The removed `spike/kvm` harness was an x86_64 VMM in Go with no cgo (`-cpus N`
+used a minimal MP table for SMP):
 
 - `/dev/kvm` VM and vCPU creation, one guest RAM slot (memfd when virtio-fs is
   enabled so the fd can be shared with virtiofsd), in-kernel irqchip and PIT;
@@ -53,9 +53,9 @@ VMM accepts that guest-initiated connection, and the guest gets NAT through
 
 It does not implement ACPI tables, PCI, SMP, UEFI, vTPM, snapshots or arm64.
 
-## Run
+## Historical run instructions
 
-Build and run a complete rootfs + scratch disk + agent exec:
+The commands below refer to the removed harness and are kept for the record.
 
 ```sh
 go build -o .build/spike-kvm ./spike/kvm

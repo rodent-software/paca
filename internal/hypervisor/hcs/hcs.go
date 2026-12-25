@@ -142,7 +142,7 @@ func hcsCallError(op string, hr error, result string) error {
 }
 
 // hcsSystemProperties is the subset of HCS compute-system properties the
-// spike reads. State, Owner and RuntimeId are enough to find and connect to
+// Paca reads. State, Owner and RuntimeId are enough to find and connect to
 // the VM.
 type hcsSystemProperties struct {
 	ID         string `json:"Id"`

@@ -1,6 +1,9 @@
 # Everything that must pass before a push to a branch: formatting, vet, lint,
 # build, cross-builds, reachable vulnerabilities, the license allowlist, the
-# installer, links, the docs site, and the tests with a coverage floor.
+# installer, links, the docs site, and the tests with a coverage floor. The same
+# workflow also runs native tests on arm64 Linux, macOS arm64, and Windows amd64
+# so platform-specific code is exercised on every change request, not only on a
+# release tag.
 #
 # This is the single entry point for CI and for people: `vole workflow run verify`
 # executes these same steps in your working tree.
@@ -142,5 +145,73 @@ jobs:
             -coverprofile="${TMPDIR:-/tmp}/paca-coverage.out" ./...
         timeout: 30m
       - name: coverage
-        run: python3 scripts/check-coverage.py "${TMPDIR:-/tmp}/paca-coverage.out" 40
+        run: python3 scripts/check-coverage.py "${TMPDIR:-/tmp}/paca-coverage.out" 50
         timeout: 5m
+
+  # Native arm64 Linux tests. The amd64 job cross-builds the arm64 binary, but
+  # only an arm64 guest executes the arm64-tagged KVM and runtime tests. The
+  # runner on the Apple silicon host supplies this guest through VZ.
+  linux-arm64:
+    name: Linux arm64 tests
+    guest: linux-arm64
+    image-file: verify-arm64
+    network: bridge
+    timeout: 45m
+    steps:
+      - name: vet
+        run: go vet ./...
+        timeout: 10m
+      - name: test
+        run: go test -count=1 ./...
+        timeout: 35m
+
+  # Native Darwin tests on an Apple silicon host. The host is cgo, so it cannot
+  # be cross-compiled and its tests cannot run on Linux; CLT comes from
+  # macos-base and Go is installed into the disposable guest per run.
+  macos:
+    name: macOS arm64 tests
+    guest: macos-arm64
+    image-file: macos-base
+    network: bridge
+    timeout: 45m
+    env:
+      PATH: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      GOCACHE: /cache/go-build
+      GOMODCACHE: /cache/go-mod
+    steps:
+      - name: Go toolchain
+        run: |
+          set -eu
+          curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.4.darwin-arm64.tar.gz
+          sudo rm -rf /usr/local/go
+          sudo tar -C /usr/local -xzf /tmp/go.tar.gz
+          rm -f /tmp/go.tar.gz
+          sudo ln -sf /usr/local/go/bin/go /usr/local/bin/go
+          sudo ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+          go version
+        timeout: 10m
+      - name: vet
+        run: CGO_ENABLED=1 go vet ./...
+        timeout: 10m
+      - name: test
+        run: CGO_ENABLED=1 go test -count=1 ./...
+        timeout: 30m
+
+  # Native Windows tests on the Hyper-V/HCS runner. A Windows guest exercises the
+  # HCS boot, copy and share paths as well as the Windows-only tests that the
+  # Linux job can only compile and vet.
+  windows:
+    name: Windows amd64 tests
+    guest: windows-amd64
+    image-file: windows-verify
+    network: bridge
+    timeout: 60m
+    steps:
+      - name: toolchain
+        run: go version
+      - name: vet
+        run: go vet ./...
+        timeout: 15m
+      - name: test
+        run: go test -count=1 ./...
+        timeout: 45m

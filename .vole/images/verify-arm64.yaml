@@ -1,0 +1,42 @@
+# The image the linux-arm64 job in .vole/workflows/verify.yaml runs in.
+#
+# Tracks verify.yaml for the arm64 guest: Ubuntu 24.04 from the catalog, the Go
+# toolchain, and the packages the test step calls. Vole stores no images, so an
+# arm64 runner builds this definition locally and reuses it by definition digest.
+
+name: verify-arm64
+platform:
+  os: linux
+  arch: arm64
+from: scratch
+bootstrap:
+  linux:
+    rootfs: ubuntu-24.04.5-arm64
+build:
+  shell: /bin/sh -c
+  network: nat
+  steps:
+    - run: |
+        set -eu
+        export DEBIAN_FRONTEND=noninteractive
+        rm -f /etc/resolv.conf
+        printf 'nameserver 192.168.127.1\n' > /etc/resolv.conf
+        apt-get update
+        apt-get install -y --no-install-recommends build-essential git ca-certificates curl xz-utils python3
+        rm -rf /var/lib/apt/lists/*
+        cd /tmp
+        curl -fsSLO https://go.dev/dl/go1.27.4.linux-arm64.tar.gz
+        expected=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' |
+          python3 -c 'import json,sys; print(next(f["sha256"] for r in json.load(sys.stdin) if r["version"] == "go1.27.4" for f in r["files"] if f["filename"] == "go1.27.4.linux-arm64.tar.gz"))')
+        echo "$expected  go1.27.4.linux-arm64.tar.gz" | sha256sum -c -
+        rm -rf /usr/local/go
+        tar --no-same-owner -C /usr/local -xzf go1.27.4.linux-arm64.tar.gz
+        rm -f go1.27.4.linux-arm64.tar.gz
+        ln -sf /usr/local/go/bin/go /usr/local/bin/go
+        ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+        go version
+image:
+  env:
+    CGO_ENABLED: "0"
+    GOMODCACHE: "/cache/go-mod"
+    GOCACHE: "/cache/go-build"
