@@ -1,11 +1,15 @@
 ---
 title: "build: flatten Pacafile bootstrap and add disk resources"
-state: open
+state: merged
 author: keenan
 base: main
 head: aa896b34d28494ed919f7a7082671bc7ba47d625
 head_ref: quality/bootstrap-ux
 created: 2026-12-26T17:07:48Z
+merged_base: 7e019e62ea984daf039cd5a5d16926596ba69eff
+merged_head: aa896b34d28494ed919f7a7082671bc7ba47d625
+merged_by: keenan
+merged_at: 2026-12-26T17:09:01Z
 ---
 Pacafile v1alpha3 simplifies image definitions and adds Linux disk sizing:
 
