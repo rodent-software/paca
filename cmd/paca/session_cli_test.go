@@ -83,6 +83,12 @@ func TestSessionListGcIPStopAndRemoveCommands(t *testing.T) {
 		if code != 0 || !strings.Contains(out, "removed job") {
 			t.Fatalf("gc = %d %q", code, out)
 		}
+	} else {
+		// Windows GC also reconciles HNS endpoints, which the CI guest lacks;
+		// remove the fixture directory directly before testing the missing-run error.
+		if err := os.RemoveAll(pacahome.RunDir(homeDir, "job")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	writeRunState(t, homeDir, "stopme", "", "")
 	code, out, _ = runCLI(t, "", "stop", "stopme", "--home", homeDir)
