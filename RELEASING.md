@@ -274,8 +274,8 @@ Dnf verifies `repomd.xml.asc` and, with `gpgcheck=1`, each RPM. Pacman verifies
 
 ## Homebrew
 
-The tap at [`rodent-software/homebrew-vole`](https://github.com/rodent-software/homebrew-vole)
-is installed with `brew tap rodent-software/vole`. It contains `Formula/paca.rb`, which installs
+The tap at [`rodent-software/homebrew-tap`](https://github.com/rodent-software/homebrew-tap)
+is installed with `brew tap rodent-software/tap`. It contains `Formula/paca.rb`, which installs
 the Darwin release binary for Apple silicon or Intel from
 `https://rodent.software/paca` and verifies it against a pinned SHA-256 checksum.
 
