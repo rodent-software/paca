@@ -176,6 +176,9 @@ func resolveBootstrapSource(ctx context.Context, homeDir string, source pacafile
 	case http.StatusRequestedRangeNotSatisfiable:
 		// The partial file may already be complete. Verify it; otherwise restart.
 		if err := verifyFileDigest(partial, expected); err == nil {
+			// Close the open partial before renaming: Windows refuses to move a
+			// file that still has a handle open.
+			_ = file.Close()
 			target, err := cacheTargetPath(dir, response.Request.URL)
 			if err != nil {
 				return "", err
