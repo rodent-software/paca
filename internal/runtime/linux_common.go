@@ -391,7 +391,7 @@ func prepareLinuxScratchDisk(homeDir, destination string, size uint64) error {
 	if size == defaultLinuxScratchDiskSize {
 		return cloneScratch(homeDir, destination)
 	}
-	if size > uint64(^uint64(0)>>1) {
+	if size > 1<<63-1 {
 		return fmt.Errorf("scratch disk size %d is too large", size)
 	}
 	file, err := os.OpenFile(destination, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
