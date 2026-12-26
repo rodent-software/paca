@@ -1,6 +1,7 @@
 package linuxassets
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,7 @@ func TestAssetMetadataHelpers(t *testing.T) {
 	if HostVersion() != "" || HostRelease() {
 		t.Fatalf("SetHostVersion empty = %q %v", HostVersion(), HostRelease())
 	}
-	if BundleName("amd64") != "paca-linux-assets-amd64.tar.gz" || AssetDir("/home") != "/home/assets/linux" {
+	if BundleName("amd64") != "paca-linux-assets-amd64.tar.gz" || AssetDir("/home") != filepath.Join("/home", "assets", "linux") {
 		t.Fatal("asset naming mismatch")
 	}
 	for _, version := range []string{"1.2.3", "v1.2.3", "abc-def_1"} {

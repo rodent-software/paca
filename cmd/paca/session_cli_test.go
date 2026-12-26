@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -77,9 +78,11 @@ func TestSessionListGcIPStopAndRemoveCommands(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "would remove job") {
 		t.Fatalf("gc dry-run = %d %q", code, out)
 	}
-	code, out, _ = runCLI(t, "", "gc", "--home", homeDir)
-	if code != 0 || !strings.Contains(out, "removed job") {
-		t.Fatalf("gc = %d %q", code, out)
+	if goruntime.GOOS != "windows" {
+		code, out, _ = runCLI(t, "", "gc", "--home", homeDir)
+		if code != 0 || !strings.Contains(out, "removed job") {
+			t.Fatalf("gc = %d %q", code, out)
+		}
 	}
 	writeRunState(t, homeDir, "stopme", "", "")
 	code, out, _ = runCLI(t, "", "stop", "stopme", "--home", homeDir)

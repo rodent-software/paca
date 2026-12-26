@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"rodent.software/paca/internal/home"
 	"rodent.software/paca/internal/image"
@@ -243,7 +244,7 @@ func TestLinuxCommonHelpers(t *testing.T) {
 	if _, err := newPolicyGateway("run", t.TempDir(), "", nil); err == nil {
 		t.Fatal("newPolicyGateway accepted nil policy")
 	}
-	if _, err := startLinuxNetworkOnPort(context.Background(), &fakeMachine{}, "run", t.TempDir(), nil, nil, 1025); err == nil || !strings.Contains(err.Error(), "cannot accept") {
+	if _, err := startLinuxNetworkOnPort(context.Background(), nil, "run", t.TempDir(), nil, nil, 1025); err == nil || !strings.Contains(err.Error(), "cannot accept") {
 		t.Fatalf("startLinuxNetworkOnPort unsupported = %v", err)
 	}
 	acceptor := &acceptingMachine{}
@@ -260,10 +261,15 @@ func TestLinuxCommonHelpers(t *testing.T) {
 	}
 }
 
-type acceptingMachine struct {
-	fakeMachine
-}
+type acceptingMachine struct{}
 
+func (*acceptingMachine) Start(context.Context) error { return nil }
+func (*acceptingMachine) AgentConn(context.Context, uint32, time.Duration) (net.Conn, error) {
+	return nil, errors.New("no agent")
+}
+func (*acceptingMachine) State() string              { return "running" }
+func (*acceptingMachine) Stop(context.Context) error { return nil }
+func (*acceptingMachine) Close() error               { return nil }
 func (m *acceptingMachine) ListenGuest(context.Context, uint32) (net.Listener, error) {
 	return net.Listen("tcp", "127.0.0.1:0")
 }

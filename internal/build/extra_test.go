@@ -149,7 +149,11 @@ func TestScratchLinuxBaseErrorAndImportPaths(t *testing.T) {
 		t.Fatalf("bad catalog = %v", err)
 	}
 	archive, digest := testRootfsArchive(t)
-	plan.File.Bootstrap = &pacafile.Bootstrap{URL: "file://" + archive, SHA256: digest}
+	urlPath := filepath.ToSlash(archive)
+	if !strings.HasPrefix(urlPath, "/") {
+		urlPath = "/" + urlPath
+	}
+	plan.File.Bootstrap = &pacafile.Bootstrap{URL: "file://" + urlPath, SHA256: digest}
 	plan.ScratchDigest = artifact.Digest("sha256:" + strings.Repeat("b", 64))
 	base, err := scratchLinuxBase(context.Background(), plan, dir, "test", nil)
 	if err != nil {
