@@ -171,6 +171,10 @@ func writeResolvConf(dns string) error {
 	if err := os.MkdirAll("/etc", 0o755); err != nil {
 		return err
 	}
+	return os.WriteFile("/etc/resolv.conf", []byte(resolvConfContent(dns)), 0o644)
+}
+
+func resolvConfContent(dns string) string {
 	var content strings.Builder
 	for _, server := range strings.Split(dns, ",") {
 		server = strings.TrimSpace(server)
@@ -178,7 +182,7 @@ func writeResolvConf(dns string) error {
 			content.WriteString("nameserver " + server + "\n")
 		}
 	}
-	return os.WriteFile("/etc/resolv.conf", []byte(content.String()), 0o644)
+	return content.String()
 }
 
 func mountPseudoFilesystems() {
@@ -521,8 +525,12 @@ func cmdline() string {
 }
 
 func cmdlineString(key, fallback string) string {
+	return cmdlineStringFrom(cmdline(), key, fallback)
+}
+
+func cmdlineStringFrom(data, key, fallback string) string {
 	prefix := key + "="
-	for _, field := range strings.Fields(cmdline()) {
+	for _, field := range strings.Fields(data) {
 		if strings.HasPrefix(field, prefix) {
 			return strings.TrimPrefix(field, prefix)
 		}
@@ -531,7 +539,11 @@ func cmdlineString(key, fallback string) string {
 }
 
 func cmdlineInt(key string, fallback int) int {
-	value := cmdlineString(key, "")
+	return cmdlineIntFrom(cmdline(), key, fallback)
+}
+
+func cmdlineIntFrom(data, key string, fallback int) int {
+	value := cmdlineStringFrom(data, key, "")
 	if value == "" {
 		return fallback
 	}

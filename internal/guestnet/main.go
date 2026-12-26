@@ -201,7 +201,7 @@ type vsockAddr struct{}
 func (vsockAddr) Network() string { return "vsock" }
 func (vsockAddr) String() string  { return "vsock://2" }
 
-func tapToVsock(tap *water.Interface, conn net.Conn, mtu int) error {
+func tapToVsock(tap io.Reader, conn net.Conn, mtu int) error {
 	frame := make([]byte, mtu+14)
 	header := make([]byte, 2)
 	for {
@@ -222,7 +222,7 @@ func tapToVsock(tap *water.Interface, conn net.Conn, mtu int) error {
 	}
 }
 
-func vsockToTap(conn net.Conn, tap *water.Interface, mtu int) error {
+func vsockToTap(conn net.Conn, tap io.Writer, mtu int) error {
 	header := make([]byte, 2)
 	frame := make([]byte, mtu+14)
 	for {
