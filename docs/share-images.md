@@ -26,7 +26,7 @@ build:
     - run: echo hello > /hello.txt
 ```
 
-A PacaFile cannot name another local image as its `from`; define all media and
+A PacaFile cannot name another local image as its base; define all media and
 steps in the file so anyone can recreate the image from the definition. The
 `bootstrap` source can be a catalog name or an explicit `{url, sha256}` mapping
 for a private mirror or version. No command fetches an image from another

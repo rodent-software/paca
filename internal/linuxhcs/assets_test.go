@@ -214,3 +214,17 @@ func newTestHTTPClient(t *testing.T, responses map[string][]byte) *http.Client {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Request: request, ContentLength: int64(len(body))}, nil
 	})}
 }
+
+func TestMkfsPackagesChooseLoaderForArch(t *testing.T) {
+	for arch, want := range map[string]string{"amd64": "lib/ld-musl-x86_64.so.1", "arm64": "lib/ld-musl-aarch64.so.1"} {
+		found := false
+		for _, pkg := range mkfsPackagesForArch(arch) {
+			if pkg.name == "musl" && len(pkg.paths) == 1 && pkg.paths[0] == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s mkfs packages do not include %s", arch, want)
+		}
+	}
+}

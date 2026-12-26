@@ -25,12 +25,12 @@ catalog name, write the full mapping:
 
 ```yaml
 name: windows-custom
-platform: {os: windows, arch: amd64}
+platform: windows/amd64
 bootstrap:
-  windows:
-    iso: windows-11-enterprise-eval-amd64
-    diskSize: 64GiB
-    imageIndex: 1
+  catalog: windows-11-enterprise-eval-amd64
+  imageIndex: 1
+resources:
+  disk: 64GiB
 build:
   shell: "powershell.exe -NoProfile -Command"
   steps:
@@ -48,9 +48,9 @@ paca.exe build -f Pacafile
 downloading from the catalog (the catalog's SHA-256 is still verified). For a
 different edition/version, use an explicit `{url: ..., sha256: ...}` mapping.
 
-`bootstrap.windows.imageIndex` defaults to 1 and selects the image in the ISO;
-`productKey` is optional for unattended Setup. `bootstrap.windows.diskSize`
-defaults to 64GiB. The first build downloads the ISO (multi-gigabyte), installs
+`bootstrap.imageIndex` defaults to 1 and selects the image in the ISO;
+`bootstrap.productKey` is optional for unattended Setup. `resources.disk`
+defaults to 64GiB for Windows. The first build downloads the ISO (multi-gigabyte), installs
 Windows, reboots as needed, and takes substantially longer than a build with package-only steps.
 Sources are cached under `<home>/cache/bootstrap/`. Paca also caches the installed
 and agent-prepared base as a hidden image
@@ -72,7 +72,7 @@ Windows image requires flattening it on the host source.
 
 Paca has no remote image store and no `image import`; the PacaFile above
 installs Windows, the guest agent, and its service from the ISO. Every PacaFile
-is self-contained, so another recipe does not use this image as `from:`; repeat
+is self-contained, so another recipe does not use this image as a base; repeat
 the bootstrap and add its own `build.steps` instead.
 
 ## Host-enforced egress policy

@@ -7,38 +7,37 @@ Paca builds the image directly into `<PACA_HOME>/vms/<name>` on the host.
 `name` is the default local output name. `-t <name>` overrides it for one
 build. Every PacaFile starts from `bootstrap` media; a local image cannot be
 used as a base, so the file alone is enough to recreate the image on any
-capable host. `from` is optional and only accepts `scratch` for compatibility
-with older files. `Pacafile.lock` records the bootstrap digest, output identity,
+capable host. `Pacafile.lock` records the bootstrap digest, output identity,
 and builder inputs.
 
 ## Full shape
 
 ```yaml
-version: v1alpha2        # optional; this is the only accepted value
+version: v1alpha3        # optional; this is the only accepted value
 
 name: ci-macos           # required; also the default local image name
 
 bootstrap: ubuntu-24.04.5-amd64  # required: catalog source name (short form)
-# Or spell out one platform and custom media:
+# Or name the source explicitly:
 # bootstrap:
-#   linux:               # linux | macos | windows
-#     rootfs: ubuntu-24.04.5-amd64  # catalog name, or {url, sha256}
-#   macos:
-#     restoreImage: macos-27.3.1-arm64
-#     diskSize: 64GiB    # optional, default from catalog or 64GiB
-#   windows:
-#     iso: windows-11-enterprise-eval-amd64
-#     diskSize: 64GiB
+#   catalog: windows-11-enterprise-eval-amd64  # catalog name, or use url + sha256
+#   imageIndex: 1                              # Windows only, default 1
+#   productKey: ...                            # Windows only, optional
+# bootstrap:
+#   url: https://mirror.example.com/rootfs.tar.gz
+#   sha256: sha256:...                         # required with url
 
-# from: scratch is also accepted for older recipes; omit it. Local images are not allowed as bases.
-
-platform:                # optional; inferred from a catalog bootstrap, else host
-  os: linux              # linux | macos | windows (darwin, mac and osx are aliases)
-  arch: amd64            # amd64 | arm64 (x86_64, x86-64, x64, aarch64 and arm64v8 are aliases)
+platform: linux/amd64    # optional; inferred from a catalog bootstrap, else host
+# Or use the mapping form:
+# platform:
+#   os: linux            # linux | macos | windows (darwin, mac and osx are aliases)
+#   arch: amd64          # amd64 | arm64 (x86_64, x86-64, x64, aarch64 and arm64v8 are aliases)
 
 resources:               # optional
   cpu: 4
   memory: 8GiB           # 8G, 8192M and 8192 are also accepted
+  disk: 64GiB            # writable disk capacity; defaults from the catalog or
+                         # platform (Linux 8GiB, macOS/Windows 64GiB)
 
 context: .               # optional; relative to the Pacafile; shorthand for {dir: ...}
 
@@ -85,20 +84,31 @@ takes `workdir`, `user`, `shell`, `timeout`, `env`, `secrets` and `caches`;
 ## Rules
 
 - `bootstrap` is required. Use a catalog source name (for example
-  `bootstrap: ubuntu-24.04.5-amd64`) or an explicit mapping with exactly one of
-  `linux`, `macos` or `windows`. Catalog names carry the platform, media URL,
-  pinned SHA-256, and platform defaults.
-- `from` is optional and only accepts `scratch`, kept for older recipes. Using
-  `from` for a local image name, `paca://`, `file://`, an OCI reference, or any
-  other reference is rejected: every PacaFile is a complete image definition.
+  `bootstrap: ubuntu-24.04.5-amd64`) or a flat mapping with either `catalog` or
+  `url` + `sha256`. Catalog entries carry the platform, media URL, pinned
+  SHA-256, and platform defaults. `catalog` and `url`/`sha256` are mutually
+  exclusive.
+- `bootstrap.imageIndex` and `bootstrap.productKey` are Windows-only.
+  `imageIndex` defaults to 1 when omitted.
+- `from` was removed in v1alpha3. Every PacaFile is a complete image definition
+  built from its bootstrap media; a file with `from` is rejected with a
+  migration error. The v1alpha2 nested `bootstrap.linux`/`macos`/`windows`
+  shape and `bootstrap.diskSize` are also rejected with migration errors.
 - `name` uses letters, digits, `.`, `_` and `-`, and contains no scheme, slash,
   tag, digest, or whitespace.
 - `platform` is optional. With a catalog bootstrap it is inferred from that
   source; otherwise it defaults to the host OS and architecture. Guest boot mode
   is derived from the OS, so there is no `boot` field. Set `platform` to fail
-  early on the wrong host. `darwin`, `mac`, `osx`, `win`, `x86_64`, `x86-64`,
-  `x64`, `aarch64` and `arm64v8` are accepted and canonicalized. The JSON Schema
-  printed by `paca build --schema` includes these aliases.
+  early on the wrong host or to select the guest for custom media. `linux/amd64`
+  and `linux/arm64` are accepted as shorthand for the `os`/`arch` mapping.
+  `darwin`, `mac`, `osx`, `win`, `x86_64`, `x86-64`, `x64`, `aarch64` and
+  `arm64v8` are accepted and canonicalized. The JSON Schema printed by
+  `paca build --schema` includes these aliases.
+- `resources.disk` sets the writable disk capacity for every platform. macOS
+  and Windows use it for their persistent root disk; Linux uses it for the
+  per-run writable scratch/overlay disk (the rootfs image stays immutable).
+  Omitted values use the catalog default for macOS/Windows and 8GiB for Linux.
+  Windows requires a whole number of GiB and at least 1GiB.
 - `build` and `build.steps` are optional. A pure bootstrap image can be just
   `name` and `bootstrap`; steps are for small customizations rather than
   installing an OS from a prebuilt base.
@@ -157,7 +167,7 @@ build:
 schema, bootstrap declarations, context, every `copy` source, and declared
 secrets. `paca build -f Pacafile --print-plan` shows the backend, bootstrap
 source, scratch digest, context, numbered steps, caches, secrets, warnings,
-effective network/CPU/memory, and the output local image name. Combining
+effective network/CPU/memory/disk, and the output local image name. Combining
 `--check` and `--print-plan` runs full validation and then prints the plan.
 `paca init` writes a commented starter file from the catalog source matching the
 host; pass `--scratch <catalog-name>` to choose a different source and
@@ -175,27 +185,16 @@ bootstrap: alpine-3.22.8-amd64
 ```
 
 The catalog entry supplies the platform (`linux/amd64`), the media URL, its
-pinned SHA-256, and any default disk sizing. The equivalent explicit forms for
-custom media or private mirrors are:
-
-```yaml
-name: macos-base
-bootstrap:
-  macos:
-    restoreImage: macos-27.3.1-arm64
-    diskSize: 64GiB
-build:
-  steps:
-    - run: sw_vers
-```
+pinned SHA-256, and any default disk sizing. Use the mapping form to override
+those defaults or add Windows installation choices:
 
 ```yaml
 name: windows-base
 bootstrap:
-  windows:
-    iso: windows-11-enterprise-eval-amd64
-    diskSize: 64GiB
-    imageIndex: 1                # optional, default 1
+  catalog: windows-11-enterprise-eval-amd64
+  imageIndex: 1                # optional, default 1
+resources:
+  disk: 64GiB                  # optional; catalog default is 64GiB
 build:
   shell: "powershell.exe -NoProfile -Command"
   steps:
@@ -203,27 +202,39 @@ build:
 ```
 
 ```yaml
-name: alpine-base
-bootstrap:
-  linux:
-    rootfs: alpine-3.22.8-amd64
+name: macos-base
+bootstrap: macos-27.3.1-arm64
+resources:
+  disk: 96GiB
+build:
+  steps:
+    - run: sw_vers
 ```
 
-`restoreImage`, `iso` and `rootfs` normally name a **built-in catalog source**
-such as `macos-27.3.1-arm64`, `windows-11-enterprise-eval-amd64`,
-`alpine-3.22.8-amd64`, `debian-bookworm-amd64`, or `ubuntu-24.04.5-amd64`. Run
-`paca image bootstrap --list` to see the available names, or
+```yaml
+name: linux-build
+bootstrap: ubuntu-24.04.5-amd64
+resources:
+  cpu: 4
+  memory: 8GiB
+  disk: 32GiB                  # per-run scratch disk for Linux
+build:
+  steps:
+    - run: df -h /
+```
+
+Run `paca image bootstrap --list` to see the available catalog names, or
 `paca image bootstrap macos-27.3.1-arm64` to build one directly. For a private
-mirror or a version not in the catalog, write an explicit mapping instead:
+mirror or a version not in the catalog, provide `url` and `sha256` instead of
+`catalog`, and set `platform` so Paca knows which guest to build. Both
+`platform: linux/amd64` shorthand and the `{os, arch}` mapping are accepted:
 
 ```yaml
 name: private-linux
-platform: {os: linux, arch: amd64}
+platform: linux/amd64
 bootstrap:
-  linux:
-    rootfs:
-      url: https://mirror.example.com/rootfs.tar.gz
-      sha256: sha256:...
+  url: https://mirror.example.com/rootfs.tar.gz
+  sha256: sha256:...
 ```
 
 Explicit source URLs accept `https://`, `http://` and `file://` and require a
@@ -238,20 +249,24 @@ declarations.
 Platform bootstraps:
 
 - **linux** installs the guest agent and imports the rootfs tar archive (plain,
-  gzip or xz). Steps run with a disk-backed overlay so package managers can
-  change ownership, and the committed rootfs is written as the output local
-  image. Internal `cache: true` step snapshots are currently disabled for Linux
-  builds and logged.
+  gzip or xz). Steps run with a disk-backed overlay whose size comes from
+  `resources.disk` (default 8GiB), so package managers can change ownership;
+  the committed rootfs is written as the output local image. `paca run
+  --rootfs disk` uses the same disk size; `--rootfs memory` uses tmpfs instead.
+  Internal `cache: true` step snapshots are currently disabled for Linux builds
+  and logged.
 - **macos** installs the restore image with Virtualization.framework on an Apple
   silicon Mac, provisions an `admin` account with Remote Login enabled on first
   boot, installs the agent, and continues with the normal macOS build steps.
-  Unattended provisioning requires macOS 27 or newer on the host. See
+  `resources.disk` sizes the persistent root disk (default 64GiB). Unattended
+  provisioning requires macOS 27 or newer on the host. See
   [Build a macOS image](macos-image.md).
 - **windows** installs the selected Windows image from the ISO with an
   unattended answer file and the embedded guest agent on a Windows Hyper-V/HCS
-  host, then continues with the normal Windows build steps. The ISO must be a
-  Windows installation image the host can install. See
-  [Build a Windows image](windows.md).
+  host, then continues with the normal Windows build steps. `resources.disk`
+  sizes the VHDX (default 64GiB); `bootstrap.imageIndex` selects the image in
+  the ISO. The ISO must be a Windows installation image the host can install.
+  See [Build a Windows image](windows.md).
 
 ## Commands
 
@@ -274,7 +289,7 @@ paca build --schema                         # print the JSON Schema
 host filesystem. `--print-plan` validates host files and prints the host
 backend, bootstrap source, scratch digest, context, numbered steps with
 actions/cache/secret/cache mounts, declared mounts, warnings, target, and the
-effective `shell`, `workdir`, `user`, `network`, `cpu` and `memory`. Combine
+effective `shell`, `workdir`, `user`, `network`, `cpu`, `memory` and `disk`. Combine
 `--check --print-plan` for full validation plus the plan.
 
 A Linux build imports the bootstrap rootfs archive, runs a writable disk-backed

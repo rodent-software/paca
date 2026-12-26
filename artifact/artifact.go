@@ -81,6 +81,7 @@ type Config struct {
 	CPUCountMin   int      `json:"cpuCountMin,omitempty"`
 	MemorySize    uint64   `json:"memorySize"`
 	MemorySizeMin uint64   `json:"memorySizeMin,omitempty"`
+	DiskSize      uint64   `json:"diskSize,omitempty"`
 	MACAddress    string   `json:"macAddress"`
 	Display       *Display `json:"display,omitempty"`
 	DiskFormat    string   `json:"diskFormat,omitempty"`

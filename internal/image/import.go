@@ -31,6 +31,7 @@ type ImportOptions struct {
 	NVRAM         string
 	CPUCount      int
 	MemoryMiB     int
+	DiskSize      uint64
 	ECID          string
 	HardwareModel string
 	VTPM          bool
@@ -122,6 +123,7 @@ func Import(homeDir string, options ImportOptions) (Image, error) {
 		Boot:          options.Boot,
 		CPUCount:      options.CPUCount,
 		MemorySize:    uint64(options.MemoryMiB) << 20,
+		DiskSize:      options.DiskSize,
 		MACAddress:    "02:00:00:00:00:01",
 		DiskFormat:    options.DiskFormat,
 		VTPM:          options.VTPM,

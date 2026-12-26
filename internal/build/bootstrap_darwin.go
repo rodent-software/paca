@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"rodent.software/paca/internal/agentbin"
@@ -21,16 +22,19 @@ const defaultMacOSScratchDiskSize = uint64(64) << 30
 // macOSScratchDiskSize returns the requested disk size for a macOS scratch
 // bootstrap, defaulting to 64 GiB.
 func macOSScratchDiskSize(plan pacafile.Plan) (uint64, error) {
-	if plan.File.Bootstrap == nil || plan.File.Bootstrap.MacOS == nil {
-		return 0, fmt.Errorf("Pacafile has no bootstrap.macos")
+	if plan.File.Bootstrap == nil {
+		return 0, fmt.Errorf("Pacafile has no bootstrap")
 	}
-	value := plan.File.Bootstrap.MacOS.DiskSize
+	if plan.DiskSizeBytes > 0 {
+		return plan.DiskSizeBytes, nil
+	}
+	value := strings.TrimSpace(string(plan.File.Resources.Disk))
 	if value == "" {
 		return defaultMacOSScratchDiskSize, nil
 	}
 	size, err := pacafile.ParseSizeBytes(value)
 	if err != nil {
-		return 0, fmt.Errorf("bootstrap.macos.diskSize: %w", err)
+		return 0, fmt.Errorf("resources.disk: %w", err)
 	}
 	return size, nil
 }
@@ -53,8 +57,8 @@ func macOSScratchResources(plan pacafile.Plan) (int, uint64, error) {
 }
 
 func scratchMacOSBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix string, log io.Writer) (scratchBase, error) {
-	if plan.File.Bootstrap == nil || plan.File.Bootstrap.MacOS == nil {
-		return scratchBase{}, fmt.Errorf("Pacafile has no bootstrap.macos")
+	if plan.File.Bootstrap == nil {
+		return scratchBase{}, fmt.Errorf("Pacafile has no bootstrap")
 	}
 	if log == nil {
 		log = io.Discard
@@ -97,7 +101,7 @@ func scratchMacOSBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix s
 		}, nil
 	}
 	if !validCachedMacOSInstall(baseDir) {
-		source, err := resolveBootstrapSource(ctx, homeDir, plan.File.Bootstrap.MacOS.RestoreImage, "macOS restore image", log)
+		source, err := resolveBootstrapSource(ctx, homeDir, plan.File.Bootstrap.Source(), "macOS restore image", log)
 		if err != nil {
 			return scratchBase{}, err
 		}

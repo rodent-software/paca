@@ -10,15 +10,13 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("name: short\nbootstrap: alpine-3.22.8-amd64\n"))
 	f.Add([]byte(`
 name: windows
-from: scratch
-platform: {os: windows, arch: amd64}
+platform: windows/amd64
 bootstrap:
-  windows:
-    iso:
-      url: https://example.test/windows.iso
-      sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-    diskSize: 64GiB
-    imageIndex: 1
+  url: https://example.test/windows.iso
+  sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  imageIndex: 1
+resources:
+  disk: 64GiB
 build:
   steps:
     - run: ver

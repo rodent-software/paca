@@ -20,18 +20,18 @@ import (
 )
 
 func TestParseWindowsBootstrapDiskSize(t *testing.T) {
-	size, err := parseWindowsBootstrapDiskSize("")
+	size, err := parseWindowsDiskSize("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if size != 64<<30 {
 		t.Fatalf("default disk size = %d, want 64GiB", size)
 	}
-	if size, err := parseWindowsBootstrapDiskSize("128GiB"); err != nil || size != 128<<30 {
+	if size, err := parseWindowsDiskSize("128GiB"); err != nil || size != 128<<30 {
 		t.Fatalf("128GiB = %d, %v", size, err)
 	}
 	for _, value := range []string{"0", "512MiB", "64.5GiB", "bogus"} {
-		if _, err := parseWindowsBootstrapDiskSize(value); err == nil {
+		if _, err := parseWindowsDiskSize(value); err == nil {
 			t.Fatalf("invalid disk size %q accepted", value)
 		}
 	}
@@ -242,7 +242,7 @@ func TestPromoteWindowsScratchImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	imageDir := filepath.Join(root, "vms", ".paca-scratch-test")
-	if err := promoteWindowsScratchImage(imageDir, sourceDisk, "amd64", 4, 6144); err != nil {
+	if err := promoteWindowsScratchImage(imageDir, sourceDisk, "amd64", 4, 6144, 64<<30); err != nil {
 		t.Fatal(err)
 	}
 	img, err := image.Load(imageDir)
@@ -251,7 +251,7 @@ func TestPromoteWindowsScratchImage(t *testing.T) {
 	}
 	if img.Config.OS != "windows" || img.Config.Arch != "amd64" || img.Config.Boot != "disk" ||
 		img.Config.DiskFormat != "vhdx" || img.Config.VTPM || img.Config.CPUCount != 4 ||
-		img.Config.MemorySize != 6144<<20 {
+		img.Config.MemorySize != 6144<<20 || img.Config.DiskSize != 64<<30 {
 		t.Fatalf("unexpected scratch config: %+v", img.Config)
 	}
 	if img.Agent == nil || img.Agent.GuestOS != "windows" || img.Agent.AgentPath != windowsAgentGuestPath ||

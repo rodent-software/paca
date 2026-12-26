@@ -42,28 +42,35 @@ type windowsAutounattendOptions struct {
 	ProductKey string
 }
 
-// parseWindowsBootstrapDiskSize parses bootstrap.windows.diskSize for the
-// dynamic VHDX create path. go-winio's VHDX creator takes a whole number of
-// GiB, so fractional sizes are rejected here with an actionable error instead
-// of being silently rounded.
-func parseWindowsBootstrapDiskSize(value string) (uint64, error) {
+// parseWindowsDiskSize parses resources.disk for the dynamic VHDX create
+// path. go-winio's VHDX creator takes a whole number of GiB, so fractional
+// sizes are rejected here with an actionable error instead of being silently
+// rounded.
+func parseWindowsDiskSize(value string) (uint64, error) {
 	if strings.TrimSpace(value) == "" {
 		value = windowsDefaultDiskSize
 	}
 	size, err := pacafile.ParseSizeBytes(value)
 	if err != nil {
-		return 0, fmt.Errorf("bootstrap.windows.diskSize: %w", err)
+		return 0, fmt.Errorf("resources.disk: %w", err)
 	}
 	if size < 1<<30 {
-		return 0, fmt.Errorf("bootstrap.windows.diskSize must be at least 1GiB, got %s", value)
+		return 0, fmt.Errorf("resources.disk must be at least 1GiB, got %s", value)
 	}
 	if size%(1<<30) != 0 {
-		return 0, fmt.Errorf("bootstrap.windows.diskSize must be a whole number of GiB, got %s", value)
+		return 0, fmt.Errorf("resources.disk must be a whole number of GiB, got %s", value)
 	}
 	if size/(1<<30) > 1<<31-1 {
-		return 0, fmt.Errorf("bootstrap.windows.diskSize is too large: %s", value)
+		return 0, fmt.Errorf("resources.disk is too large: %s", value)
 	}
 	return size, nil
+}
+
+func windowsScratchDiskSize(plan pacafile.Plan) (uint64, error) {
+	if plan.DiskSizeBytes > 0 {
+		return plan.DiskSizeBytes, nil
+	}
+	return parseWindowsDiskSize(string(plan.File.Resources.Disk))
 }
 
 // generateWindowsPassword returns a random per-build password that satisfies

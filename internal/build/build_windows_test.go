@@ -17,7 +17,6 @@ func windowsPlan(steps []pacafile.Step) pacafile.Plan {
 		Platform: pacafile.Platform{OS: "windows", Arch: runtime.GOARCH, Boot: "disk"},
 		File: pacafile.File{
 			Name:  "test",
-			From:  "scratch",
 			Build: pacafile.Build{Steps: steps},
 		},
 		Target:  "paca://local/test:latest",

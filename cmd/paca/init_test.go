@@ -46,11 +46,8 @@ func TestScratchInitTemplateParses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !file.IsScratch() || file.Name != "demo" || file.Bootstrap == nil || file.Bootstrap.MacOS == nil {
+	if file.Name != "demo" || file.Bootstrap == nil || file.Bootstrap.Catalog != entry.Name {
 		t.Fatalf("parsed scratch template = %+v", file)
-	}
-	if file.Bootstrap.MacOS.RestoreImage.Catalog != entry.Name {
-		t.Fatalf("restore image = %+v", file.Bootstrap.MacOS.RestoreImage)
 	}
 	if file.Platform == nil || file.Platform.OS != "macos" || file.Platform.Arch != "arm64" {
 		t.Fatalf("inferred platform = %+v", file.Platform)

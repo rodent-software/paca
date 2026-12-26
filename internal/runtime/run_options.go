@@ -16,6 +16,7 @@ type RunOptions struct {
 	AgentPath     string
 	CPUCount      int
 	MemoryMiB     int
+	DiskSizeBytes uint64
 	User          string
 	Cwd           string
 	Env           []string

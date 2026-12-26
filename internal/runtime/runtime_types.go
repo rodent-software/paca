@@ -18,6 +18,7 @@ type CreateOptions struct {
 	NoImagePolicy bool
 	BootTimeout   time.Duration
 	MemoryMiB     int
+	DiskSizeBytes uint64
 	CPUCount      int
 	Shares        []run.Share
 	Secrets       []run.SecretSpec

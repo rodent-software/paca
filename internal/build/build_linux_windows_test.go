@@ -17,7 +17,6 @@ func linuxPlan(steps []pacafile.Step) pacafile.Plan {
 		Platform: pacafile.Platform{OS: "linux", Arch: runtime.GOARCH, Boot: "rootfs"},
 		File: pacafile.File{
 			Name: "linux-test",
-			From: "paca://local/base@sha256:0000000000000000000000000000000000000000000000000000000000000000",
 			Build: pacafile.Build{
 				Network: "none",
 				Steps:   steps,

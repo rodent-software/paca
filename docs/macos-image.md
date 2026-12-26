@@ -23,11 +23,10 @@ use explicit media:
 
 ```yaml
 name: macos-custom
-platform: {os: macos, arch: arm64}
-bootstrap:
-  macos:
-    restoreImage: macos-27.3.1-arm64
-    diskSize: 64GiB
+platform: macos/arm64
+bootstrap: macos-27.3.1-arm64
+resources:
+  disk: 64GiB
 build:
   steps:
     - run: sw_vers
@@ -47,7 +46,7 @@ The first build downloads the multi-gigabyte restore image and installs macOS,
 so it takes substantially longer than a build with package-only steps. The host must have
 Virtualization.framework and the `com.apple.security.virtualization` entitlement
 (the release binary and `scripts/build-agents.sh` host binary already do).
-`bootstrap.macos.diskSize` defaults to 64GiB. A `file://` URL can point at an
+`resources.disk` defaults to 64GiB for macOS. A `file://` URL can point at an
 already downloaded IPSW; the SHA-256 is still verified.
 
 ## Local images

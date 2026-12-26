@@ -27,24 +27,20 @@ func TestResolveCatalogEntryAndBootstrapForEntry(t *testing.T) {
 		t.Fatalf("unknown catalog lookup = %v", err)
 	}
 	source := pacafile.Source{Catalog: entry.Name}
-	for kind, build := range map[string]func(*pacafile.Bootstrap) bool{
-		"linux":   func(b *pacafile.Bootstrap) bool { return b.Linux != nil && b.Linux.Rootfs.Catalog == entry.Name },
-		"macos":   func(b *pacafile.Bootstrap) bool { return b.MacOS != nil && b.MacOS.RestoreImage.Catalog == entry.Name },
-		"windows": func(b *pacafile.Bootstrap) bool { return b.Windows != nil && b.Windows.ISO.Catalog == entry.Name },
-	} {
+	for _, kind := range []string{"linux", "macos", "windows"} {
 		e := baseimages.CatalogEntry{Name: entry.Name, Kind: kind, DiskSize: "64GiB", ImageIndex: 3}
 		got := bootstrapForEntry(e, source)
-		if got == nil || !build(got) {
+		if got == nil || got.Catalog != entry.Name {
 			t.Errorf("bootstrapForEntry(%s) = %+v", kind, got)
 		}
-		if kind == "windows" && got.Windows.ImageIndex != 3 {
-			t.Errorf("windows image index = %d, want 3", got.Windows.ImageIndex)
+		if kind == "windows" && got.ImageIndex != 3 {
+			t.Errorf("windows image index = %d, want 3", got.ImageIndex)
 		}
 	}
 	if got := bootstrapForEntry(baseimages.CatalogEntry{Kind: "other"}, source); got != nil {
 		t.Fatalf("unknown bootstrap kind = %+v", got)
 	}
-	if got := bootstrapForEntry(baseimages.CatalogEntry{Kind: "windows"}, source); got == nil || got.Windows.ImageIndex != 1 {
+	if got := bootstrapForEntry(baseimages.CatalogEntry{Kind: "windows"}, source); got == nil || got.ImageIndex != 1 {
 		t.Fatalf("default windows image index = %+v", got)
 	}
 }

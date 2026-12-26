@@ -68,6 +68,7 @@ func commitRootfs(homeDir, runName, imageName string, force bool) error {
 		Boot:      "rootfs",
 		CPUCount:  img.Config.CPUCount,
 		MemoryMiB: int(img.Config.MemorySize >> 20),
+		DiskSize:  img.Config.DiskSize,
 		Force:     force,
 	}
 	root, _ := rootfsShare(state)

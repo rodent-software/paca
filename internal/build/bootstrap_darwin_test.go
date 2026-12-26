@@ -13,9 +13,9 @@ const testScratchSHA = "0123456789abcdef0123456789abcdef0123456789abcdef01234567
 
 func scratchMacPlan(t *testing.T, diskSize, resources string) pacafile.Plan {
 	t.Helper()
-	yaml := "name: scratch-mac\nfrom: scratch\nplatform: {os: macos, arch: arm64}\nbootstrap:\n  macos:\n    restoreImage:\n      url: file:///tmp/macos.ipsw\n      sha256: " + testScratchSHA + "\n"
+	yaml := "name: scratch-mac\nplatform: macos/arm64\nbootstrap:\n  url: file:///tmp/macos.ipsw\n  sha256: " + testScratchSHA + "\n"
 	if diskSize != "" {
-		yaml += "    diskSize: " + diskSize + "\n"
+		yaml += "resources:\n  disk: " + diskSize + "\n"
 	}
 	yaml += resources
 	yaml += "build:\n  steps:\n    - run: sw_vers\n"
@@ -41,7 +41,7 @@ func TestMacOSScratchDiskSize(t *testing.T) {
 	if err != nil || size != 96<<30 {
 		t.Fatalf("explicit size = %d, %v", size, err)
 	}
-	if _, err := macOSScratchDiskSize(pacafile.Plan{}); err == nil || !strings.Contains(err.Error(), "bootstrap.macos") {
+	if _, err := macOSScratchDiskSize(pacafile.Plan{}); err == nil || !strings.Contains(err.Error(), "bootstrap") {
 		t.Fatalf("missing bootstrap error = %v", err)
 	}
 }

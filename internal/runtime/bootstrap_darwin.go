@@ -99,6 +99,7 @@ func InstallMacOSBase(imageDir string, options MacOSInstallOptions) error {
 		return fmt.Errorf("install macOS from %s: %w", options.RestoreImagePath, err)
 	}
 	config := newMacOSScratchConfig(result)
+	config.DiskSize = options.DiskSizeBytes
 	configBytes, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return err

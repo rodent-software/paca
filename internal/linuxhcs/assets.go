@@ -96,17 +96,26 @@ func unixNetModules(arch string) []string {
 // disk inside the guest. The initramfs has no libc, so the musl loader and the
 // shared libraries mke2fs links against are bundled too. Each package lists the
 // guest paths that must be present in the initramfs.
-var mkfsPackages = []struct {
+func mkfsPackagesForArch(arch string) []struct {
 	name  string
 	paths []string
-}{
-	{"e2fsprogs", []string{"sbin/mke2fs"}},
-	{"e2fsprogs-libs", []string{"usr/lib/libext2fs.so.2", "usr/lib/libe2p.so.2", "usr/lib/libss.so.2"}},
-	{"libblkid", []string{"usr/lib/libblkid.so.1"}},
-	{"libeconf", []string{"usr/lib/libeconf.so.0"}},
-	{"libuuid", []string{"usr/lib/libuuid.so.1"}},
-	{"libcom_err", []string{"usr/lib/libcom_err.so.2"}},
-	{"musl", []string{"lib/ld-musl-x86_64.so.1"}},
+} {
+	loader := "lib/ld-musl-x86_64.so.1"
+	if arch == "arm64" {
+		loader = "lib/ld-musl-aarch64.so.1"
+	}
+	return []struct {
+		name  string
+		paths []string
+	}{
+		{"e2fsprogs", []string{"sbin/mke2fs"}},
+		{"e2fsprogs-libs", []string{"usr/lib/libext2fs.so.2", "usr/lib/libe2p.so.2", "usr/lib/libss.so.2"}},
+		{"libblkid", []string{"usr/lib/libblkid.so.1"}},
+		{"libeconf", []string{"usr/lib/libeconf.so.0"}},
+		{"libuuid", []string{"usr/lib/libuuid.so.1"}},
+		{"libcom_err", []string{"usr/lib/libcom_err.so.2"}},
+		{"musl", []string{loader}},
+	}
 }
 
 // Assets are the resolved kernel and initramfs paths.
@@ -238,7 +247,7 @@ func Install(ctx context.Context, homeDir string, options InstallOptions) (Asset
 	if err != nil {
 		return Assets{}, err
 	}
-	toolFiles, err := fetchMkfsFiles(ctx, client, repo, index)
+	toolFiles, err := fetchMkfsFiles(ctx, client, repo, index, "amd64")
 	if err != nil {
 		return Assets{}, err
 	}
@@ -355,9 +364,9 @@ type apkFile struct {
 	data []byte
 }
 
-func fetchMkfsFiles(ctx context.Context, client *http.Client, repo string, index []byte) (map[string]apkFile, error) {
+func fetchMkfsFiles(ctx context.Context, client *http.Client, repo string, index []byte, arch string) (map[string]apkFile, error) {
 	result := map[string]apkFile{}
-	for _, pkg := range mkfsPackages {
+	for _, pkg := range mkfsPackagesForArch(arch) {
 		version, err := parsePackageVersion(index, pkg.name)
 		if err != nil {
 			return nil, err

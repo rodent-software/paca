@@ -99,6 +99,7 @@ func executeLinuxBuildDarwin(plan pacafile.Plan, homeDir string, secretSources m
 		RootfsMode:    rootfsMode,
 		CPUCount:      plan.File.Resources.CPU,
 		MemoryMiB:     memory,
+		DiskSizeBytes: plan.DiskSizeBytes,
 		Shares:        cacheShares,
 		Secrets:       secretSpecs,
 	}); err != nil {

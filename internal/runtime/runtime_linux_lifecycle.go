@@ -106,7 +106,7 @@ func Create(homeDir, imageName string, options CreateOptions) (run.State, error)
 	switch options.RootfsMode {
 	case "disk":
 		scratch = filepath.Join(runDir, "scratch.ext4")
-		if err := cloneScratch(homeDir, scratch); err != nil {
+		if err := prepareLinuxScratchDisk(homeDir, scratch, linuxScratchDiskBytes(img, options.DiskSizeBytes)); err != nil {
 			return run.State{}, err
 		}
 	case "copy":

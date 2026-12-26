@@ -416,8 +416,18 @@ func linuxHCSCmdline(layers []string, network, ip, gateway string, prefix int, s
 	return cmdline
 }
 
-func createLinuxHCSScratchDisk(path string) error {
-	if err := vhd.CreateVhdx(path, 8, 32); err != nil {
+func createLinuxHCSScratchDisk(path string, size uint64) error {
+	if size == 0 {
+		size = defaultLinuxScratchDiskSize
+	}
+	gib := (size + (1 << 30) - 1) >> 30
+	if gib == 0 {
+		gib = 1
+	}
+	if gib > 1<<31-1 {
+		return fmt.Errorf("scratch disk size is too large")
+	}
+	if err := vhd.CreateVhdx(path, uint32(gib), 32); err != nil {
 		return fmt.Errorf("create scratch VHDX: %w", err)
 	}
 	return nil
@@ -636,7 +646,7 @@ func runLinuxWindows(ctx context.Context, homeDir, target string, options RunOpt
 	scratchDisk := ""
 	if rootfsMode == "disk" {
 		scratchDisk = filepath.Join(runDir, "scratch.vhdx")
-		if err := createLinuxHCSScratchDisk(scratchDisk); err != nil {
+		if err := createLinuxHCSScratchDisk(scratchDisk, linuxScratchDiskBytes(img, options.DiskSizeBytes)); err != nil {
 			return 0, err
 		}
 	}
@@ -849,7 +859,7 @@ func createLinuxWindows(homeDir, imageName string, options CreateOptions) (run.S
 	scratchDisk := ""
 	if rootfsMode == "disk" {
 		scratchDisk = filepath.Join(runDir, "scratch.vhdx")
-		if err := createLinuxHCSScratchDisk(scratchDisk); err != nil {
+		if err := createLinuxHCSScratchDisk(scratchDisk, linuxScratchDiskBytes(img, options.DiskSizeBytes)); err != nil {
 			return run.State{}, err
 		}
 	}

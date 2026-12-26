@@ -79,10 +79,11 @@ func TestPublishBuildCreatesReproducibleImageDirectory(t *testing.T) {
 		Policy: []byte("version: 1\ndefault: deny\nrules: []\n"),
 	}
 	plan := pacafile.Plan{
-		Target:   "demo",
-		Backend:  "linux-rootfs",
-		HostOS:   "linux",
-		Platform: pacafile.Platform{OS: "linux", Arch: "amd64"},
+		Target:        "demo",
+		Backend:       "linux-rootfs",
+		HostOS:        "linux",
+		Platform:      pacafile.Platform{OS: "linux", Arch: "amd64"},
+		DiskSizeBytes: 24 << 30,
 		File: pacafile.File{
 			Name:   "demo.Pacafile",
 			Digest: artifact.FromBytes([]byte("definition")),
@@ -104,6 +105,9 @@ func TestPublishBuildCreatesReproducibleImageDirectory(t *testing.T) {
 	}
 	if published.Identity() != digest {
 		t.Fatalf("published identity = %s, want %s", published.Identity(), digest)
+	}
+	if published.Config.DiskSize != 24<<30 {
+		t.Fatalf("published disk size = %d, want 24GiB", published.Config.DiskSize)
 	}
 	if published.Source == nil || published.Source.Definition != "demo.Pacafile" ||
 		published.Source.DefinitionDigest != plan.File.Digest.String() ||

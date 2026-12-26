@@ -52,7 +52,7 @@ if [ -n "${FAKE_PACA_ARGS:-}" ]; then
   printf '%s\n' "$*" >"$FAKE_PACA_ARGS"
 fi
 if [ "${FAKE_PACA_CHECK_FAIL:-0}" = 1 ]; then
-  printf '%s\n' "${FAKE_PACA_ERROR:-bootstrap.macos.restoreImage: unknown catalog source}" >&2
+  printf '%s\n' "${FAKE_PACA_ERROR:-bootstrap: unknown catalog source}" >&2
   exit 1
 fi
 printf '%s\n' "plan: macos/arm64 from scratch"

@@ -144,6 +144,7 @@ func executeLinuxBuildWindows(plan pacafile.Plan, homeDir string, secretSources 
 			RootfsMode:    "copy",
 			CPUCount:      plan.File.Resources.CPU,
 			MemoryMiB:     memory,
+			DiskSizeBytes: plan.DiskSizeBytes,
 			Shares:        cacheShares,
 			Secrets:       secretSpecs,
 		})

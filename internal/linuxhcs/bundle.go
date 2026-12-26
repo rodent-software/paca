@@ -104,11 +104,15 @@ func BuildBundle(ctx context.Context, options BundleOptions) (string, error) {
 	files := map[string][]byte{
 		linuxassets.KernelVmlinuz: kernelData,
 	}
+	tools, err := fetchMkfsFiles(ctx, client, repo, index, arch)
+	if err != nil {
+		return "", err
+	}
 	baseModules, err := selectModules(byName, unixBaseModules(arch))
 	if err != nil {
 		return "", err
 	}
-	baseInitramfs, err := buildProductInitramfs(initBinary, agentBinary, netBinary, kernelVersion, baseModules, nil, false)
+	baseInitramfs, err := buildProductInitramfs(initBinary, agentBinary, netBinary, kernelVersion, baseModules, tools, false)
 	if err != nil {
 		return "", err
 	}
@@ -116,7 +120,7 @@ func BuildBundle(ctx context.Context, options BundleOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	netInitramfs, err := buildProductInitramfs(initBinary, agentBinary, netBinary, kernelVersion, netModules, nil, true)
+	netInitramfs, err := buildProductInitramfs(initBinary, agentBinary, netBinary, kernelVersion, netModules, tools, true)
 	if err != nil {
 		return "", err
 	}
@@ -129,10 +133,6 @@ func BuildBundle(ctx context.Context, options BundleOptions) (string, error) {
 		}
 		files[linuxassets.KernelImage] = image
 	} else {
-		tools, err := fetchMkfsFiles(ctx, client, repo, index)
-		if err != nil {
-			return "", err
-		}
 		hcsMods, err := selectModules(byName, hcsModules)
 		if err != nil {
 			return "", err

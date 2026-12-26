@@ -34,10 +34,10 @@ type scratchBase struct {
 // scratchBootstrapBase constructs a Linux rootfs image from the bootstrap
 // source and installs the embedded agent.
 func scratchLinuxBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix string, log io.Writer) (scratchBase, error) {
-	if plan.File.Bootstrap == nil || plan.File.Bootstrap.Linux == nil {
-		return scratchBase{}, fmt.Errorf("pacafile has no bootstrap.linux")
+	if plan.File.Bootstrap == nil {
+		return scratchBase{}, fmt.Errorf("pacafile has no bootstrap")
 	}
-	source, err := resolveBootstrapSource(ctx, homeDir, plan.File.Bootstrap.Linux.Rootfs, "Linux rootfs", log)
+	source, err := resolveBootstrapSource(ctx, homeDir, plan.File.Bootstrap.Source(), "Linux rootfs", log)
 	if err != nil {
 		return scratchBase{}, err
 	}

@@ -44,6 +44,7 @@ func printBuildPlan(w io.Writer, plan pacafile.Plan, baseDigest string) error {
 	fmt.Fprintf(w, "network    %s\n", effectiveNetwork(plan.Platform, definition.Build.Network))
 	fmt.Fprintf(w, "cpu        %s\n", effectiveCPU(plan.Platform, definition.Resources.CPU))
 	fmt.Fprintf(w, "memory     %s\n", effectiveMemory(plan.Platform, definition.Resources.Memory))
+	fmt.Fprintf(w, "disk       %s\n", effectiveDiskPlan(plan))
 	fmt.Fprintf(w, "steps      %d\n", len(definition.Build.Steps))
 	for index, step := range definition.Build.Steps {
 		action, summary := describePlanStep(definition, step)
@@ -80,44 +81,34 @@ func describeBootstrap(definition pacafile.File) string {
 	if definition.Bootstrap == nil {
 		return "(missing)"
 	}
-	sourceText := func(source pacafile.Source) string {
-		if strings.TrimSpace(source.Catalog) != "" && strings.TrimSpace(source.URL) == "" {
-			return source.Catalog
-		}
-		url := source.URL
+	bootstrap := definition.Bootstrap
+	var text string
+	if catalog := strings.TrimSpace(bootstrap.Catalog); catalog != "" {
+		text = catalog
+	} else {
+		url := strings.TrimSpace(bootstrap.URL)
 		if url == "" {
-			url = source.Catalog
+			url = "(missing)"
 		}
-		if strings.TrimSpace(source.SHA256) != "" {
-			return url + " (sha256:" + strings.TrimPrefix(strings.TrimSpace(source.SHA256), "sha256:") + ")"
+		text = url
+		if sha := strings.TrimSpace(bootstrap.SHA256); sha != "" {
+			text += " (sha256:" + strings.TrimPrefix(sha, "sha256:") + ")"
 		}
-		return url
 	}
-	switch {
-	case definition.Bootstrap.Linux != nil:
-		return "linux rootfs " + sourceText(definition.Bootstrap.Linux.Rootfs)
-	case definition.Bootstrap.MacOS != nil:
-		text := "macos restoreImage " + sourceText(definition.Bootstrap.MacOS.RestoreImage)
-		if definition.Bootstrap.MacOS.DiskSize != "" {
-			text += " (disk " + definition.Bootstrap.MacOS.DiskSize + ")"
-		}
-		return text
-	case definition.Bootstrap.Windows != nil:
-		boot := definition.Bootstrap.Windows
-		text := "windows iso " + sourceText(boot.ISO)
-		if boot.DiskSize != "" {
-			text += " (disk " + boot.DiskSize
-			if boot.ImageIndex > 0 {
-				text += fmt.Sprintf(", index %d", boot.ImageIndex)
-			}
-			text += ")"
-		} else if boot.ImageIndex > 0 {
-			text += fmt.Sprintf(" (index %d)", boot.ImageIndex)
-		}
-		return text
-	default:
-		return "(missing)"
+	if bootstrap.ImageIndex > 0 {
+		text += fmt.Sprintf(" (index %d)", bootstrap.ImageIndex)
 	}
+	return text
+}
+
+func effectiveDiskPlan(plan pacafile.Plan) string {
+	if value := strings.TrimSpace(string(plan.File.Resources.Disk)); value != "" {
+		return value
+	}
+	if plan.DiskSizeBytes > 0 {
+		return humanBytes(int64(plan.DiskSizeBytes)) + " (default)"
+	}
+	return "(image default)"
 }
 
 func isPolicyPreset(source string) bool {

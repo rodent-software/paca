@@ -19,13 +19,10 @@ func artifactDigestForTest(data []byte) artifact.Digest {
 func testPlanWithSecrets(secrets ...pacafile.Secret) pacafile.Plan {
 	run := "true"
 	file := pacafile.File{
-		Name:     "test",
-		From:     "scratch",
-		Platform: &pacafile.Platform{OS: "linux", Arch: "amd64"},
-		Bootstrap: &pacafile.Bootstrap{Linux: &pacafile.LinuxBootstrap{
-			Rootfs: pacafile.Source{URL: "https://example.test/rootfs.tar.gz", SHA256: strings.Repeat("a", 64)},
-		}},
-		Build: pacafile.Build{Steps: []pacafile.Step{{Run: &run}}, Secrets: secrets},
+		Name:      "test",
+		Platform:  &pacafile.Platform{OS: "linux", Arch: "amd64"},
+		Bootstrap: &pacafile.Bootstrap{URL: "https://example.test/rootfs.tar.gz", SHA256: strings.Repeat("a", 64)},
+		Build:     pacafile.Build{Steps: []pacafile.Step{{Run: &run}}, Secrets: secrets},
 	}
 	return pacafile.Plan{File: file, Platform: *file.Platform}
 }

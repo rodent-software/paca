@@ -264,7 +264,7 @@ func TestWriteBuildLockLockedMode(t *testing.T) {
 func TestCheckLockPrebuildRejectsMissingLockBeforeStore(t *testing.T) {
 	command := "true"
 	plan := pacafile.Plan{File: pacafile.File{
-		From:  "paca://local/base:latest",
+		Name:  "test",
 		Build: pacafile.Build{Steps: []pacafile.Step{{Run: &command}}},
 	}}
 	err := checkLockPrebuild(plan, t.TempDir(), filepath.Join(t.TempDir(), "Pacafile.lock"))

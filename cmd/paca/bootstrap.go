@@ -101,11 +101,15 @@ func imageBootstrapCommand(args []string) {
 	if run == "" {
 		run = "echo ready"
 	}
+	resources := pacafile.Resources{}
+	if entry.Kind == "macos" || entry.Kind == "windows" {
+		resources.Disk = pacafile.Disk(entry.DiskSize)
+	}
 	file := pacafile.File{
 		Name:      entry.Name,
-		From:      "scratch",
 		Platform:  &pacafile.Platform{OS: entry.OS, Arch: entry.Arch},
 		Bootstrap: bootstrapForEntry(entry, source),
+		Resources: resources,
 		Build: pacafile.Build{
 			Shell: entry.Shell,
 			Steps: []pacafile.Step{{Run: &run}},
@@ -149,16 +153,14 @@ func imageBootstrapCommand(args []string) {
 
 func bootstrapForEntry(entry baseimages.CatalogEntry, source pacafile.Source) *pacafile.Bootstrap {
 	switch entry.Kind {
-	case "linux":
-		return &pacafile.Bootstrap{Linux: &pacafile.LinuxBootstrap{Rootfs: source}}
-	case "macos":
-		return &pacafile.Bootstrap{MacOS: &pacafile.MacOSBootstrap{RestoreImage: source, DiskSize: entry.DiskSize}}
+	case "linux", "macos":
+		return &pacafile.Bootstrap{Catalog: source.Catalog, URL: source.URL, SHA256: source.SHA256}
 	case "windows":
 		index := entry.ImageIndex
 		if index == 0 {
 			index = 1
 		}
-		return &pacafile.Bootstrap{Windows: &pacafile.WindowsBootstrap{ISO: source, DiskSize: entry.DiskSize, ImageIndex: index}}
+		return &pacafile.Bootstrap{Catalog: source.Catalog, URL: source.URL, SHA256: source.SHA256, ImageIndex: index}
 	default:
 		return nil
 	}

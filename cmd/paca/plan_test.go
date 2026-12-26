@@ -24,12 +24,13 @@ func TestPrintBuildPlanEnumeratesStepsAndSettings(t *testing.T) {
 		Target:   "demo",
 		File: pacafile.File{
 			Name:      "demo",
-			Bootstrap: &pacafile.Bootstrap{Linux: &pacafile.LinuxBootstrap{Rootfs: pacafile.Source{Catalog: "ubuntu-24.04.5-amd64"}}},
+			Bootstrap: &pacafile.Bootstrap{Catalog: "ubuntu-24.04.5-amd64"},
 			Context:   pacafile.Context{Dir: dir},
 			Image:     pacafile.Image{Policy: "closed"},
 			Resources: pacafile.Resources{
 				CPU:    2,
 				Memory: "1GiB",
+				Disk:   "20GiB",
 			},
 			Build: pacafile.Build{
 				Shell:   "/bin/sh -ec",
@@ -51,7 +52,8 @@ func TestPrintBuildPlanEnumeratesStepsAndSettings(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"bootstrap  linux rootfs ubuntu-24.04.5-amd64",
+		"bootstrap  ubuntu-24.04.5-amd64",
+		"disk       20GiB",
 		"base       scratch (sha256:base)",
 		"context    " + dir,
 		"steps      2",
@@ -76,9 +78,9 @@ func TestPrintBuildPlanShowsBootstrap(t *testing.T) {
 		Backend:  "linux-rootfs",
 		File: pacafile.File{
 			Name: "demo",
-			Bootstrap: &pacafile.Bootstrap{Linux: &pacafile.LinuxBootstrap{Rootfs: pacafile.Source{
+			Bootstrap: &pacafile.Bootstrap{
 				URL: "https://example.test/rootfs.tar.gz", SHA256: strings.Repeat("a", 64),
-			}}},
+			},
 			Build: pacafile.Build{Shell: "/bin/sh -ec", Steps: []pacafile.Step{{Run: &command}}},
 		},
 	}
@@ -88,7 +90,7 @@ func TestPrintBuildPlanShowsBootstrap(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"bootstrap  linux rootfs https://example.test/rootfs.tar.gz (sha256:" + strings.Repeat("a", 64) + ")",
+		"bootstrap  https://example.test/rootfs.tar.gz (sha256:" + strings.Repeat("a", 64) + ")",
 		"base       scratch",
 	} {
 		if !strings.Contains(text, want) {

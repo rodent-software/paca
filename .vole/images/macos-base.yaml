@@ -10,14 +10,9 @@
 # This is a Pacafile; Vole validates its policy before the run is queued. Only
 # run steps are allowed here, so the image has no context to copy from.
 name: macos-base
-platform:
-  os: macos
-  arch: arm64
-from: scratch
-bootstrap:
-  macos:
-    restoreImage: macos-27.3.1-arm64
-    diskSize: 64GiB
+bootstrap: macos-27.3.1-arm64
+resources:
+  disk: 64GiB
 build:
   # The build steps run as root so softwareupdate can install the Command Line
   # Tools without interactive sudo. Vole runs job steps as admin, so this also

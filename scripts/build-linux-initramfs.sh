@@ -8,8 +8,24 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out=${PACA_LINUX_GUEST_DIR:-"$root/.build/linux-guest"}
 arch=${PACA_ARCH:-$(go env GOARCH)}
+alpine=${PACA_ALPINE_IMAGE:-alpine:3.22}
+mirror=${PACA_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 
-for tool in go cpio gzip find; do
+case "$arch" in
+amd64) apk_arch=x86_64; musl_loader=lib/ld-musl-x86_64.so.1 ;;
+arm64) apk_arch=aarch64; musl_loader=lib/ld-musl-aarch64.so.1 ;;
+*)
+	echo "unsupported guest architecture: $arch" >&2
+	exit 2
+	;;
+esac
+branch=${alpine##*:}
+case "$branch" in
+v[0-9]*) ;;
+[0-9]*) branch="v$branch" ;;
+esac
+
+for tool in go cpio gzip find curl tar awk; do
 	command -v "$tool" >/dev/null 2>&1 || {
 		echo "missing required tool: $tool" >&2
 		exit 2
@@ -89,6 +105,82 @@ pack() {
 	echo "initramfs: $image"
 }
 
+
+# mke2fs is used by guestinit to format a fresh scratch disk when resources.disk
+# asks for a size other than the shipped template (and for fresh HCS VHDX
+# scratch disks). Bundle the binary and its musl shared libraries in the
+# initramfs, matching the HCS asset builder.
+mkfs_tmp=$(mktemp -d)
+trap 'rm -rf "$mkfs_tmp"' EXIT
+repo="$mirror/$branch/main/$apk_arch"
+curl -fsSL "$repo/APKINDEX.tar.gz" -o "$mkfs_tmp/APKINDEX.tar.gz"
+tar -xOf "$mkfs_tmp/APKINDEX.tar.gz" APKINDEX >"$mkfs_tmp/APKINDEX"
+
+apk_extract_pkg() {
+	name=$1
+	version=$(awk -v pkg="$name" '
+		/^P:/ { cur=substr($0, 3); next }
+		/^V:/ && cur == pkg { print substr($0, 3); exit }
+	' "$mkfs_tmp/APKINDEX")
+	if [ -z "$version" ]; then
+		echo "could not find Alpine package $name in $repo" >&2
+		exit 2
+	fi
+	rm -rf "$mkfs_tmp/$name"
+	mkdir -p "$mkfs_tmp/$name"
+	apk="$mkfs_tmp/$name-$version.apk"
+	curl -fsSL "$repo/$name-$version.apk" -o "$apk"
+	tar -xzf "$apk" -C "$mkfs_tmp/$name" 2>/dev/null || {
+		echo "could not extract $apk" >&2
+		exit 2
+	}
+}
+
+copy_mkfs_file() {
+	rel=$1
+	if [ ! -e "$mkfs_tmp/$apk_name/$rel" ]; then
+		echo "Alpine package $apk_name is missing $rel" >&2
+		exit 2
+	fi
+	mkdir -p "$ir/$(dirname "$rel")"
+	# Resolve package symlinks (for example libblkid.so.1 -> libblkid.so.1.1.0)
+	# by copying the target contents under the requested soname; the initramfs
+	# writer does not need symlink support.
+	cp -L -p "$mkfs_tmp/$apk_name/$rel" "$ir/$rel"
+}
+
+install_mkfs() {
+	apk_name=e2fsprogs
+	apk_extract_pkg "$apk_name"
+	copy_mkfs_file sbin/mke2fs
+
+	apk_name=e2fsprogs-libs
+	apk_extract_pkg "$apk_name"
+	copy_mkfs_file usr/lib/libext2fs.so.2
+	copy_mkfs_file usr/lib/libe2p.so.2
+	copy_mkfs_file usr/lib/libss.so.2
+
+	apk_name=libblkid
+	apk_extract_pkg "$apk_name"
+	copy_mkfs_file usr/lib/libblkid.so.1
+
+	apk_name=libeconf
+	apk_extract_pkg "$apk_name"
+	copy_mkfs_file usr/lib/libeconf.so.0
+
+	apk_name=libuuid
+	apk_extract_pkg "$apk_name"
+	copy_mkfs_file usr/lib/libuuid.so.1
+
+	apk_name=libcom_err
+	apk_extract_pkg "$apk_name"
+	copy_mkfs_file usr/lib/libcom_err.so.2
+
+	apk_name=musl
+	apk_extract_pkg "$apk_name"
+	copy_mkfs_file "$musl_loader"
+}
+
 ir="$out/product-initramfs"
 rm -rf "$ir"
 mkdir -p "$ir/proc" "$ir/sys" "$ir/dev" "$ir/etc" "$ir/lib/modules/$kver"
@@ -96,6 +188,7 @@ cp "$out/paca-init" "$ir/init"
 cp "$out/paca-agent" "$ir/paca-agent"
 chmod +x "$ir/init" "$ir/paca-agent"
 add_modules "$ir" "$base_modules"
+install_mkfs
 pack "$ir" "$out/paca-initramfs.cpio.gz"
 
 net_ir="$out/product-initramfs-net"

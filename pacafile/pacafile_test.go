@@ -8,12 +8,9 @@ import (
 	"testing"
 )
 
-const validLinux = `version: v1alpha2
+const validLinux = `version: v1alpha3
 name: alpine-base
-from: scratch
-bootstrap:
-  linux:
-    rootfs: alpine-3.22.8-amd64
+bootstrap: alpine-3.22.8-amd64
 build:
   steps:
     - run: |
@@ -24,10 +21,7 @@ const macOSPacafile = `name: mac
 platform:
   os: macos
   arch: arm64
-from: scratch
-bootstrap:
-  macos:
-    restoreImage: macos-27.3.1-arm64
+bootstrap: macos-27.3.1-arm64
 build:
   steps:
     - run: /usr/bin/true
@@ -37,9 +31,7 @@ const windowsPacafile = `name: win
 platform:
   os: windows
   arch: amd64
-bootstrap:
-  windows:
-    iso: windows-11-enterprise-eval-amd64
+bootstrap: windows-11-enterprise-eval-amd64
 build:
   steps:
     - run: ver
@@ -115,19 +107,10 @@ func TestPlatformDerivedFromHost(t *testing.T) {
 	}
 }
 
-func TestRejectLocalBaseReference(t *testing.T) {
-	for _, from := range []string{
-		"base",
-		"paca://forge.example.com/base/alpine:latest",
-		"file:///tmp/base",
-		"ssh://git@forge.example.com/paca.git/images/base:latest",
-		"oci://ghcr.io/library/alpine:latest",
-		"team/base",
-	} {
-		text := strings.Replace(validLinux, "from: scratch", "from: "+from, 1)
-		if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "not supported") {
-			t.Fatalf("from %q error = %v", from, err)
-		}
+func TestRejectRemovedFromField(t *testing.T) {
+	text := strings.Replace(validLinux, "bootstrap:", "from: scratch\nbootstrap:", 1)
+	if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "from field was removed") {
+		t.Fatalf("from error = %v", err)
 	}
 }
 
@@ -177,7 +160,7 @@ spec:
 }
 
 func TestResolveRejectsWrongHost(t *testing.T) {
-	text := strings.Replace(validLinux, "from:", "platform:\n  os: linux\n  arch: amd64\nfrom:", 1)
+	text := strings.Replace(validLinux, "bootstrap:", "platform:\n  os: linux\n  arch: amd64\nbootstrap:", 1)
 	file, err := Parse([]byte(text))
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +255,7 @@ func TestSchemaIsJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(Schema()), &schema); err != nil {
 		t.Fatalf("schema is not valid JSON: %v", err)
 	}
-	if schema["$id"] != "https://paca.dev/schemas/pacafile-v1alpha2.json" {
+	if schema["$id"] != "https://paca.dev/schemas/pacafile-v1alpha3.json" {
 		t.Fatalf("schema id = %v", schema["$id"])
 	}
 }
@@ -338,7 +321,6 @@ func TestPlatformBootRemoved(t *testing.T) {
 
 func TestModifierNotValidOnAction(t *testing.T) {
 	copyStep := `name: x
-from: scratch
 bootstrap: alpine-3.22.8-amd64
 build:
   steps:
@@ -351,7 +333,6 @@ build:
 
 	rebootStep := `name: x
 platform: {os: macos, arch: arm64}
-from: scratch
 bootstrap: macos-27.3.1-arm64
 build:
   steps:
@@ -365,7 +346,6 @@ build:
 
 func TestMountMapForm(t *testing.T) {
 	text := `name: x
-from: scratch
 bootstrap: alpine-3.22.8-amd64
 build:
   secrets:
@@ -573,7 +553,6 @@ func TestLoadResolvesPathsRelativeToPacafile(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := `name: demo
-from: scratch
 bootstrap: alpine-3.22.8-amd64
 build:
   steps:

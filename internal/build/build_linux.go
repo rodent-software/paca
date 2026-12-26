@@ -138,6 +138,7 @@ func Execute(plan pacafile.Plan, homeDir string, secretSources map[string]string
 			RootfsMode:    rootfsMode,
 			CPUCount:      plan.File.Resources.CPU,
 			MemoryMiB:     memory,
+			DiskSizeBytes: plan.DiskSizeBytes,
 			Shares:        cacheShares,
 			Secrets:       secretSpecs,
 		}); err != nil {

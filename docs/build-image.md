@@ -36,9 +36,9 @@ build:
 ```
 
 `bootstrap: <catalog-name>` supplies the platform, installation media, and
-pinned SHA-256 from the built-in catalog. Use the explicit
-`bootstrap.linux.rootfs`, `bootstrap.macos.restoreImage`, or
-`bootstrap.windows.iso` mapping for media outside the catalog. A pure bootstrap
+pinned SHA-256 from the built-in catalog. For media outside the catalog, use a
+flat `bootstrap` mapping with `url` and `sha256` and set `platform` to the guest
+OS and architecture (for example `platform: linux/amd64`). A pure bootstrap
 image can omit `build` and its steps entirely:
 
 ```yaml

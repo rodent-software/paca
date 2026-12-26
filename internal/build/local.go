@@ -62,6 +62,9 @@ func applyImageDefaults(config *image.Config, defaults pacafile.Image) error {
 // returns the image identity digest and target name.
 func publishBuild(plan pacafile.Plan, homeDir string, built image.Image, policyData []byte, baseDigest, contextDigest artifact.Digest) (string, artifact.Digest, error) {
 	config := built.Config
+	if plan.DiskSizeBytes > 0 {
+		config.DiskSize = plan.DiskSizeBytes
+	}
 	if err := applyImageDefaults(&config, plan.File.Image); err != nil {
 		return "", "", err
 	}

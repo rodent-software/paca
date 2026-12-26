@@ -5,13 +5,7 @@
 # arm64 runner builds this definition locally and reuses it by definition digest.
 
 name: verify-arm64
-platform:
-  os: linux
-  arch: arm64
-from: scratch
-bootstrap:
-  linux:
-    rootfs: ubuntu-24.04.5-arm64
+bootstrap: ubuntu-24.04.5-arm64
 build:
   shell: /bin/sh -c
   network: nat

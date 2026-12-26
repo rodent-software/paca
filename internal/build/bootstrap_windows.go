@@ -38,10 +38,10 @@ const (
 // installed disk into a hidden prepared Paca image, and verifies that a fresh
 // HCS boot reaches the embedded guest agent before returning it.
 func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix string, log io.Writer) (base scratchBase, err error) {
-	if plan.File.Bootstrap == nil || plan.File.Bootstrap.Windows == nil {
-		return scratchBase{}, fmt.Errorf("Pacafile has no bootstrap.windows")
+	if plan.File.Bootstrap == nil {
+		return scratchBase{}, fmt.Errorf("Pacafile has no bootstrap")
 	}
-	bootstrap := plan.File.Bootstrap.Windows
+	bootstrap := plan.File.Bootstrap
 	if log == nil {
 		log = io.Discard
 	}
@@ -68,11 +68,11 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return scratchBase{}, statErr
 	}
-	isoPath, err := resolveBootstrapSource(ctx, homeDir, bootstrap.ISO, "Windows ISO", log)
+	isoPath, err := resolveBootstrapSource(ctx, homeDir, bootstrap.Source(), "Windows ISO", log)
 	if err != nil {
 		return scratchBase{}, err
 	}
-	diskSize, err := parseWindowsBootstrapDiskSize(bootstrap.DiskSize)
+	diskSize, err := windowsScratchDiskSize(plan)
 	if err != nil {
 		return scratchBase{}, err
 	}
@@ -120,9 +120,13 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 	}()
 	diskPath := filepath.Join(workDir, "install.vhdx")
 	toolsPath := filepath.Join(workDir, "paca-tools.iso")
-	diskSizeLabel := bootstrap.DiskSize
-	if strings.TrimSpace(diskSizeLabel) == "" {
-		diskSizeLabel = windowsDefaultDiskSize
+	diskSizeLabel := strings.TrimSpace(string(plan.File.Resources.Disk))
+	if diskSizeLabel == "" {
+		if diskSize%(1<<30) == 0 {
+			diskSizeLabel = fmt.Sprintf("%dGiB", diskSize>>30)
+		} else {
+			diskSizeLabel = formatByteCount(int64(diskSize))
+		}
 	}
 	logf("creating Windows scratch disk %s from %s", diskSizeLabel, filepath.Base(isoPath))
 	if err := vhd.CreateVhdx(diskPath, uint32(diskSize>>30), 32); err != nil {
@@ -150,7 +154,7 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 		return scratchBase{}, err
 	}
 	logf("Windows setup finished in %s", time.Since(installStart).Round(time.Second))
-	if err := promoteWindowsScratchImage(imageDir, diskPath, plan.Platform.Arch, cpuCount, memoryMiB); err != nil {
+	if err := promoteWindowsScratchImage(imageDir, diskPath, plan.Platform.Arch, cpuCount, memoryMiB, diskSize); err != nil {
 		return scratchBase{}, err
 	}
 	promoted = true
@@ -168,7 +172,7 @@ func scratchWindowsBase(ctx context.Context, plan pacafile.Plan, homeDir, suffix
 	}, nil
 }
 
-func promoteWindowsScratchImage(imageDir, diskPath, arch string, cpuCount, memoryMiB int) error {
+func promoteWindowsScratchImage(imageDir, diskPath, arch string, cpuCount, memoryMiB int, diskSize uint64) error {
 	if arch == "" {
 		arch = runtime.GOARCH
 	}
@@ -203,6 +207,7 @@ func promoteWindowsScratchImage(imageDir, diskPath, arch string, cpuCount, memor
 		Boot:       "disk",
 		CPUCount:   cpuCount,
 		MemorySize: uint64(memoryMiB) << 20,
+		DiskSize:   diskSize,
 		MACAddress: "02:00:00:00:00:01",
 		DiskFormat: "vhdx",
 		VTPM:       false,

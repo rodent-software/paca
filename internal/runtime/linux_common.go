@@ -141,7 +141,7 @@ func runLinux(ctx context.Context, homeDir, target string, options RunOptions, c
 	switch options.RootfsMode {
 	case "disk":
 		scratch = filepath.Join(runDir, "scratch.ext4")
-		if err := cloneScratch(homeDir, scratch); err != nil {
+		if err := prepareLinuxScratchDisk(homeDir, scratch, linuxScratchDiskBytes(img, options.DiskSizeBytes)); err != nil {
 			return 0, err
 		}
 	case "copy":
@@ -379,6 +379,35 @@ func cloneRootfs(source, destination string) error {
 		}
 	}
 	return fmt.Errorf("copy rootfs: %s", strings.TrimSpace(string(last)))
+}
+
+// prepareLinuxScratchDisk creates the per-run writable overlay disk. The
+// shipped template is cloned when its default size matches; a custom size is
+// created as a sparse raw disk and formatted by guestinit on first mount.
+func prepareLinuxScratchDisk(homeDir, destination string, size uint64) error {
+	if size == 0 {
+		size = defaultLinuxScratchDiskSize
+	}
+	if size == defaultLinuxScratchDiskSize {
+		return cloneScratch(homeDir, destination)
+	}
+	if size > uint64(^uint64(0)>>1) {
+		return fmt.Errorf("scratch disk size %d is too large", size)
+	}
+	file, err := os.OpenFile(destination, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("create scratch disk: %w", err)
+	}
+	if err := file.Truncate(int64(size)); err != nil {
+		_ = file.Close()
+		_ = os.Remove(destination)
+		return fmt.Errorf("size scratch disk: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(destination)
+		return fmt.Errorf("create scratch disk: %w", err)
+	}
+	return nil
 }
 
 func cloneScratch(homeDir, destination string) error {

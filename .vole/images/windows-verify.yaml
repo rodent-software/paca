@@ -9,14 +9,9 @@
 # tests run on a real Windows guest instead of only being cross-compiled on Linux.
 
 name: windows-verify
-platform:
-  os: windows
-  arch: amd64
-from: scratch
-bootstrap:
-  windows:
-    iso: windows-11-enterprise-eval-amd64
-    diskSize: 64GiB
+bootstrap: windows-11-enterprise-eval-amd64
+resources:
+  disk: 64GiB
 build:
   shell: powershell.exe -NoProfile -Command
   network: nat
