@@ -30,6 +30,9 @@ import (
 // version is set by a release build with -X main.version=...
 var version string
 
+// exitProcess is os.Exit except in tests that exercise CLI error paths.
+var exitProcess = os.Exit
+
 // buildVersion is what `paca version` prints. A stamped build prints the
 // release tag; a source build prints the commit Go recorded, with .dirty when
 // the tree had uncommitted changes.
@@ -112,7 +115,7 @@ func main() {
 	default:
 		fmt.Fprintf(os.Stderr, "paca: unknown command %q\n", os.Args[1])
 		usage()
-		os.Exit(2)
+		exitProcess(2)
 	}
 }
 
@@ -491,7 +494,7 @@ func sanitizeName(name string) string {
 func agentCommand(args []string) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: paca agent <list|extract>")
-		os.Exit(2)
+		exitProcess(2)
 	}
 	switch args[0] {
 	case "list":
@@ -502,7 +505,7 @@ func agentCommand(args []string) {
 	case "extract":
 		if len(args) != 3 {
 			fmt.Fprintln(os.Stderr, "usage: paca agent extract <darwin/arm64|windows/amd64|linux/amd64|linux/arm64> <path>")
-			os.Exit(2)
+			exitProcess(2)
 		}
 		var platform agentbin.Platform
 		switch args[1] {
@@ -526,14 +529,14 @@ func agentCommand(args []string) {
 		fmt.Printf("extracted %s agent to %s\n", platform, args[2])
 	default:
 		fmt.Fprintf(os.Stderr, "paca agent: unknown command %q\n", args[0])
-		os.Exit(2)
+		exitProcess(2)
 	}
 }
 
 func imageCommand(args []string) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: paca image <list|inspect|prune|bootstrap|commit|prepare>")
-		os.Exit(2)
+		exitProcess(2)
 	}
 	switch args[0] {
 	case "list":
@@ -550,7 +553,7 @@ func imageCommand(args []string) {
 		imagePrepareCommand(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "paca image: unknown command %q\n", args[0])
-		os.Exit(2)
+		exitProcess(2)
 	}
 }
 
@@ -610,7 +613,7 @@ func imageInspect(args []string) {
 		case args[i] == "--home":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "paca image inspect: --home needs a path")
-				os.Exit(2)
+				exitProcess(2)
 			}
 			i++
 			flagHome = args[i]
@@ -618,18 +621,18 @@ func imageInspect(args []string) {
 			flagHome = strings.TrimPrefix(args[i], "--home=")
 		case strings.HasPrefix(args[i], "-"):
 			fmt.Fprintf(os.Stderr, "paca image inspect: unknown option %q\n", args[i])
-			os.Exit(2)
+			exitProcess(2)
 		default:
 			if name != "" {
 				fmt.Fprintln(os.Stderr, "usage: paca image inspect <image> [--json]")
-				os.Exit(2)
+				exitProcess(2)
 			}
 			name = args[i]
 		}
 	}
 	if name == "" {
 		fmt.Fprintln(os.Stderr, "usage: paca image inspect <image> [--json]")
-		os.Exit(2)
+		exitProcess(2)
 	}
 	dir, err := homeDir(flagHome)
 	if err != nil {
@@ -780,5 +783,5 @@ func humanBytes(bytes int64) string {
 
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "paca:", err)
-	os.Exit(1)
+	exitProcess(1)
 }

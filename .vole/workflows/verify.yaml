@@ -146,7 +146,7 @@ jobs:
             -coverprofile="${TMPDIR:-/tmp}/paca-coverage.out" ./...
         timeout: 30m
       - name: coverage
-        run: python3 scripts/check-coverage.py "${TMPDIR:-/tmp}/paca-coverage.out" 59.0
+        run: python3 scripts/check-coverage.py "${TMPDIR:-/tmp}/paca-coverage.out" 65.0
         timeout: 5m
 
   # Native arm64 Linux tests. The amd64 job cross-builds the arm64 binary, but

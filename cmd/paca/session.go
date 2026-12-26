@@ -447,7 +447,7 @@ func execCommand(args []string) error {
 		return err
 	}
 	if status != 0 {
-		os.Exit(int(status))
+		exitProcess(int(status))
 	}
 	return nil
 }
