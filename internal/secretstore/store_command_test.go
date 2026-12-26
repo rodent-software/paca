@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -101,31 +102,35 @@ clear) exit 0;;
 *) exit 2;;
 esac`)
 	store := newSecretServiceStore(home)
-	if store == nil {
-		t.Fatal("fake secret-tool did not create a store")
-	}
-	if value, err := store.Get("token"); err != nil || value != "svc-value" {
-		t.Fatalf("secret-service Get = %q, %v", value, err)
-	}
-	if err := store.Set("token", "value"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set("token", "value2"); err != nil {
-		t.Fatalf("idempotent Set = %v", err)
-	}
-	names, err := store.List()
-	if err != nil || len(names) != 1 || names[0] != "token" {
-		t.Fatalf("secret-service List = %v, %v", names, err)
-	}
-	if err := store.Delete("token"); err != nil {
-		t.Fatal(err)
-	}
-	names, err = store.List()
-	if err != nil || len(names) != 0 {
-		t.Fatalf("secret-service List after delete = %v, %v", names, err)
-	}
-	if _, err := store.Get("bad/name"); err == nil {
-		t.Fatal("secret-service accepted invalid name")
+	if runtime.GOOS == "linux" {
+		if store == nil {
+			t.Fatal("fake secret-tool did not create a store")
+		}
+		if value, err := store.Get("token"); err != nil || value != "svc-value" {
+			t.Fatalf("secret-service Get = %q, %v", value, err)
+		}
+		if err := store.Set("token", "value"); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Set("token", "value2"); err != nil {
+			t.Fatalf("idempotent Set = %v", err)
+		}
+		names, err := store.List()
+		if err != nil || len(names) != 1 || names[0] != "token" {
+			t.Fatalf("secret-service List = %v, %v", names, err)
+		}
+		if err := store.Delete("token"); err != nil {
+			t.Fatal(err)
+		}
+		names, err = store.List()
+		if err != nil || len(names) != 0 {
+			t.Fatalf("secret-service List after delete = %v, %v", names, err)
+		}
+		if _, err := store.Get("bad/name"); err == nil {
+			t.Fatal("secret-service accepted invalid name")
+		}
+	} else if store != nil {
+		t.Fatalf("newSecretServiceStore returned %T on %s", store, runtime.GOOS)
 	}
 
 	// Direct methods cover the unavailable command and error branches.
