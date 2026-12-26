@@ -5,7 +5,6 @@ package netgw
 import (
 	"context"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -111,9 +110,11 @@ func TestAcceptReturnsWhenConnectionCloses(t *testing.T) {
 	go func() { done <- g.Accept(ctx, server) }()
 	_ = client.Close()
 	select {
-	case <-done:
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Accept succeeded on a closed connection")
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Accept did not return after the guest connection closed")
 	}
-	_ = os.ErrClosed
 }

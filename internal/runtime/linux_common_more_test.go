@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -126,7 +127,7 @@ func TestWithSerialAndShareAndCopyOutHelpers(t *testing.T) {
 	if err := withSerial(os.ErrDeadlineExceeded, runDir); err == nil || !strings.Contains(err.Error(), "boot output") {
 		t.Fatalf("withSerial = %v", err)
 	}
-	if err := withSerial(os.ErrDeadlineExceeded, filepath.Join(runDir, "missing")); err != os.ErrDeadlineExceeded {
+	if err := withSerial(os.ErrDeadlineExceeded, filepath.Join(runDir, "missing")); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("missing serial changed error: %v", err)
 	}
 	shares := []run.Share{
