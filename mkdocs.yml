@@ -1,9 +1,9 @@
 # The documentation site. MkDocs renders docs/ into dist/site, which
 # `vole pages deploy dist/site` publishes as a snapshot.
 #
-# The theme is the local docs-theme/ directory: the standard Vole palette and
-# typography, with no third-party theme or CDN in the build. It is the Rodent
-# documentation theme used by Vole.
+# The theme is the Rodent MkDocs theme package pinned in requirements.txt: the
+# standard Vole palette and typography, with no third-party theme or CDN in the
+# build. Project-only template overrides live in docs-overrides/.
 site_name: Paca
 site_description: Fast, ephemeral VMs for sandboxed workflows.
 site_url: https://paca.rodent.software/
@@ -24,13 +24,15 @@ repo_url: https://rodent.software/paca
 repo_name: rodent.software/paca
 
 theme:
-  name: null
-  custom_dir: docs-theme
-  locale: en
-  # MkDocs only renders a template as a static page when it is listed here. The
-  # site is served by Vole pages, which uses the 404 page for a missing path.
-  static_templates:
-    - 404.html
+  name: rodent
+  custom_dir: docs-overrides
+  brand_note: docs
+  favicon: assets/brand/favicon-32.png
+  favicon_dark: assets/brand/favicon-32-dark.png
+  favicon_svg: assets/brand/favicon.svg
+  social_card: assets/social-card.png
+  social_card_alt: Paca — Fast, ephemeral VMs for sandboxed workflows.
+  footer: Paca is free and open-source software under the Apache License 2.0.
 
 markdown_extensions:
   - toc:

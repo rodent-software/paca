@@ -10,6 +10,7 @@ MarkupSafe==3.0.4
 mergedeep==1.3.4
 mkdocs==1.6.1
 mkdocs-get-deps==0.2.2
+mkdocs-rodent @ git+https://rodent.software/mkdocs-rodent.git@fd1c97f8c2d8529db2845283c1fdd5063ddb4d9e
 packaging==26.3
 pathspec==1.1.1
 platformdirs==4.14.5
