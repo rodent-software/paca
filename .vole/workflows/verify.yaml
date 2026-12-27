@@ -123,9 +123,9 @@ jobs:
         timeout: 5m
       - name: markdown links
         run: python3 scripts/check-links.py
-      # The docs are a MkDocs site with a local theme, so a broken nav entry,
-      # template, or asset path fails here rather than on the pages deploy. The
-      # requirements are a full lock; the install needs the network the header
+      # The docs are a MkDocs site with the Rodent theme package, so a broken nav
+      # entry, template, or asset path fails here rather than on the pages deploy.
+      # The requirements are a full lock; the install needs the network the header
       # describes.
       - name: docs
         run: |
