@@ -23,6 +23,12 @@ version: 1
 on:
   push:
     branches: ["*"]
+# Supersede older runs of this workflow on the same branch instead of leaving
+# them queued or running behind a newer push.
+concurrency:
+  group: [workflow, branch]
+  policy: latest
+  cancel-in-progress: true
 jobs:
   verify:
     guest: linux-amd64

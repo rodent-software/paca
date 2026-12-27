@@ -15,6 +15,12 @@ name: Docs
 on:
   push:
     branches: [main]
+# Supersede older runs of this workflow on the same branch instead of leaving
+# them queued or running behind a newer push.
+concurrency:
+  group: [workflow, branch]
+  policy: latest
+  cancel-in-progress: true
 jobs:
   docs:
     name: Build and publish the site
