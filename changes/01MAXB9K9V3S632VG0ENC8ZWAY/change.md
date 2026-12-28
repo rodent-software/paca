@@ -1,11 +1,15 @@
 ---
 title: "Add software factory pilot workflows and agent image"
-state: open
+state: merged
 author: keenan
 base: main
 head: 6b00cc049953e6404565ae0bb90838fe597fa549
 head_ref: feature/factory-pilot
 created: 2026-12-28T03:32:20Z
+merged_base: 98ee3d85bfe6ccb4d8859ac62048acde82ff976e
+merged_head: 6b00cc049953e6404565ae0bb90838fe597fa549
+merged_by: keenan
+merged_at: 2026-12-28T03:51:54Z
 ---
 Add the first software-factory pilot configuration for Paca.
 
