@@ -1,11 +1,15 @@
 ---
 title: "ci: supersede older runs per branch and workflow"
-state: open
+state: merged
 author: keenan
 base: main
 head: 98ee3d85bfe6ccb4d8859ac62048acde82ff976e
 head_ref: ci/workflow-concurrency
 created: 2026-12-27T23:49:42Z
+merged_base: 1d02cbcd52f55345ce6b39d8d530a96b55177e5c
+merged_head: 98ee3d85bfe6ccb4d8859ac62048acde82ff976e
+merged_by: keenan
+merged_at: 2026-12-28T00:02:13Z
 ---
 Add workflow-level concurrency to the branch CI and docs workflows.
 
