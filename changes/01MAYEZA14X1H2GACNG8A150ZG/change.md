@@ -1,11 +1,15 @@
 ---
 title: "Reviewer posts validated inline comments"
-state: open
+state: merged
 author: keenan
 base: main
 head: 8876f4bffaadc8ecd42b4c320913921d242a28d7
 head_ref: fix/reviewer-inline-comments
 created: 2026-12-28T13:55:52Z
+merged_base: 6b00cc049953e6404565ae0bb90838fe597fa549
+merged_head: 8876f4bffaadc8ecd42b4c320913921d242a28d7
+merged_by: keenan
+merged_at: 2026-12-28T14:07:31Z
 ---
 The reviewer previously posted one flat summary comment because `.vole/agents/review.sh` captured Pi's prose verbatim and called `vole change comment` without an anchor.
 
