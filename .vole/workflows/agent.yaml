@@ -1,0 +1,34 @@
+# Implementation worker. Maintainers assign an issue to rodent-coder or mention
+# it in a comment; user text is pinned as data and read by .vole/agents/implement.sh.
+version: 1
+name: Coding agent
+description: Implement maintainer-assigned issues and replies with rodent-coder.
+on:
+  issue:
+    types: [opened, assigned]
+    assigned-to: [rodent-coder]
+    author:
+      role: maintainer
+  comment:
+    types: [created]
+    mentioned: [rodent-coder]
+    replied-to: [rodent-coder]
+    author:
+      role: maintainer
+concurrency:
+  group: [workflow, entity]
+  policy: latest
+  cancel-in-progress: true
+jobs:
+  agent:
+    name: Implement the issue
+    guest: linux-amd64
+    image-file: agent
+    runs-on: linux-kvm
+    network: bridge
+    timeout: 1h
+    acts-as: rodent-coder
+    secrets: [DEEPSEEK_API_KEY]
+    steps:
+      - name: implement
+        run: bash .vole/agents/implement.sh

@@ -1,0 +1,28 @@
+# Manual implementation entry point, kept separate from the event workflow so the
+# event workflow can serialize per issue entity.
+version: 1
+name: Coding agent (manual)
+description: Run rodent-coder for an issue id or number.
+on:
+  workflow-dispatch:
+    inputs:
+      issue:
+        description: Issue id or #number to work on
+        type: string
+        required: true
+concurrency:
+  group: [workflow, branch]
+  policy: queue
+jobs:
+  agent:
+    name: Implement the issue
+    guest: linux-amd64
+    image-file: agent
+    runs-on: linux-kvm
+    network: bridge
+    timeout: 1h
+    acts-as: rodent-coder
+    secrets: [DEEPSEEK_API_KEY]
+    steps:
+      - name: implement
+        run: bash .vole/agents/implement.sh

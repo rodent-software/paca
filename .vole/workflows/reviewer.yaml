@@ -1,0 +1,27 @@
+# Review worker. It runs after rodent-coder opens or updates a change request and
+# may only read the proposed commit and comment; humans still approve and merge.
+version: 1
+name: Change reviewer
+description: Review rodent-coder change requests with rodent-reviewer.
+on:
+  change-request:
+    types: [opened, updated]
+    author:
+      name: [rodent-coder]
+concurrency:
+  group: [workflow, entity]
+  policy: latest
+  cancel-in-progress: true
+jobs:
+  review:
+    name: Review the change
+    guest: linux-amd64
+    image-file: agent
+    runs-on: linux-kvm
+    network: bridge
+    timeout: 45m
+    acts-as: rodent-reviewer
+    secrets: [DEEPSEEK_API_KEY]
+    steps:
+      - name: review
+        run: bash .vole/agents/review.sh
