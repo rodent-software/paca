@@ -1,6 +1,6 @@
 ---
 title: "Smoke test review thread UX"
-state: open
+state: closed
 author: rodent-coder
 base: main
 head: 5ac0772947eb8df4a864ed3780fe00f47d366e94
