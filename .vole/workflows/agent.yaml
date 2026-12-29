@@ -22,6 +22,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   agent:
-    uses: factory/.vole/jobs/implement.yaml@b04abf5f10588e603b7f08ecc89439e534c3feec
+    uses: factory/.vole/jobs/implement.yaml@e6373ceb0388c77db430b37200e9f1b4e9064348
     secrets:
       DEEPSEEK_API_KEY: DEEPSEEK_API_KEY
