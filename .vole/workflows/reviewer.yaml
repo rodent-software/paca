@@ -1,5 +1,6 @@
 # Review worker. It runs after rodent-coder opens or updates a change request and
 # may only read the proposed commit and comment; humans still approve and merge.
+# The shared job definition lives in the factory repository at an exact commit.
 version: 1
 name: Change reviewer
 description: Review rodent-coder change requests with rodent-reviewer.
@@ -14,14 +15,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   review:
-    name: Review the change
-    guest: linux-amd64
-    image-file: agent
-    runs-on: linux-kvm
-    network: bridge
-    timeout: 45m
-    acts-as: rodent-reviewer
-    secrets: [DEEPSEEK_API_KEY]
-    steps:
-      - name: review
-        run: bash .vole/agents/review.sh
+    uses: factory/.vole/jobs/reviewer.yaml@b04abf5f10588e603b7f08ecc89439e534c3feec
+    secrets:
+      DEEPSEEK_API_KEY: DEEPSEEK_API_KEY

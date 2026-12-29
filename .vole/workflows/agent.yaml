@@ -1,5 +1,6 @@
 # Implementation worker. Maintainers assign an issue to rodent-coder or mention
-# it in a comment; user text is pinned as data and read by .vole/agents/implement.sh.
+# it in a comment; the shared job definition in the factory repository owns the
+# worker image and wrapper script, pinned at an exact commit.
 version: 1
 name: Coding agent
 description: Implement maintainer-assigned issues and replies with rodent-coder.
@@ -21,14 +22,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   agent:
-    name: Implement the issue
-    guest: linux-amd64
-    image-file: agent
-    runs-on: linux-kvm
-    network: bridge
-    timeout: 1h
-    acts-as: rodent-coder
-    secrets: [DEEPSEEK_API_KEY]
-    steps:
-      - name: implement
-        run: bash .vole/agents/implement.sh
+    uses: factory/.vole/jobs/implement.yaml@b04abf5f10588e603b7f08ecc89439e534c3feec
+    secrets:
+      DEEPSEEK_API_KEY: DEEPSEEK_API_KEY
