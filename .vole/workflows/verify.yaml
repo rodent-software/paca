@@ -151,7 +151,7 @@ jobs:
       - name: test
         run: |
           set -eu
-          CGO_ENABLED=1 go test -race -count=1 -p 8 -parallel 16 -covermode=atomic \
+          CGO_ENABLED=1 go test -race -count=1 -parallel 8 -covermode=atomic \
             -coverprofile="${TMPDIR:-/tmp}/paca-coverage.out" ./...
         timeout: 30m
       - name: coverage
@@ -172,7 +172,7 @@ jobs:
         run: go vet ./...
         timeout: 10m
       - name: test
-        run: go test -count=1 -p 8 -parallel 16 ./...
+        run: go test -count=1 -parallel 8 ./...
         timeout: 35m
 
   # Native Darwin tests on an Apple silicon host. The host is cgo, so it cannot
@@ -204,7 +204,7 @@ jobs:
         run: CGO_ENABLED=1 go vet ./...
         timeout: 10m
       - name: test
-        run: CGO_ENABLED=1 go test -count=1 -p 8 -parallel 16 ./...
+        run: CGO_ENABLED=1 go test -count=1 -parallel 8 ./...
         timeout: 30m
 
   # Native Windows tests on the Hyper-V/HCS runner. A Windows guest exercises the
