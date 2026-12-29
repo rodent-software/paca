@@ -1,6 +1,6 @@
 ---
 title: "Smoke test lemming orchestration library"
-state: open
+state: closed
 author: rodent-coder
 base: main
 head: 7ee905505791957a1215cf3e57e883f81aed1407
