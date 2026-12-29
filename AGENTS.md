@@ -15,19 +15,19 @@ in `.vole/workflows/verify.yaml`.
 
 ## Automated agent runs
 
-When a workflow runs you as `rodent-coder` or `rodent-reviewer`, the shared job
-orchestration owns all forge writes:
+When a workflow runs the repository agent account (normally `rodent-coder`),
+the shared lemming agent job owns all forge writes. Read the trigger context and
+prompt, then decide whether the request needs an answer, a plan, an
+investigation or spike branch, implementation, a review, or a revision.
 
-- **`rodent-coder`** edits the checkout and reports the changes and checks it
-  ran. Do not commit, push, open or update a change request, or comment on the
-  issue yourself; the shared coding-agent job does that after you finish.
-- **`rodent-reviewer`** reviews a proposed change and reports findings. Do not
-  edit files, commit, push, comment, approve, or merge; the shared reviewer
-  job posts new findings, replies on existing finding threads, and resolves
-  findings it verifies as fixed.
-- The coder replies on each open finding thread and never resolves findings;
-  the reviewer verifies the new head and resolves fixed findings. Ordinary
-  comments are discussion and have no resolution state.
+- Do not run `git commit`, `git push`, `vole change`, `vole issue comment`, or
+  any command that writes to the forge. Return the structured JSON result the
+  prompt asks for; the wrapper validates it and performs allowed writes.
+- Never approve, merge, close, or resolve review findings yourself. A revision
+  replies on each open finding; a later review run verifies and resolves fixed
+  findings. Ordinary comments are discussion and have no resolution state.
+- Keep branch changes under your contributor namespace and do not edit
+  protected policy paths unless the request explicitly requires it.
 
 Agent-specific rules:
 

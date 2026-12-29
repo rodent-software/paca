@@ -1,27 +1,33 @@
-# Implementation worker. Maintainers assign an issue to rodent-coder or mention
-# it in a comment; the shared job definition in the lemming repository owns the
-# worker image and orchestration binary, pinned at an exact commit.
+# One event router for the context-aware agent. The agent itself decides from
+# the trigger, prompt, and repository context whether to answer, plan, spike,
+# implement, review, or revise. The caller supplies its own bot identity and
+# the shared job definition is pinned at an exact commit.
 version: 1
-name: Coding agent
-description: Implement maintainer-assigned issues and replies with rodent-coder.
+name: Agent
+description: Run the context-aware repository agent for maintainer requests and agent change requests.
 on:
   issue:
     types: [opened, assigned]
     assigned-to: [rodent-coder]
     author:
       role: maintainer
+  change-request:
+    types: [opened, updated]
+    author:
+      name: [rodent-coder]
   comment:
     types: [created]
     mentioned: [rodent-coder]
     replied-to: [rodent-coder]
     author:
-      role: maintainer
+      role: contributor
 concurrency:
   group: [workflow, entity]
   policy: latest
   cancel-in-progress: true
 jobs:
   agent:
-    uses: lemming/.vole/jobs/implement.yaml@7ee433859802baba826deae67972f17f68e0da70
+    uses: lemming/.vole/jobs/agent.yaml@3c67501f1f44c110dae9b7a1d194411e05c14c07
+    acts-as: rodent-coder
     secrets:
       DEEPSEEK_API_KEY: DEEPSEEK_API_KEY
