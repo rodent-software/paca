@@ -19,6 +19,7 @@ on:
     types: [created]
     mentioned: [rodent-coder]
     replied-to: [rodent-coder]
+    include-self: true
     author:
       role: contributor
 concurrency:
@@ -27,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   agent:
-    uses: lemming/.vole/jobs/agent.yaml@3c67501f1f44c110dae9b7a1d194411e05c14c07
+    uses: lemming/.vole/jobs/agent.yaml@77df965d2f9ba95913e774711aa6c1b39292a26f
     acts-as: rodent-coder
     secrets:
       DEEPSEEK_API_KEY: DEEPSEEK_API_KEY
