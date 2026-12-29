@@ -15,6 +15,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   review:
-    uses: lemming/.vole/jobs/reviewer.yaml@e360f571ad113e147767082b074e9ad21f7c46c0
+    uses: lemming/.vole/jobs/reviewer.yaml@7ee433859802baba826deae67972f17f68e0da70
     secrets:
       DEEPSEEK_API_KEY: DEEPSEEK_API_KEY
