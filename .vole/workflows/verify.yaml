@@ -145,10 +145,13 @@ jobs:
       # image sets CGO_ENABLED=0 for every other step, so it is turned back on
       # here. The coverage profile is checked by the next step, which keeps a
       # change from lowering the tested statement total without noticing.
+      # Integration tests wait on child processes, so give them more parallelism
+      # than the guest CPU count alone would allow; Go defaults -p and -parallel
+      # to GOMAXPROCS.
       - name: test
         run: |
           set -eu
-          CGO_ENABLED=1 go test -race -count=1 -covermode=atomic \
+          CGO_ENABLED=1 go test -race -count=1 -p 8 -parallel 16 -covermode=atomic \
             -coverprofile="${TMPDIR:-/tmp}/paca-coverage.out" ./...
         timeout: 30m
       - name: coverage
@@ -169,7 +172,7 @@ jobs:
         run: go vet ./...
         timeout: 10m
       - name: test
-        run: go test -count=1 ./...
+        run: go test -count=1 -p 8 -parallel 16 ./...
         timeout: 35m
 
   # Native Darwin tests on an Apple silicon host. The host is cgo, so it cannot
@@ -201,7 +204,7 @@ jobs:
         run: CGO_ENABLED=1 go vet ./...
         timeout: 10m
       - name: test
-        run: CGO_ENABLED=1 go test -count=1 ./...
+        run: CGO_ENABLED=1 go test -count=1 -p 8 -parallel 16 ./...
         timeout: 30m
 
   # Native Windows tests on the Hyper-V/HCS runner. A Windows guest exercises the
