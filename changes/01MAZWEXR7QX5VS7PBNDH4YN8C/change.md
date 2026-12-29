@@ -1,6 +1,6 @@
 ---
 title: "Smoke test shared Go factory"
-state: open
+state: closed
 author: rodent-coder
 base: main
 head: 3fd7dff30121c004226ccacf0295815c82f3aa14
