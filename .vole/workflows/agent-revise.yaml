@@ -1,0 +1,20 @@
+# Change reviser. The reviewer's summary mentions rodent-coder only when open
+# findings remain; this run addresses them on the existing change request branch.
+version: 1
+name: Change reviser
+description: Address open review findings on rodent-coder change requests.
+on:
+  comment:
+    types: [created]
+    mentioned: [rodent-coder]
+    author:
+      name: [rodent-reviewer]
+concurrency:
+  group: [workflow, entity]
+  policy: latest
+  cancel-in-progress: true
+jobs:
+  revise:
+    uses: lemming/.vole/jobs/implement.yaml@ccf1db9673f5a0f469b8556bcba62ef451546f80
+    secrets:
+      DEEPSEEK_API_KEY: DEEPSEEK_API_KEY

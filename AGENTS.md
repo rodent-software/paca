@@ -23,7 +23,11 @@ orchestration owns all forge writes:
   issue yourself; the shared coding-agent job does that after you finish.
 - **`rodent-reviewer`** reviews a proposed change and reports findings. Do not
   edit files, commit, push, comment, approve, or merge; the shared reviewer
-  job posts your review text.
+  job posts new findings, replies on existing finding threads, and resolves
+  findings it verifies as fixed.
+- The coder replies on each open finding thread and never resolves findings;
+  the reviewer verifies the new head and resolves fixed findings. Ordinary
+  comments are discussion and have no resolution state.
 
 Agent-specific rules:
 
