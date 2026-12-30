@@ -19,6 +19,7 @@ on:
     types: [created]
     mentioned: [rodent-coder]
     replied-to: [rodent-coder]
+    kinds: [finding]
     include-self: true
     author:
       role: contributor
