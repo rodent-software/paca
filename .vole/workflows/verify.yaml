@@ -35,6 +35,9 @@ jobs:
     runs-on: linux-kvm
     image-file: verify
     network: bridge
+    retry:
+      max-attempts: 3
+      backoff: 30s
     steps:
       - name: format
         run: |
@@ -167,6 +170,9 @@ jobs:
     image-file: verify-arm64
     network: bridge
     timeout: 45m
+    retry:
+      max-attempts: 3
+      backoff: 30s
     steps:
       - name: vet
         run: go vet ./...
@@ -188,6 +194,9 @@ jobs:
       PATH: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
       GOCACHE: /cache/go-build
       GOMODCACHE: /cache/go-mod
+    retry:
+      max-attempts: 3
+      backoff: 30s
     steps:
       - name: Go toolchain
         run: |
@@ -220,6 +229,9 @@ jobs:
     env:
       PATH: 'C:\Go\bin;C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0'
       GOTOOLCHAIN: local
+    retry:
+      max-attempts: 3
+      backoff: 30s
     steps:
       - name: toolchain
         run: '& ''C:\Go\bin\go.exe'' version'

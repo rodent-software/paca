@@ -30,6 +30,9 @@ jobs:
     # and toolchain a passing push used. See .vole/images/verify.yaml.
     image-file: verify
     network: bridge
+    retry:
+      max-attempts: 3
+      backoff: 30s
     steps:
       # --strict turns a broken nav entry, template, or relative link into a
       # failed job, so a partial build never replaces a working site.

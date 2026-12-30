@@ -34,6 +34,9 @@ jobs:
     image-file: release
     network: bridge
     secrets: [RELEASE_GPG_KEY]
+    retry:
+      max-attempts: 2
+      backoff: 30s
     steps:
       # A tag can point at a commit that never passed branch CI. Fail before
       # anything is built, because release files cannot be removed afterwards.

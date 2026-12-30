@@ -40,6 +40,9 @@ jobs:
     network: bridge
     env:
       PATH: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    retry:
+      max-attempts: 2
+      backoff: 30s
     steps:
       - name: Go toolchain
         run: |

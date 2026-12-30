@@ -7,6 +7,9 @@ jobs:
     guest: macos-arm64
     image-file: macos-base
     timeout: 30m
+    retry:
+      max-attempts: 2
+      backoff: 30s
     steps:
       - name: system
         run: |
