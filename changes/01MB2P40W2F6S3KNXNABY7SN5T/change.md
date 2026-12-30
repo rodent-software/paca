@@ -3,7 +3,7 @@ title: "Wire conflict repair into the agent workflow"
 state: open
 author: rodent-coder
 base: main
-head: 2946e6f6b0668789f7f3d63a9987ad3b35c03d93
+head: 2f4daa5df84a83310b0f3ff8a4ce052c30bdf9ae
 head_ref: contrib/rodent-coder/wire-conflict-repair
 created: 2026-12-30T05:17:44Z
 ---
