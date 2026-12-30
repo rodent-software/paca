@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   agent:
-    uses: lemming/.vole/jobs/agent.yaml@faf68486525aa2addd3023b782822c8f28597cf1
+    uses: lemming/.vole/jobs/agent.yaml@fe68c4cc5b6b98576ea088a664bfdc4be452c0fa
     acts-as: rodent-coder
     secrets:
       DEEPSEEK_API_KEY: DEEPSEEK_API_KEY
