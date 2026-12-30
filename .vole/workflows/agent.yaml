@@ -12,7 +12,7 @@ on:
     author:
       role: maintainer
   change-request:
-    types: [opened, updated]
+    types: [opened, updated, conflicted]
     author:
       name: [rodent-coder]
   comment:
@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   agent:
-    uses: lemming/.vole/jobs/agent.yaml@0df0a36160712575865c4b47069c745ae67af645
+    uses: lemming/.vole/jobs/agent.yaml@faf68486525aa2addd3023b782822c8f28597cf1
     acts-as: rodent-coder
     secrets:
       DEEPSEEK_API_KEY: DEEPSEEK_API_KEY
