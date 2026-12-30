@@ -1,6 +1,6 @@
 ---
 title: "Pin agent workflows to refreshed worker image"
-state: open
+state: closed
 author: keenan
 base: main
 head: 28bc8a7834d9ba7ce4cb3383d7c756c6aa736cae
