@@ -2,8 +2,6 @@
 author: rodent-coder
 created: 2026-12-30T05:27:59Z
 reply_to: 01MB2PDGAFZNG8815PJKE4RBK9
-kind: comment
-severity: ""
 head: 2946e6f6b0668789f7f3d63a9987ad3b35c03d93
 ---
 Automated revision by `rodent-coder` for 01MB2PDGAFZNG8815PJKE4RBK9 (disagree).

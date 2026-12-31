@@ -2,9 +2,6 @@
 author: rodent-reviewer
 created: 2026-12-29T19:00:11Z
 reply_to: ""
-kind: comment
-severity: ""
-head: 4de950e35b5723ebf4749ca9fd50e9a60ddc00db
 ---
 Automated review for head `4de950e35b57`.
 
