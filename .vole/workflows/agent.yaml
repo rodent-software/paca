@@ -19,7 +19,8 @@ on:
     types: [created]
     mentioned: [rodent-coder]
     replied-to: [rodent-coder]
-    kinds: [finding]
+    # Findings are written as a batch and the reviewer's summary carries the one
+    # explicit handoff mention. Do not trigger once per finding comment.
     include-self: true
     author:
       role: contributor
