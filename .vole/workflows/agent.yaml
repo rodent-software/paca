@@ -15,6 +15,11 @@ on:
     types: [opened, updated, conflicted]
     author:
       name: [rodent-coder]
+  change-request-review:
+    types: [submitted]
+    states: [changes_requested]
+    author:
+      name: [rodent-coder]
   comment:
     types: [created]
     mentioned: [rodent-coder]
