@@ -29,13 +29,24 @@ build:
         go version
     - run: |
         set -eu
+        cd /tmp
+        curl -fsSLO https://github.com/goreleaser/nfpm/releases/download/v2.48.0/nfpm_2.48.0_Linux_x86_64.tar.gz
+        echo '6d7f9a28b2f397934403950fcbba83f598b08d02edbe79a0815b3b4897341750  nfpm_2.48.0_Linux_x86_64.tar.gz' | sha256sum -c -
+        mkdir -p /tmp/nfpm
+        tar -xzf nfpm_2.48.0_Linux_x86_64.tar.gz -C /tmp/nfpm
+        install -m 0755 /tmp/nfpm/nfpm /usr/local/bin/nfpm
+        rm -rf /tmp/nfpm nfpm_2.48.0_Linux_x86_64.tar.gz
+        curl -fsSLO https://github.com/CycloneDX/cyclonedx-gomod/releases/download/v1.9.0/cyclonedx-gomod_1.9.0_linux_amd64.tar.gz
+        echo 'e6d3b3a409b1c84ccef79ad15f9127d80c430a92d5c4f9e621bc2f0f3ee6d423  cyclonedx-gomod_1.9.0_linux_amd64.tar.gz' | sha256sum -c -
+        mkdir -p /tmp/cdx
+        tar -xzf cyclonedx-gomod_1.9.0_linux_amd64.tar.gz -C /tmp/cdx
+        install -m 0755 /tmp/cdx/cyclonedx-gomod /usr/local/bin/cyclonedx-gomod
+        rm -rf /tmp/cdx cyclonedx-gomod_1.9.0_linux_amd64.tar.gz
         export GOTOOLCHAIN=local
         export GOMAXPROCS=2
         export GOMODCACHE=/tmp/go-mod
         export GOCACHE=/tmp/go-build
         export GOBIN=/usr/local/bin
-        go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
-        go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0
         go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
         rm -rf /tmp/go-mod /tmp/go-build
         ls -l /usr/local/bin/nfpm /usr/local/bin/cyclonedx-gomod /usr/local/bin/govulncheck
