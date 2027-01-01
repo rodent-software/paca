@@ -48,7 +48,7 @@ jobs:
             exit 1
           fi
       - name: lint
-        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+        run: golangci-lint run ./...
         timeout: 15m
       - name: vet
         run: go vet ./...
@@ -109,8 +109,8 @@ jobs:
       - name: licenses
         run: |
           set -eu
-          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0 \
-            app -json -noserial -std -licenses -main cmd/paca -output "${TMPDIR:-/tmp}/paca-licenses.json" .
+          cyclonedx-gomod app -json -noserial -std -licenses -main cmd/paca \
+            -output "${TMPDIR:-/tmp}/paca-licenses.json" .
           python3 scripts/check-licenses.py "${TMPDIR:-/tmp}/paca-licenses.json"
         timeout: 15m
       # A new reachable standard-library or dependency vulnerability fails the
@@ -119,7 +119,7 @@ jobs:
       # the header describes. A vulnerability the code cannot reach is reported
       # and does not fail the build; only a reachable one is a finding.
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        run: govulncheck ./...
         timeout: 15m
       - name: install script
         run: scripts/check-install.sh
@@ -154,7 +154,7 @@ jobs:
       - name: test
         run: |
           set -eu
-          CGO_ENABLED=1 go test -race -count=1 -parallel 8 -covermode=atomic \
+          CGO_ENABLED=1 go test -race -count=1 -parallel 16 -covermode=atomic \
             -coverprofile="${TMPDIR:-/tmp}/paca-coverage.out" ./...
         timeout: 30m
       - name: coverage
@@ -178,12 +178,12 @@ jobs:
         run: go vet ./...
         timeout: 10m
       - name: test
-        run: go test -count=1 -parallel 8 ./...
+        run: go test -count=1 -parallel 16 ./...
         timeout: 35m
 
   # Native Darwin tests on an Apple silicon host. The host is cgo, so it cannot
-  # be cross-compiled and its tests cannot run on Linux; CLT comes from
-  # macos-base and Go is installed into the disposable guest per run.
+  # be cross-compiled and its tests cannot run on Linux; CLT and Go come from
+  # macos-base.
   macos:
     name: macOS arm64 tests
     guest: macos-arm64
@@ -198,22 +198,11 @@ jobs:
       max-attempts: 3
       backoff: 30s
     steps:
-      - name: Go toolchain
-        run: |
-          set -eu
-          curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.4.darwin-arm64.tar.gz
-          sudo rm -rf /usr/local/go
-          sudo tar -C /usr/local -xzf /tmp/go.tar.gz
-          rm -f /tmp/go.tar.gz
-          sudo ln -sf /usr/local/go/bin/go /usr/local/bin/go
-          sudo ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
-          go version
-        timeout: 10m
       - name: vet
         run: CGO_ENABLED=1 go vet ./...
         timeout: 10m
       - name: test
-        run: CGO_ENABLED=1 go test -count=1 -parallel 8 ./...
+        run: CGO_ENABLED=1 go test -count=1 -parallel 16 ./...
         timeout: 30m
 
   # Native Windows tests on the Hyper-V/HCS runner. A Windows guest exercises the

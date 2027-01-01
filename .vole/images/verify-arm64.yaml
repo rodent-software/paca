@@ -19,13 +19,13 @@ build:
         apt-get install -y --no-install-recommends build-essential git ca-certificates curl xz-utils python3
         rm -rf /var/lib/apt/lists/*
         cd /tmp
-        curl -fsSLO https://go.dev/dl/go1.27.4.linux-arm64.tar.gz
+        curl -fsSLO https://go.dev/dl/go1.27.5.linux-arm64.tar.gz
         expected=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' |
-          python3 -c 'import json,sys; print(next(f["sha256"] for r in json.load(sys.stdin) if r["version"] == "go1.27.4" for f in r["files"] if f["filename"] == "go1.27.4.linux-arm64.tar.gz"))')
-        echo "$expected  go1.27.4.linux-arm64.tar.gz" | sha256sum -c -
+          python3 -c 'import json,sys; print(next(f["sha256"] for r in json.load(sys.stdin) if r["version"] == "go1.27.5" for f in r["files"] if f["filename"] == "go1.27.5.linux-arm64.tar.gz"))')
+        echo "$expected  go1.27.5.linux-arm64.tar.gz" | sha256sum -c -
         rm -rf /usr/local/go
-        tar --no-same-owner -C /usr/local -xzf go1.27.4.linux-arm64.tar.gz
-        rm -f go1.27.4.linux-arm64.tar.gz
+        tar --no-same-owner -C /usr/local -xzf go1.27.5.linux-arm64.tar.gz
+        rm -f go1.27.5.linux-arm64.tar.gz
         ln -sf /usr/local/go/bin/go /usr/local/bin/go
         ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
         go version

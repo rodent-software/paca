@@ -75,8 +75,8 @@ their PacaFiles on the host when needed.
 
 Vole builds a macOS guest from a self-contained repository `image-file`
 definition. Paca's verify and release workflows share
-`.vole/images/macos-base.yaml`, which installs the Command Line Tools after
-bootstrapping from the built-in restore image catalog. A runner that does not
+`.vole/images/macos-base.yaml`, which installs the Command Line Tools and Go
+toolchain after bootstrapping from the built-in restore image catalog. A runner that does not
 have the definition's digest-named image yet builds it on the first job and
 reuses it afterward. Before pushing a release tag on that runner, run
 `scripts/check-macos-release.sh`; it checks the host, disk space, and definition

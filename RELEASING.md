@@ -80,8 +80,9 @@ vole run cancel <queued-macos-run-id>
 ```
 
 The release job requires bridge networking to download Go modules and pinned
-build tools, and the `RELEASE_GPG_KEY` repository secret. The macOS job's first
-step installs the pinned Go toolchain into the macOS release guest.
+build tools, and the `RELEASE_GPG_KEY` repository secret. The macOS base image
+carries the pinned Go toolchain, so the macOS release job does not download one
+per run.
 
 Reproduce the Linux half from a tagged checkout:
 

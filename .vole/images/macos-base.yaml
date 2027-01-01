@@ -4,8 +4,8 @@
 # with a Paca binary that has the Virtualization.framework entitlement and the
 # built-in restore image catalog. Vole pins this file's bytes when the run is queued, and builds it locally
 # when its digest-named image is missing. The first job downloads and verifies the restore image, installs
-# macOS, installs the Command Line Tools needed by cgo and git, and commits the
-# image. Later jobs reuse it until the runner's image age prune removes it.
+# macOS, installs the Command Line Tools needed by cgo and git, installs the Go
+# 1.27.5 toolchain, and commits the image. Later jobs reuse it until the runner's image age prune removes it.
 #
 # This is a Pacafile; Vole validates its policy before the run is queued. Only
 # run steps are allowed here, so the image has no context to copy from.
@@ -15,8 +15,8 @@ resources:
   disk: 64GiB
 build:
   # The build steps run as root so softwareupdate can install the Command Line
-  # Tools without interactive sudo. Vole runs job steps as admin, so this also
-  # grants admin passwordless sudo for the release workflow's Go install step.
+  # Tools without interactive sudo. Vole runs job steps as admin, so the sudoers
+  # drop-in keeps maintenance steps that need root non-interactive.
   user: root
   network: nat
   shell: /bin/sh -ec
@@ -36,6 +36,17 @@ build:
         /usr/bin/xcrun --show-sdk-path
         /usr/bin/clang --version
         /usr/bin/git --version
+    - run: |
+        set -eu
+        cd /tmp
+        curl -fsSL -o go.tar.gz https://go.dev/dl/go1.27.5.darwin-arm64.tar.gz
+        printf '%s  %s\n' 'fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0' go.tar.gz | shasum -a 256 -c -
+        rm -rf /usr/local/go
+        tar -C /usr/local -xzf go.tar.gz
+        rm -f go.tar.gz
+        ln -sf /usr/local/go/bin/go /usr/local/bin/go
+        ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+        go version
     - run: |
         set -eu
         install -d -m 0755 /etc/sudoers.d

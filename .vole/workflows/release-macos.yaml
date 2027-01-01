@@ -34,7 +34,7 @@ jobs:
   macos:
     # The Darwin host links Virtualization.framework through cgo. It is built
     # where the SDK is: an Apple silicon runner, in the macOS guest built by
-    # .vole/images/macos-base.yaml, which has the Command Line Tools but not Go.
+    # .vole/images/macos-base.yaml, which carries the Command Line Tools and Go.
     guest: macos-arm64
     image-file: macos-base
     network: bridge
@@ -44,19 +44,6 @@ jobs:
       max-attempts: 2
       backoff: 30s
     steps:
-      - name: Go toolchain
-        run: |
-          set -eu
-          sudo=
-          [ "$(id -u)" -eq 0 ] || sudo=sudo
-          curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.4.darwin-arm64.tar.gz
-          $sudo rm -rf /usr/local/go
-          $sudo tar -C /usr/local -xzf /tmp/go.tar.gz
-          rm -f /tmp/go.tar.gz
-          $sudo ln -sf /usr/local/go/bin/go /usr/local/bin/go
-          $sudo ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
-          go version
-        timeout: 10m
       - name: build binaries
         run: |
           set -eu

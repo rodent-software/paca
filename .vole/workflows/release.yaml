@@ -48,7 +48,7 @@ jobs:
       # pinned scanner and the pinned build image mean the answer here is the answer
       # the release was built with.
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        run: govulncheck ./...
         timeout: 15m
       - name: build binaries
         run: |
@@ -99,7 +99,7 @@ jobs:
                 *) pkg_version="$VERSION" ;;
               esac
               ARCH="$arch" VERSION="$pkg_version" \
-                go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0 package -f packaging/nfpm.yaml -p "$format" -t dist
+                nfpm package -f packaging/nfpm.yaml -p "$format" -t dist
             done
           done
           ls -l dist
@@ -175,8 +175,8 @@ jobs:
           fi
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           out="dist/paca-$VERSION.sbom.cdx.json"
-          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0 \
-            app -json -noserial -std -licenses -main cmd/paca -output "$out" .
+          cyclonedx-gomod app -json -noserial -std -licenses -main cmd/paca \
+            -output "$out" .
           # The tool stamps the build clock into metadata.timestamp. The tag's
           # commit time is what the rest of the release uses, so both builds of
           # one tag produce the same file; nothing else in it comes from the
