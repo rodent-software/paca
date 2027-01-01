@@ -30,6 +30,7 @@ build:
     - run: |
         set -eu
         export GOTOOLCHAIN=local
+        export GOMAXPROCS=2
         export GOMODCACHE=/tmp/go-mod
         export GOCACHE=/tmp/go-build
         export GOBIN=/usr/local/bin

@@ -31,11 +31,17 @@ build:
         go version
     - run: |
         set -eu
+        cd /tmp
+        curl -fsSLO https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz
+        echo '9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  golangci-lint-2.16.0-linux-amd64.tar.gz' | sha256sum -c -
+        tar -xzf golangci-lint-2.16.0-linux-amd64.tar.gz
+        install -m 0755 golangci-lint-2.16.0-linux-amd64/golangci-lint /usr/local/bin/golangci-lint
+        rm -rf golangci-lint-2.16.0-linux-amd64 golangci-lint-2.16.0-linux-amd64.tar.gz
         export GOTOOLCHAIN=local
+        export GOMAXPROCS=2
         export GOMODCACHE=/tmp/go-mod
         export GOCACHE=/tmp/go-build
         export GOBIN=/usr/local/bin
-        go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
         go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0
         go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
         rm -rf /tmp/go-mod /tmp/go-build
