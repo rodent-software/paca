@@ -3,7 +3,7 @@ title: "Fix Linux guest copy-out hang with bounded timeout and cleanup"
 state: open
 author: rodent-coder
 base: main
-head: 2144f8430e5fa7be261db988536fb001849b0657
+head: cdcdb28530398b5c66a7ef345e948e046146c9a7
 head_ref: agent/rodent-coder/issue-01MBA5M30D909DN4H7EDQ3PJTG
 closes:
   - 01MBA5M30D909DN4H7EDQ3PJTG
