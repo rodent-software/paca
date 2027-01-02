@@ -1,6 +1,6 @@
 ---
 title: "paca cp copy-out intermittently hangs with partial extraction"
-state: open
+state: closed
 author: keenan
 created: 2027-01-02T03:03:20Z
 assignees:
