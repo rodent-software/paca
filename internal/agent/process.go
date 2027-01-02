@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 
 	"rodent.software/paca/internal/protocol"
@@ -12,17 +13,16 @@ import (
 // process started through os/exec. Platform files supply signal delivery and
 // exit-status decoding.
 type execProcess struct {
-	cmd          *exec.Cmd
-	stdin        io.WriteCloser
-	stdout       io.ReadCloser
-	stderr       io.ReadCloser
-	stdoutWriter *io.PipeWriter
-	stderrWriter *io.PipeWriter
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout io.ReadCloser
+	stderr io.ReadCloser
 }
 
-// startProcess wires stdin/stdout/stderr and starts cmd. The io.Pipe approach
-// (rather than StdoutPipe) lets Wait drain the copy goroutines before closing
-// the read ends, so buffered output is not discarded when the child exits.
+// startProcess wires stdin/stdout/stderr and starts cmd. The child writes
+// directly to *os.File pipes, so cmd.Wait only reaps the process and does not
+// wait on output-copy goroutines. The session pumps keep reading the parent
+// read ends; a grandchild that inherits the write ends cannot block Wait.
 func startProcess(cmd *exec.Cmd, request protocol.ExecRequest) (*execProcess, error) {
 	process := &execProcess{cmd: cmd}
 	if request.Stdin {
@@ -32,18 +32,32 @@ func startProcess(cmd *exec.Cmd, request protocol.ExecRequest) (*execProcess, er
 		}
 		process.stdin = stdin
 	}
-	stdoutReader, stdoutWriter := io.Pipe()
-	stderrReader, stderrWriter := io.Pipe()
+	stdoutReader, stdoutWriter, err := os.Pipe()
+	if err != nil {
+		process.closePipes()
+		return nil, fmt.Errorf("stdout pipe: %w", err)
+	}
+	stderrReader, stderrWriter, err := os.Pipe()
+	if err != nil {
+		_ = stdoutReader.Close()
+		_ = stdoutWriter.Close()
+		process.closePipes()
+		return nil, fmt.Errorf("stderr pipe: %w", err)
+	}
 	cmd.Stdout = stdoutWriter
 	cmd.Stderr = stderrWriter
 	process.stdout = stdoutReader
 	process.stderr = stderrReader
-	process.stdoutWriter = stdoutWriter
-	process.stderrWriter = stderrWriter
 	if err := cmd.Start(); err != nil {
+		_ = stdoutWriter.Close()
+		_ = stderrWriter.Close()
 		process.closePipes()
 		return nil, fmt.Errorf("spawn: %w", err)
 	}
+	// Close the parent's copies of the child's write ends so the pumps see
+	// EOF when the child and any descendants close them.
+	_ = stdoutWriter.Close()
+	_ = stderrWriter.Close()
 	return process, nil
 }
 
@@ -62,12 +76,6 @@ func (p *execProcess) Signal(signal int32) error { return signalProcess(p, signa
 
 func (p *execProcess) Wait() int32 {
 	err := p.cmd.Wait()
-	if p.stdoutWriter != nil {
-		_ = p.stdoutWriter.Close()
-	}
-	if p.stderrWriter != nil {
-		_ = p.stderrWriter.Close()
-	}
 	return processExitStatus(p.cmd, err)
 }
 
@@ -79,12 +87,6 @@ func (p *execProcess) Close() error {
 func (p *execProcess) closePipes() {
 	if p.stdin != nil {
 		_ = p.stdin.Close()
-	}
-	if p.stdoutWriter != nil {
-		_ = p.stdoutWriter.Close()
-	}
-	if p.stderrWriter != nil {
-		_ = p.stderrWriter.Close()
 	}
 	if p.stdout != nil {
 		_ = p.stdout.Close()

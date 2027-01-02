@@ -105,6 +105,45 @@ func writeExecExit(conn *protocol.Conn, status int32) {
 	_ = conn.WriteFrame(protocol.Frame{Type: protocol.FrameExit, Payload: data})
 }
 
+func rawTarSymlink(t *testing.T, name, target string) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	tw := tar.NewWriter(&buffer)
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o777, Typeflag: tar.TypeSymlink, Linkname: target}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func rawTarReadOnlyRoot(t *testing.T, entries map[string]string, dirs ...string) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	tw := tar.NewWriter(&buffer)
+	if err := tw.WriteHeader(&tar.Header{Name: ".", Mode: 0o555, Typeflag: tar.TypeDir}); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range dirs {
+		if err := tw.WriteHeader(&tar.Header{Name: dir, Mode: 0o555, Typeflag: tar.TypeDir}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
 func rawTar(t *testing.T, entries map[string]string, dirs ...string) []byte {
 	t.Helper()
 	var buffer bytes.Buffer
@@ -505,6 +544,111 @@ func TestCopyOutLinuxGuestBackpressuredHostTarTimesOut(t *testing.T) {
 			t.Fatalf("fake tar process %d was not killed", pidInt)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestCopyOutLinuxGuestReadOnlySourceMergesIntoExistingDirectory(t *testing.T) {
+	homeDir, _ := serveGuestControl(t, "copyout-readonly-merge", func(index int, conn *protocol.Conn) {
+		if index == 0 {
+			_, _ = readExecRequest(t, conn)
+			writeExecExit(conn, 0)
+			return
+		}
+		_, _ = readExecRequest(t, conn)
+		_ = conn.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: rawTarReadOnlyRoot(t,
+			map[string]string{"./sub/new.txt": "new", "./top.txt": "top"},
+			"./sub")})
+		writeExecExit(conn, 0)
+	})
+	destination := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(destination, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(destination, "keep.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyOutLinuxGuest(homeDir, "copyout-readonly-merge", "/guest/tree", destination, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"keep.txt": "keep", "top.txt": "top", "sub/new.txt": "new",
+	} {
+		data, err := os.ReadFile(filepath.Join(destination, path))
+		if err != nil || string(data) != want {
+			t.Fatalf("%s = %q, %v; want %q", path, data, err, want)
+		}
+	}
+	if matches, _ := filepath.Glob(filepath.Join(destination, ".paca-copy-*")); len(matches) != 0 {
+		t.Fatalf("staging directories left behind: %v", matches)
+	}
+}
+
+func TestCopyOutLinuxGuestNewDirectoryPreservesReadOnlyMode(t *testing.T) {
+	homeDir, _ := serveGuestControl(t, "copyout-readonly-new", func(index int, conn *protocol.Conn) {
+		if index == 0 {
+			_, _ = readExecRequest(t, conn)
+			writeExecExit(conn, 0)
+			return
+		}
+		_, _ = readExecRequest(t, conn)
+		_ = conn.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: rawTarReadOnlyRoot(t,
+			map[string]string{"./file.txt": "body"})})
+		writeExecExit(conn, 0)
+	})
+	parent := t.TempDir()
+	destination := filepath.Join(parent, "out")
+	t.Cleanup(func() { _ = os.Chmod(destination, 0o755) })
+	if err := copyOutLinuxGuest(homeDir, "copyout-readonly-new", "/guest/tree", destination, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o555 {
+		t.Fatalf("destination mode = %o, want 555", info.Mode().Perm())
+	}
+	data, err := os.ReadFile(filepath.Join(destination, "file.txt"))
+	if err != nil || string(data) != "body" {
+		t.Fatalf("copied file = %q, %v", data, err)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(parent, ".paca-copy-*")); len(matches) != 0 {
+		t.Fatalf("staging directories left behind: %v", matches)
+	}
+}
+
+func TestCopyOutLinuxGuestFileSymlink(t *testing.T) {
+	homeDir, _ := serveGuestControl(t, "copyout-symlink", func(index int, conn *protocol.Conn) {
+		if index == 0 {
+			_, _ = readExecRequest(t, conn)
+			writeExecExit(conn, 1)
+			return
+		}
+		request, _ := readExecRequest(t, conn)
+		if !strings.Contains(request.Command[2], "'link.txt'") {
+			t.Errorf("copy command = %q", request.Command[2])
+		}
+		_ = conn.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: rawTarSymlink(t, "link.txt", "missing/relative-target")})
+		writeExecExit(conn, 0)
+	})
+	parent := t.TempDir()
+	destination := filepath.Join(parent, "link.txt")
+	if err := copyOutLinuxGuest(homeDir, "copyout-symlink", "/guest/link.txt", destination, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("destination mode = %v, want symlink", info.Mode())
+	}
+	target, err := os.Readlink(destination)
+	if err != nil || target != "missing/relative-target" {
+		t.Fatalf("symlink target = %q, %v", target, err)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(parent, ".paca-copy-*")); len(matches) != 0 {
+		t.Fatalf("staging directories left behind: %v", matches)
 	}
 }
 

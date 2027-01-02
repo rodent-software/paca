@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -189,7 +190,7 @@ func copyOutLinuxGuest(homeDir, name, guestPath, hostPath string, timeout time.D
 	}
 	committed := false
 	defer func() {
-		_ = os.RemoveAll(stage)
+		removeStagingTree(stage)
 		if !committed && removeEmptyDest {
 			_ = os.Remove(hostPath)
 		}
@@ -402,10 +403,86 @@ func copyOutLinuxGuest(homeDir, name, guestPath, hostPath string, timeout time.D
 	return nil
 }
 
+type stagedDir struct {
+	path string
+	mode os.FileMode
+}
+
+// makeStagingTreeWritable makes every staged directory owner-accessible so
+// merge and cleanup can move entries out of read-only guest directories.
+func makeStagingTreeWritable(root string) ([]stagedDir, error) {
+	var changed []stagedDir
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		mode := info.Mode()
+		if mode.Perm()|0o700 == mode.Perm() {
+			return nil
+		}
+		changed = append(changed, stagedDir{path: path, mode: mode})
+		return os.Chmod(path, mode|0o700)
+	})
+	return changed, err
+}
+
+func restoreStagedDirModes(saved []stagedDir) error {
+	for i := len(saved) - 1; i >= 0; i-- {
+		if err := os.Chmod(saved[i].path, saved[i].mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func restoreMovedDirModes(stage, destination string, saved []stagedDir) error {
+	for i := len(saved) - 1; i >= 0; i-- {
+		dir := saved[i]
+		if dir.path == stage {
+			continue
+		}
+		if _, err := os.Lstat(dir.path); err == nil {
+			// The directory merged into an existing destination directory,
+			// which keeps its own metadata.
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		rel, err := filepath.Rel(stage, dir.path)
+		if err != nil {
+			return err
+		}
+		targetPath := filepath.Join(destination, rel)
+		info, err := os.Lstat(targetPath)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			continue
+		}
+		if err := os.Chmod(targetPath, dir.mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func removeStagingTree(root string) {
+	_, _ = makeStagingTreeWritable(root)
+	_ = os.RemoveAll(root)
+}
+
 func commitCopyOutStage(stage, target string, isDir, merge, removeEmptyDest bool, guestBase string) error {
 	if !isDir {
 		source := filepath.Join(stage, guestBase)
-		if _, err := os.Stat(source); err != nil {
+		if _, err := os.Lstat(source); err != nil {
 			return fmt.Errorf("copy-out extract: %w", err)
 		}
 		if err := os.Rename(source, target); err != nil {
@@ -413,7 +490,14 @@ func commitCopyOutStage(stage, target string, isDir, merge, removeEmptyDest bool
 		}
 		return nil
 	}
+	changedDirs, err := makeStagingTreeWritable(stage)
+	if err != nil {
+		return fmt.Errorf("copy-out staging: %w", err)
+	}
 	if removeEmptyDest {
+		if err := restoreStagedDirModes(changedDirs); err != nil {
+			return fmt.Errorf("copy-out staging: %w", err)
+		}
 		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("copy-out destination: %w", err)
 		}
@@ -425,6 +509,9 @@ func commitCopyOutStage(stage, target string, isDir, merge, removeEmptyDest bool
 	if merge {
 		if err := mergeCopyOutStage(stage, target); err != nil {
 			return fmt.Errorf("copy-out destination: %w", err)
+		}
+		if err := restoreMovedDirModes(stage, target, changedDirs); err != nil {
+			return fmt.Errorf("copy-out staging: %w", err)
 		}
 		return nil
 	}
