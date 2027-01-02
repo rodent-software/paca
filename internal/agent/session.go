@@ -61,9 +61,12 @@ func runSession(conn *protocol.Conn, process Process) error {
 	closeStdin()
 
 	// A grandchild can hold the output pipes open after the command exits.
-	// Give the pumps a short flush window, then close the pipes.
+	// Give the pumps a short flush window, then close the pipes. Do not send an
+	// exit frame after abandoning a pump: it could overtake a pending stdout
+	// frame and leave the host with a truncated stream.
 	if !waitGroupTimeout(&pumps, 2*time.Second) {
 		_ = process.Close()
+		s.broken.Store(true)
 	}
 	if !s.broken.Load() {
 		if err := conn.WriteJSON(protocol.FrameExit, protocol.ExitMessage{Status: status}); err != nil {
@@ -84,6 +87,10 @@ func runSession(conn *protocol.Conn, process Process) error {
 }
 
 func (s *session) pump(reader io.ReadCloser, frame protocol.FrameType) {
+	// Closing the read end unblocks the exec copy goroutine when the pump stops
+	// on a connection error; otherwise cmd.Wait can wait forever for a pipe that
+	// nobody is draining.
+	defer reader.Close()
 	buffer := make([]byte, 64<<10)
 	for {
 		n, err := reader.Read(buffer)

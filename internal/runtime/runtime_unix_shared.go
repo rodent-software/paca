@@ -194,8 +194,16 @@ func handleControl(conn net.Conn, machine hypervisor.Machine, runDir string, ctx
 			StdinOpen:  input.Stdin,
 			Timeout:    24 * time.Hour,
 			OnExecSent: func() { once.Do(startReader) },
-			OnStdout:   func(data []byte) { _ = c.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: data}) },
-			OnStderr:   func(data []byte) { _ = c.WriteFrame(protocol.Frame{Type: protocol.FrameStderr, Payload: data}) },
+			OnStdout: func(data []byte) {
+				if writeErr := c.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: data}); writeErr != nil {
+					agent.Close()
+				}
+			},
+			OnStderr: func(data []byte) {
+				if writeErr := c.WriteFrame(protocol.Frame{Type: protocol.FrameStderr, Payload: data}); writeErr != nil {
+					agent.Close()
+				}
+			},
 		})
 		if err != nil {
 			_ = c.WriteJSON(protocol.FrameError, protocol.ErrorMessage{Message: err.Error()})

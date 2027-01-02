@@ -11,9 +11,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -397,6 +399,152 @@ func TestCopyOutLinuxGuestErrors(t *testing.T) {
 			t.Fatalf("copy-out exec error = %v", err)
 		}
 	})
+}
+
+func TestCopyOutLinuxGuestStallTimeoutCleansPartialTree(t *testing.T) {
+	guestClosed := make(chan struct{}, 1)
+	homeDir, _ := serveGuestControl(t, "copyout-stall", func(index int, conn *protocol.Conn) {
+		if index == 0 {
+			_, _ = readExecRequest(t, conn)
+			writeExecExit(conn, 0)
+			return
+		}
+		_, _ = readExecRequest(t, conn)
+		// Send a valid first chunk, then stop making progress without sending
+		// an exit frame, as a wedged guest stream would.
+		_ = conn.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: rawTar(t, map[string]string{"./partial.txt": "partial"})})
+		for {
+			if _, err := conn.ReadFrame(); err != nil {
+				guestClosed <- struct{}{}
+				return
+			}
+		}
+	})
+	destination := filepath.Join(t.TempDir(), "out")
+	start := time.Now()
+	err := copyOutLinuxGuest(homeDir, "copyout-stall", "/guest/tree", destination, 150*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("stalled copy-out error = %v, want timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled copy-out took %s", elapsed)
+	}
+	if _, statErr := os.Stat(destination); !os.IsNotExist(statErr) {
+		t.Fatalf("partial destination left behind: %v", statErr)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(filepath.Dir(destination), ".paca-copy-*")); len(matches) != 0 {
+		t.Fatalf("staging directories left behind: %v", matches)
+	}
+	select {
+	case <-guestClosed:
+	case <-time.After(time.Second):
+		t.Fatal("control connection was not closed on timeout")
+	}
+}
+
+func TestCopyOutLinuxGuestBackpressuredHostTarTimesOut(t *testing.T) {
+	binDir := t.TempDir()
+	pidPath := filepath.Join(t.TempDir(), "tar.pid")
+	t.Setenv("PACA_TEST_TAR_PID", pidPath)
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	script := "#!/bin/sh\nprintf '%s\\n' \"$$\" > \"$PACA_TEST_TAR_PID\"\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(binDir, "tar"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	homeDir, _ := serveGuestControl(t, "copyout-backpressure", func(index int, conn *protocol.Conn) {
+		if index == 0 {
+			_, _ = readExecRequest(t, conn)
+			writeExecExit(conn, 0)
+			return
+		}
+		_, _ = readExecRequest(t, conn)
+		payload := bytes.Repeat([]byte("x"), 32<<10)
+		for i := 0; i < 256; i++ {
+			if err := conn.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: payload}); err != nil {
+				return
+			}
+		}
+		for {
+			if _, err := conn.ReadFrame(); err != nil {
+				return
+			}
+		}
+	})
+	destination := filepath.Join(t.TempDir(), "out")
+	start := time.Now()
+	err := copyOutLinuxGuest(homeDir, "copyout-backpressure", "/guest/tree", destination, 250*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("backpressured copy-out error = %v, want timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("backpressured copy-out took %s", elapsed)
+	}
+	if _, statErr := os.Stat(destination); !os.IsNotExist(statErr) {
+		t.Fatalf("partial destination left behind: %v", statErr)
+	}
+	data, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatalf("fake tar pid: %v", err)
+	}
+	pid := strings.TrimSpace(string(data))
+	if pid == "" {
+		t.Fatal("fake tar did not record its pid")
+	}
+	pidInt, err := strconv.Atoi(pid)
+	if err != nil {
+		t.Fatalf("fake tar pid %q: %v", pid, err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		proc, findErr := os.FindProcess(pidInt)
+		if findErr == nil && proc.Signal(syscall.Signal(0)) != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fake tar process %d was not killed", pidInt)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestCopyOutLinuxGuestMergesIntoExistingDirectory(t *testing.T) {
+	homeDir, _ := serveGuestControl(t, "copyout-merge", func(index int, conn *protocol.Conn) {
+		if index == 0 {
+			_, _ = readExecRequest(t, conn)
+			writeExecExit(conn, 0)
+			return
+		}
+		_, _ = readExecRequest(t, conn)
+		_ = conn.WriteFrame(protocol.Frame{Type: protocol.FrameStdout, Payload: rawTar(t,
+			map[string]string{"./sub/new.txt": "new", "./top.txt": "top"},
+			"./sub")})
+		writeExecExit(conn, 0)
+	})
+	destination := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(destination, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(destination, "keep.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(destination, "sub", "old.txt"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyOutLinuxGuest(homeDir, "copyout-merge", "/guest/tree", destination, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"keep.txt": "keep", "top.txt": "top", "sub/new.txt": "new", "sub/old.txt": "old",
+	} {
+		data, err := os.ReadFile(filepath.Join(destination, path))
+		if err != nil || string(data) != want {
+			t.Fatalf("%s = %q, %v; want %q", path, data, err, want)
+		}
+	}
+	if matches, _ := filepath.Glob(filepath.Join(destination, ".paca-copy-*")); len(matches) != 0 {
+		t.Fatalf("staging directories left behind: %v", matches)
+	}
 }
 
 func TestCopyOutDirectoryValidation(t *testing.T) {
